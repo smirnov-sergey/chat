@@ -12,8 +12,10 @@ import (
 
 const maxConversationDirectBodyBytes = 4 << 10
 const maxConversationGroupBodyBytes = 16 << 10
+const maxConversationMembersBodyBytes = 16 << 10
 
 type ConversationService interface {
+	AddMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error
 	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
 	GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
 	CreateDirect(ctx context.Context, currentUserID int64, recipientUsername string) (*conversation.Conversation, error)
@@ -150,4 +152,38 @@ func (h *ConversationHandler) CreateGroup(w http.ResponseWriter, r *http.Request
 	}
 
 	writeJSON(w, http.StatusCreated, dto.ToConversationGroupResponse(group))
+}
+
+func (h *ConversationHandler) AddMembers(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	currentUserID, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || conversationID <= 0 {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	var request *dto.ConversationMembersRequest
+	if err := decodeJSONRequest(w, r, maxConversationMembersBodyBytes, &request); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if request == nil {
+		handleError(w, errInvalidRequestBody)
+		return
+	}
+
+	if err := h.conversationService.AddMembers(r.Context(), conversationID, currentUserID, request.Usernames); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }

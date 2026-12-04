@@ -260,7 +260,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	return group, nil
 }
 
-func (s *ConversationService) AddGroupMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
+func (s *ConversationService) AddMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
 	group, err := s.GetGroupByID(ctx, conversationID, currentUserID)
 	if err != nil {
 		return err

@@ -14,7 +14,7 @@ import (
 	"chat/internal/validation"
 )
 
-func TestConversationServiceAddGroupMembers(t *testing.T) {
+func TestConversationServiceAddMembers(t *testing.T) {
 	for _, count := range []int{1, 50} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ctx := t.Context()
@@ -56,7 +56,7 @@ func TestConversationServiceAddGroupMembers(t *testing.T) {
 				return nil
 			}}
 			for range 2 {
-				if err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(ctx, 7, 10, names); err != nil {
+				if err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(ctx, 7, 10, names); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -67,7 +67,7 @@ func TestConversationServiceAddGroupMembers(t *testing.T) {
 	}
 }
 
-func TestConversationServiceAddGroupMembersDuplicates(t *testing.T) {
+func TestConversationServiceAddMembersDuplicates(t *testing.T) {
 	repo := fakeConversationRepository{getGroupByIDForUser: func(context.Context, int64, int64) (*conversation.Group, error) {
 		return &conversation.Group{OwnerUserID: 10}, nil
 	}}
@@ -85,13 +85,13 @@ func TestConversationServiceAddGroupMembersDuplicates(t *testing.T) {
 		}
 		return nil
 	}}
-	err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
+	err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
 	if err != nil || !called {
 		t.Fatalf("error = %v, called = %v", err, called)
 	}
 }
 
-func TestConversationServiceAddGroupMembersFailures(t *testing.T) {
+func TestConversationServiceAddMembersFailures(t *testing.T) {
 	dbError := errors.New("database unavailable")
 	for _, tt := range []struct {
 		name                                 string
@@ -150,7 +150,7 @@ func TestConversationServiceAddGroupMembersFailures(t *testing.T) {
 				calls = append(calls, "store")
 				return fmt.Errorf("store: %w", tt.storeError)
 			}}
-			err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(ctx, tt.id, tt.actor, tt.names)
+			err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(ctx, tt.id, tt.actor, tt.names)
 			if !errors.Is(err, tt.want) || !reflect.DeepEqual(calls, tt.calls) {
 				t.Fatalf("error=%v, calls=%v; want %v, %v", err, calls, tt.want, tt.calls)
 			}

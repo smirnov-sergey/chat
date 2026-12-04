@@ -27,6 +27,12 @@ func crossOriginDenied(w http.ResponseWriter, _ *http.Request) {
 
 func handleError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, conversation.ErrOwnerRequired):
+		writeError(w, http.StatusForbidden, conversation.ErrOwnerRequired)
+	case errors.Is(err, conversation.ErrMemberLimit):
+		writeError(w, http.StatusConflict, conversation.ErrMemberLimit)
+	case errors.Is(err, conversation.ErrInvalidMemberList):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidMemberList)
 	case errors.Is(err, errTooManyRequests):
 		writeError(w, http.StatusTooManyRequests, errTooManyRequests)
 	case errors.Is(err, user.ErrNotFound):
