@@ -14,6 +14,59 @@ import (
 	"chat/internal/validation"
 )
 
+func TestConversationServiceRemoveMember(t *testing.T) {
+	dbError := errors.New("database unavailable")
+	for _, tt := range []struct {
+		name     string
+		actorID  int64
+		memberID int64
+		storeErr error
+	}{
+		{name: "leave", actorID: 20, memberID: 20},
+		{name: "remove another member", actorID: 10, memberID: 20},
+		{name: "owner cannot leave", actorID: 10, memberID: 10, storeErr: conversation.ErrOwnerCannotLeave},
+		{name: "owner required", actorID: 20, memberID: 30, storeErr: conversation.ErrOwnerRequired},
+		{name: "not found", actorID: 10, memberID: 30, storeErr: conversation.ErrNotFound},
+		{name: "store failure", actorID: 10, memberID: 20, storeErr: dbError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			calls := 0
+			store := fakeConversationGroupStore{
+				removeMember: func(gotCtx context.Context, id, actorID, memberID int64) error {
+					calls++
+					if gotCtx != ctx || id != 7 || actorID != tt.actorID || memberID != tt.memberID {
+						t.Fatalf("unexpected store arguments: group=%d, actor=%d, member=%d", id, actorID, memberID)
+					}
+					return tt.storeErr
+				},
+			}
+			s := service.NewConversationService(nil, nil, nil, nil, store)
+			if err := s.RemoveMember(ctx, 7, tt.actorID, tt.memberID); !errors.Is(err, tt.storeErr) {
+				t.Fatalf("error = %v, want %v", err, tt.storeErr)
+			}
+			if calls != 1 {
+				t.Fatalf("store calls = %d, want 1", calls)
+			}
+		})
+	}
+}
+
+func TestConversationServiceRemoveMemberRejectsInvalidInput(t *testing.T) {
+	s := service.NewConversationService(nil, nil, nil, nil, nil)
+	for _, ids := range [][3]int64{{0, 10, 20}, {7, -1, 20}, {7, 10, 0}} {
+		if err := s.RemoveMember(t.Context(), ids[0], ids[1], ids[2]); !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("IDs %v: error = %v, want ErrNotFound", ids, err)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := s.RemoveMember(ctx, 7, 10, 20); !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+}
+
 func TestConversationServiceAddMembers(t *testing.T) {
 	for _, count := range []int{1, 50} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
