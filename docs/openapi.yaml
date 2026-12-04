@@ -1047,6 +1047,99 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/members/{user_id}:
+    delete:
+      summary: Выход из группы или исключение участника
+      operationId: removeConversationMember
+      description: |
+        Текущий пользователь определяется по cookie chat_session. Обычный
+        участник передаёт собственный user_id, чтобы выйти. Владелец передаёт
+        user_id другого участника, чтобы исключить его. Выход владельца даёт 409.
+        После удаления группа пропадает из списка бывшего участника. Его новые
+        запросы на чтение группы, чтение истории и отправку сообщений дают 404.
+        Ранее отправленные сообщения сохраняются в истории.
+
+        Тело запроса не требуется. Сессия проверяется до разбора ID.
+        Межсайтовые запросы браузера запрещены. CLI без Origin и Sec-Fetch-Site
+        допустим. Сессия не продлевается, Set-Cookie не выдаётся.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID групповой переписки.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+          example: 7
+        - name: user_id
+          in: path
+          required: true
+          description: ID участника, чьё участие прекращается.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+          example: 20
+      responses:
+        '204':
+          description: Участие прекращено. Тело ответа отсутствует.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          description: Некорректный ID переписки или пользователя.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidConversationID:
+                  value:
+                    error: invalid conversation ID
+                invalidUserID:
+                  value:
+                    error: invalid user ID
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Обычный участник пытается удалить другого участника либо запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                ownerRequired:
+                  value:
+                    error: only the group owner can manage participants
+                crossOrigin:
+                  value:
+                    error: cross-origin request blocked
+        '404':
+          description: Группа отсутствует, переписка другого типа либо инициатор или указанный пользователь не состоит в группе. Повторный выход или повторное исключение дают 404, если участие не было восстановлено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conversation not found
+        '409':
+          description: Владелец пытается выйти из группы.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: group owner cannot leave
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
@@ -1087,7 +1180,7 @@ paths:
           example: 150
       responses:
         '200':
-          description: Страница истории прямого диалога или личной переписки.
+          description: Страница истории переписки.
           headers:
             Cache-Control:
               schema:
@@ -1140,7 +1233,7 @@ paths:
       summary: Отправка текстового сообщения
       operationId: createConversationMessage
       description: |
-        Сохраняет сообщение в прямом диалоге или личной переписке текущего пользователя.
+        Сохраняет сообщение в прямом диалоге, личной переписке или группе текущего пользователя.
         Отправитель определяется только по cookie chat_session, переписка — по ID пути.
         Чужая и отсутствующая переписки дают одинаковый 404.
         Сессия проверяется до разбора ID и тела. Правила текста проверяются до
