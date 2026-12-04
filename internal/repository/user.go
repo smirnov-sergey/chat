@@ -123,6 +123,46 @@ func (repo *UserRepository) GetByUsernames(ctx context.Context, usernames []stri
 	return users, nil
 }
 
+func (repo *UserRepository) GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	ids := make([]int64, 0, len(usernames))
+	if len(usernames) == 0 {
+		return ids, nil
+	}
+
+	placeholders := make([]string, len(usernames))
+	args := make([]any, len(usernames))
+	for i, username := range usernames {
+		placeholders[i] = fmt.Sprintf("$%d", i+1)
+		args[i] = username
+	}
+
+	rows, err := repo.db.QueryContext(ctx, `
+		SELECT id FROM users
+		WHERE username IN (`+strings.Join(placeholders, ", ")+")", args...)
+	if err != nil {
+		return nil, fmt.Errorf("get user IDs by usernames: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("scan user ID: %w", err)
+		}
+		ids = append(ids, id)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read user IDs: %w", err)
+	}
+
+	return ids, nil
+}
+
 func (repo *UserRepository) GetByID(ctx context.Context, id int64) (*user.User, error) {
 	row := repo.db.QueryRowContext(ctx, `
 		SELECT id, username, name, created_at, updated_at, COALESCE(password_hash, ''), photo

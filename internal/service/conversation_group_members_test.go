@@ -1,0 +1,159 @@
+package service_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"testing"
+
+	"chat/internal/model/conversation"
+	"chat/internal/model/user"
+	"chat/internal/service"
+	"chat/internal/validation"
+)
+
+func TestConversationServiceAddGroupMembers(t *testing.T) {
+	for _, count := range []int{1, 50} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			ctx := t.Context()
+			names := make([]string, count)
+			normalized := make([]string, count)
+			ids := make([]int64, count)
+			for i := range names {
+				names[i] = fmt.Sprintf(" USER_%d ", i)
+				normalized[i] = fmt.Sprintf("user_%d", i)
+				ids[i] = int64(10 + i)
+			}
+			original := append([]string(nil), names...)
+			var calls []string
+			repo := fakeConversationRepository{getGroupByIDForUser: func(gotCtx context.Context, id, actor int64) (*conversation.Group, error) {
+				if gotCtx != ctx || id != 7 || actor != 10 {
+					t.Fatal("incorrect access arguments")
+				}
+				calls = append(calls, "access")
+				return &conversation.Group{OwnerUserID: 10}, nil
+			}}
+			users := fakeConversationUsers{getIDsByUsernames: func(gotCtx context.Context, got []string) ([]int64, error) {
+				if gotCtx != ctx || !reflect.DeepEqual(got, normalized) {
+					t.Fatal("incorrect batch lookup")
+				}
+				calls = append(calls, "lookup")
+				result := make([]int64, count)
+				for i := range result {
+					result[count-1-i] = ids[i]
+				}
+				return result, nil
+			}}
+			store := fakeConversationGroupStore{addMembers: func(gotCtx context.Context, id, actor int64, got []int64) error {
+				sortedIDs := slices.Clone(got)
+				slices.Sort(sortedIDs)
+				if gotCtx != ctx || id != 7 || actor != 10 || !reflect.DeepEqual(sortedIDs, ids) {
+					t.Fatal("incorrect store arguments")
+				}
+				calls = append(calls, "store")
+				return nil
+			}}
+			for range 2 {
+				if err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(ctx, 7, 10, names); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !reflect.DeepEqual(names, original) || !reflect.DeepEqual(calls, []string{"access", "lookup", "store", "access", "lookup", "store"}) {
+				t.Fatalf("input changed or incorrect calls: %v", calls)
+			}
+		})
+	}
+}
+
+func TestConversationServiceAddGroupMembersDuplicates(t *testing.T) {
+	repo := fakeConversationRepository{getGroupByIDForUser: func(context.Context, int64, int64) (*conversation.Group, error) {
+		return &conversation.Group{OwnerUserID: 10}, nil
+	}}
+	users := fakeConversationUsers{getIDsByUsernames: func(_ context.Context, names []string) ([]int64, error) {
+		if !reflect.DeepEqual(names, []string{"anna"}) {
+			t.Fatalf("lookup names = %v", names)
+		}
+		return []int64{20}, nil
+	}}
+	called := false
+	store := fakeConversationGroupStore{addMembers: func(_ context.Context, _, _ int64, ids []int64) error {
+		called = true
+		if !reflect.DeepEqual(ids, []int64{20}) {
+			t.Fatalf("IDs = %v", ids)
+		}
+		return nil
+	}}
+	err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
+	if err != nil || !called {
+		t.Fatalf("error = %v, called = %v", err, called)
+	}
+}
+
+func TestConversationServiceAddGroupMembersFailures(t *testing.T) {
+	dbError := errors.New("database unavailable")
+	for _, tt := range []struct {
+		name                                 string
+		id, actor, owner                     int64
+		names                                []string
+		accessError, lookupError, storeError error
+		cancelAt                             string
+		want                                 error
+		calls                                []string
+	}{
+		{name: "invalid conversation", id: 0, actor: 10, want: conversation.ErrNotFound},
+		{name: "invalid actor", id: 7, actor: -1, want: conversation.ErrNotFound},
+		{name: "canceled", id: 7, actor: 10, cancelAt: "before", want: context.Canceled},
+		{name: "outsider", id: 7, actor: 10, accessError: conversation.ErrNotFound, want: conversation.ErrNotFound, calls: []string{"access"}},
+		{name: "access failure", id: 7, actor: 10, accessError: dbError, want: dbError, calls: []string{"access"}},
+		{name: "not owner", id: 7, actor: 10, owner: 20, want: conversation.ErrOwnerRequired, calls: []string{"access"}},
+		{name: "empty list", id: 7, actor: 10, owner: 10, want: conversation.ErrInvalidMemberList, calls: []string{"access"}},
+		{name: "oversized list", id: 7, actor: 10, owner: 10, names: make([]string, 51), want: conversation.ErrInvalidMemberList, calls: []string{"access"}},
+		{name: "invalid username", id: 7, actor: 10, owner: 10, names: []string{"anna", "!"}, want: validation.ErrInvalidUsername, calls: []string{"access"}},
+		{name: "cancel after access", id: 7, actor: 10, owner: 10, cancelAt: "access", want: context.Canceled, calls: []string{"access"}},
+		{name: "lookup failure", id: 7, actor: 10, owner: 10, names: []string{"anna"}, lookupError: dbError, want: dbError, calls: []string{"access", "lookup"}},
+		{name: "missing user", id: 7, actor: 10, owner: 10, names: []string{"anna", "missing"}, want: user.ErrNotFound, calls: []string{"access", "lookup"}},
+		{name: "cancel after lookup", id: 7, actor: 10, owner: 10, names: []string{"anna"}, cancelAt: "lookup", want: context.Canceled, calls: []string{"access", "lookup"}},
+		{name: "limit", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: conversation.ErrMemberLimit, want: conversation.ErrMemberLimit, calls: []string{"access", "lookup", "store"}},
+		{name: "owner changed", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: conversation.ErrOwnerRequired, want: conversation.ErrOwnerRequired, calls: []string{"access", "lookup", "store"}},
+		{name: "store failure", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: dbError, want: dbError, calls: []string{"access", "lookup", "store"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tt.cancelAt == "before" {
+				cancel()
+			}
+			var calls []string
+			repo := fakeConversationRepository{getGroupByIDForUser: func(context.Context, int64, int64) (*conversation.Group, error) {
+				calls = append(calls, "access")
+				if tt.cancelAt == "access" {
+					cancel()
+				}
+				if tt.accessError != nil {
+					return nil, fmt.Errorf("access: %w", tt.accessError)
+				}
+				return &conversation.Group{OwnerUserID: tt.owner}, nil
+			}}
+			users := fakeConversationUsers{getIDsByUsernames: func(context.Context, []string) ([]int64, error) {
+				calls = append(calls, "lookup")
+				if tt.cancelAt == "lookup" {
+					cancel()
+				}
+				if tt.lookupError != nil {
+					return nil, fmt.Errorf("lookup: %w", tt.lookupError)
+				}
+				return []int64{20}, nil
+			}}
+			store := fakeConversationGroupStore{addMembers: func(context.Context, int64, int64, []int64) error {
+				calls = append(calls, "store")
+				return fmt.Errorf("store: %w", tt.storeError)
+			}}
+			err := service.NewConversationService(users, repo, nil, nil, store).AddGroupMembers(ctx, tt.id, tt.actor, tt.names)
+			if !errors.Is(err, tt.want) || !reflect.DeepEqual(calls, tt.calls) {
+				t.Fatalf("error=%v, calls=%v; want %v, %v", err, calls, tt.want, tt.calls)
+			}
+		})
+	}
+}

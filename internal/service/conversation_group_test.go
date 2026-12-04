@@ -16,10 +16,17 @@ import (
 	"chat/internal/validation"
 )
 
-type fakeConversationGroupStore func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
+type fakeConversationGroupStore struct {
+	create     func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
+	addMembers func(context.Context, int64, int64, []int64) error
+}
 
 func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
-	return fake(ctx, name, ownerID, ids, createdAt)
+	return fake.create(ctx, name, ownerID, ids, createdAt)
+}
+
+func (fake fakeConversationGroupStore) AddMembers(ctx context.Context, id, userID int64, ids []int64) error {
+	return fake.addMembers(ctx, id, userID, ids)
 }
 
 var (
@@ -53,7 +60,7 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				return members, nil
 			}}
 			before := time.Now().UTC()
-			store := fakeConversationGroupStore(func(gotCtx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
+			store := fakeConversationGroupStore{create: func(gotCtx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
 				if gotCtx != ctx || name != "Семья" || ownerID != 10 || !reflect.DeepEqual(ids, wantIDs) {
 					t.Fatal("store must receive normalized name and all members including owner")
 				}
@@ -62,7 +69,7 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				}
 				creations++
 				return &conversation.Group{Conversation: conversation.Conversation{ID: int64(creations), Type: conversation.TypeGroup, CreatedAt: createdAt}, OwnerUserID: ownerID, Name: name}, nil
-			})
+			}}
 			s := service.NewConversationService(users, nil, nil, nil, store)
 			for i := 1; i <= 2; i++ {
 				got, err := s.CreateGroup(ctx, 10, "\u2003 Семья \n", usernames)
@@ -142,10 +149,10 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 				}
 				return []user.User{{ID: tt.memberID, Username: "anna"}}, nil
 			}}
-			store := fakeConversationGroupStore(func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error) {
+			store := fakeConversationGroupStore{create: func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error) {
 				creates++
 				return &conversation.Group{}, fmt.Errorf("store: %w", tt.storeError)
-			})
+			}}
 			got, err := service.NewConversationService(users, nil, nil, nil, store).CreateGroup(ctx, 10, "Семья", []string{"anna"})
 			if got != nil || !errors.Is(err, tt.want) || lookups != tt.wantLookups || creates != tt.wantCreates {
 				t.Fatalf("result = (%+v, %v), lookups/creates=%d/%d; want %v, %d/%d", got, err, lookups, creates, tt.want, tt.wantLookups, tt.wantCreates)

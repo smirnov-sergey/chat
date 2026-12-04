@@ -15,6 +15,7 @@ import (
 type ConversationUsers interface {
 	GetByUsername(ctx context.Context, username string) (*user.User, error)
 	GetByUsernames(ctx context.Context, usernames []string) ([]user.User, error)
+	GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error)
 }
 
 type ConversationRepository interface {
@@ -35,6 +36,7 @@ type ConversationPersonalStore interface {
 
 type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error)
+	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) error
 }
 
 type ConversationService struct {
@@ -264,4 +266,59 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	}
 
 	return group, nil
+}
+
+func (s *ConversationService) AddGroupMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
+	group, err := s.GetGroupByID(ctx, conversationID, currentUserID)
+	if err != nil {
+		return err
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if group.OwnerUserID != currentUserID {
+		return conversation.ErrOwnerRequired
+	}
+
+	if len(usernames) < 1 || len(usernames) > 50 {
+		return conversation.ErrInvalidMemberList
+	}
+
+	normalized := make([]string, 0, len(usernames))
+	seen := make(map[string]struct{}, len(usernames))
+
+	for _, username := range usernames {
+		username = strings.ToLower(strings.TrimSpace(username))
+		if err := validation.ValidateUsername(username); err != nil {
+			return err
+		}
+
+		if _, exists := seen[username]; exists {
+			continue
+		}
+
+		seen[username] = struct{}{}
+		normalized = append(normalized, username)
+	}
+
+	userIDs, err := s.users.GetIDsByUsernames(ctx, normalized)
+	if err != nil {
+		return fmt.Errorf("find group members: %w", err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if len(userIDs) != len(normalized) {
+		return user.ErrNotFound
+	}
+
+	if err := s.groupStore.AddMembers(ctx, conversationID, currentUserID, userIDs); err != nil {
+		return fmt.Errorf("add group members: %w", err)
+	}
+
+	return nil
 }
