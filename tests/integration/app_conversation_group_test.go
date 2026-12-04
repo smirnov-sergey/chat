@@ -29,8 +29,15 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 			req.AddCookie(cookie)
 		}
 		response, data := doAppRequest(t, client, req, status)
-		if response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Set-Cookie") != "" {
-			t.Fatal("group response must be JSON without caching or a new cookie")
+		if response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Set-Cookie") != "" {
+			t.Fatal("group response must disable caching and must not set a cookie")
+		}
+		if status == http.StatusNoContent {
+			if len(data) != 0 {
+				t.Fatal("204 response must have no body")
+			}
+		} else if response.Header.Get("Content-Type") != "application/json" {
+			t.Fatal("response must be JSON")
 		}
 		return data
 	}
@@ -135,4 +142,47 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("POST", path+"/messages", `{"text":"Нет доступа"}`, secondCookie, 404)
 	request("GET", path+"/messages", "", secondCookie, 404)
 	request("GET", path, "", firstCookie, 200)
+
+	membersPath := path + "/members?user_id=999"
+	request("POST", membersPath, `{"usernames":["anna"]}`, nil, 401)
+	request("POST", membersPath, `{"usernames":["anna"]}`, secondCookie, 404)
+	request("POST", membersPath, `{"usernames":[]}`, firstCookie, 400)
+	request("POST", membersPath, `{"usernames":["anna","missing"]}`, firstCookie, 404)
+	request("GET", path, "", secondCookie, 404)
+	for range 2 {
+		request("POST", membersPath, `{"usernames":[" ANNA ","anna","ivan"]}`, firstCookie, 204)
+	}
+	var memberCount int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_members WHERE conversation_id = $1", created[0].ID).Scan(&memberCount); err != nil {
+		t.Fatal(err)
+	}
+	if memberCount != 2 {
+		t.Fatalf("member count = %d, want 2", memberCount)
+	}
+	request("POST", membersPath, `{"usernames":["ivan"]}`, secondCookie, 403)
+	request("GET", path, "", secondCookie, 200)
+	var restoredHistory dto.ConversationMessagePageResponse
+	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &restoredHistory); err != nil {
+		t.Fatal(err)
+	}
+	if len(restoredHistory.Messages) != len(history.Messages) {
+		t.Fatal("joining must grant access to existing history")
+	}
+	for i := range history.Messages {
+		if restoredHistory.Messages[i].ID != history.Messages[i].ID {
+			t.Fatal("existing history must remain unchanged")
+		}
+	}
+	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
+	personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, owner.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct, err := repository.NewConversationRepository(db).GetDirectByUsers(ctx, owner.ID, member.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{personal.ID, direct.ID, 9223372036854775807} {
+		request("POST", "/conversations/"+strconv.FormatInt(id, 10)+"/members", `{"usernames":["anna"]}`, firstCookie, 404)
+	}
 }

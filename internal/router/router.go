@@ -21,6 +21,7 @@ func New(userHandler *handlers.UserHandler, conversationHandler *handlers.Conver
 	mux.HandleFunc("POST /conversations/group", conversationHandler.CreateGroup)
 	mux.HandleFunc("GET /conversations/{id}", conversationHandler.GetByID)
 	mux.HandleFunc("GET /conversations", conversationHandler.ListByUser)
+	mux.HandleFunc("POST /conversations/{id}/members", conversationHandler.AddMembers)
 	mux.HandleFunc("POST /conversations/{id}/messages", conversationMessageHandler.Create)
 	mux.HandleFunc("GET /conversations/{id}/messages", conversationMessageHandler.List)
 	return mux
