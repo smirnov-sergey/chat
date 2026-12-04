@@ -926,6 +926,127 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/members:
+    post:
+      summary: Добавление участников группы
+      operationId: addConversationMembers
+      description: |
+        Только владелец группы может добавлять участников. Текущий пользователь
+        определяется по cookie chat_session. Новые участники сразу получают
+        доступ ко всей истории сообщений; подтверждение вступления не требуется.
+
+        В usernames передаются 1–50 имён до удаления повторов. Имена нормализуются;
+        повторы и уже состоящие в группе пользователи, включая владельца,
+        пропускаются. Повторный запрос возвращает 204 без дублирования участников.
+        Общее количество участников, включая владельца, не должно превышать 50.
+        Если хотя бы один пользователь не найден или превышен лимит группы,
+        никто из запроса не добавляется. Изменения сохраняются одной транзакцией.
+
+        Сессия проверяется до разбора ID и тела. Межсайтовые запросы браузера
+        запрещены; UI и API должны иметь один origin. CLI без Origin
+        и Sec-Fetch-Site допустим. Сессия не продлевается, Set-Cookie не выдаётся.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Положительный ID групповой переписки.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+          example: 7
+      requestBody:
+        required: true
+        description: Один JSON-объект не более 16384 байт; неизвестные поля запрещены.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationMembersRequest'
+      responses:
+        '204':
+          description: Участники добавлены или уже состояли в группе. Тело ответа отсутствует.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          description: Некорректный ID, JSON, username либо количество имён вне диапазона 1–50.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidID:
+                  value:
+                    error: invalid conversation ID
+                invalidBody:
+                  value:
+                    error: invalid request body
+                invalidMembers:
+                  value:
+                    error: member list must contain 1 to 50 usernames
+                invalidUsername:
+                  value:
+                    error: username must contain 3 to 32 lowercase ASCII letters, digits or underscores
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Участник группы не является владельцем либо запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                ownerRequired:
+                  value:
+                    error: only the group owner can manage participants
+                crossOrigin:
+                  value:
+                    error: cross-origin request blocked
+        '404':
+          description: Группа не найдена, текущий пользователь не является её участником, переписка другого типа либо хотя бы один username не найден.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                conversationNotFound:
+                  value:
+                    error: conversation not found
+                userNotFound:
+                  value:
+                    error: user not found
+        '409':
+          description: После добавления в группе было бы больше 50 участников; состав не изменён.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: group cannot contain more than 50 participants
+        '413':
+          description: Тело запроса превышает 16384 байта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: request body too large
+        '415':
+          description: Отсутствует или некорректен Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Content-Type must be application/json
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
@@ -1359,6 +1480,25 @@ components:
             Точные usernames других участников. Каждый нормализуется обрезкой
             внешних пробелов и приведением к нижнему регистру. Повторы проверяются
             после нормализации. Username владельца передавать нельзя.
+          items:
+            type: string
+            minLength: 3
+            description: После нормализации — 3–32 символа a–z, 0–9 и _.
+          example: [anna, oleg]
+    ConversationMembersRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - usernames
+      properties:
+        usernames:
+          type: array
+          minItems: 1
+          maxItems: 50
+          description: |
+            Точные usernames участников. Внешние пробелы удаляются, буквы
+            приводятся к нижнему регистру. Повторы после нормализации
+            и уже состоящие в группе пользователи пропускаются.
           items:
             type: string
             minLength: 3
