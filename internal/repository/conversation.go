@@ -193,46 +193,49 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 }
 
 func (repo *ConversationRepository) createDirect(ctx context.Context, conversationID, lowUserID, highUserID int64) error {
-	var id int64
-
-	err := repo.db.QueryRowContext(ctx, `
+	result, err := repo.db.ExecContext(ctx, `
 		INSERT INTO conversations_direct (conversation_id, low_user_id, high_user_id)
 		VALUES ($1, $2, $3)
-		ON CONFLICT (low_user_id, high_user_id) DO NOTHING
-		RETURNING conversation_id`,
+		ON CONFLICT (low_user_id, high_user_id) DO NOTHING`,
 		conversationID,
 		lowUserID,
 		highUserID,
-	).Scan(&id)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return conversation.ErrAlreadyExists
-	}
-
+	)
 	if err != nil {
 		return fmt.Errorf("create direct conversation pair: %w", err)
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count inserted direct conversation pairs: %w", err)
+	}
+
+	if count == 0 {
+		return conversation.ErrAlreadyExists
 	}
 
 	return nil
 }
 
 func (repo *ConversationRepository) createPersonal(ctx context.Context, conversationID, userID int64) error {
-	var id int64
-
-	err := repo.db.QueryRowContext(ctx, `
+	result, err := repo.db.ExecContext(ctx, `
 		INSERT INTO conversations_personal (conversation_id, user_id)
 		VALUES ($1, $2)
-		ON CONFLICT (user_id) DO NOTHING
-		RETURNING conversation_id`,
+		ON CONFLICT (user_id) DO NOTHING`,
 		conversationID,
 		userID,
-	).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return conversation.ErrAlreadyExists
-	}
-
+	)
 	if err != nil {
 		return fmt.Errorf("create personal conversation owner: %w", err)
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count inserted personal conversation owners: %w", err)
+	}
+
+	if count == 0 {
+		return conversation.ErrAlreadyExists
 	}
 
 	return nil
