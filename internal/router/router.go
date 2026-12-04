@@ -22,6 +22,7 @@ func New(userHandler *handlers.UserHandler, conversationHandler *handlers.Conver
 	mux.HandleFunc("GET /conversations/{id}", conversationHandler.GetByID)
 	mux.HandleFunc("GET /conversations", conversationHandler.ListByUser)
 	mux.HandleFunc("POST /conversations/{id}/members", conversationHandler.AddMembers)
+	mux.HandleFunc("DELETE /conversations/{id}/members/{user_id}", conversationHandler.RemoveMember)
 	mux.HandleFunc("POST /conversations/{id}/messages", conversationMessageHandler.Create)
 	mux.HandleFunc("GET /conversations/{id}/messages", conversationMessageHandler.List)
 	return mux

@@ -130,17 +130,34 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if history.Messages[0].SenderUserID == history.Messages[1].SenderUserID {
 		t.Fatal("history must include messages from both participants")
 	}
-	// Removing a non-owner membership simulates an outsider without another registration.
 	member, err := repository.NewUserRepository(db).GetByUsername(ctx, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "DELETE FROM conversations_members WHERE conversation_id = $1 AND user_id = $2", created[0].ID, member.ID); err != nil {
-		t.Fatal(err)
+	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
+	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
+	request("DELETE", ownerPath, "", firstCookie, 409)
+	request("DELETE", ownerPath, "", secondCookie, 403)
+	request("DELETE", memberPath, "", secondCookie, 204)
+	request("DELETE", memberPath, "", secondCookie, 404)
+
+	assertMemberAccessRevoked := func() {
+		t.Helper()
+		request("GET", path, "", secondCookie, 404)
+		request("POST", path+"/messages", `{"text":"Нет доступа"}`, secondCookie, 404)
+		request("GET", path+"/messages", "", secondCookie, 404)
+
+		var list []dto.ConversationListItemResponse
+		if err := json.Unmarshal(request("GET", "/conversations", "", secondCookie, 200), &list); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.ID == created[0].ID {
+				t.Fatal("group must disappear from the former member's list")
+			}
+		}
 	}
-	request("GET", path, "", secondCookie, 404)
-	request("POST", path+"/messages", `{"text":"Нет доступа"}`, secondCookie, 404)
-	request("GET", path+"/messages", "", secondCookie, 404)
+	assertMemberAccessRevoked()
 	request("GET", path, "", firstCookie, 200)
 
 	membersPath := path + "/members?user_id=999"
@@ -174,6 +191,17 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		}
 	}
 	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
+	request("DELETE", memberPath, "", firstCookie, 204)
+	request("DELETE", memberPath, "", firstCookie, 404)
+	assertMemberAccessRevoked()
+
+	var ownerHistory dto.ConversationMessagePageResponse
+	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
+		t.Fatal(err)
+	}
+	if len(ownerHistory.Messages) != 3 || ownerHistory.Messages[0].SenderUserID != member.ID || ownerHistory.Messages[0].Text != "Снова в группе" {
+		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
+	}
 	personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, owner.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +211,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		t.Fatal(err)
 	}
 	for _, id := range []int64{personal.ID, direct.ID, 9223372036854775807} {
-		request("POST", "/conversations/"+strconv.FormatInt(id, 10)+"/members", `{"usernames":["anna"]}`, firstCookie, 404)
+		nonGroupMembersPath := "/conversations/" + strconv.FormatInt(id, 10) + "/members"
+		request("POST", nonGroupMembersPath, `{"usernames":["anna"]}`, firstCookie, 404)
+		request("DELETE", nonGroupMembersPath+"/"+strconv.FormatInt(owner.ID, 10), "", firstCookie, 404)
 	}
 }

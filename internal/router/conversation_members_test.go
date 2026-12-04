@@ -28,17 +28,31 @@ func TestConversationMembersRoute(t *testing.T) {
 		{"cross origin", "POST", "/conversations/7/members", "valid", true, 403, 0},
 		{"GET does not add members", "GET", "/conversations/7/members", "valid", false, 405, 0},
 		{"wrong method", "DELETE", "/conversations/7/members", "valid", false, 405, 0},
-		{"wrong path", "POST", "/conversations/7/members/extra", "valid", false, 404, 0},
+		{"POST does not remove a member", "POST", "/conversations/7/members/20", "valid", false, 405, 0},
+		{"remove member", "DELETE", "/conversations/7/members/20", "valid", false, 204, 1},
+		{"remove member without session", "DELETE", "/conversations/7/members/20", "", false, 401, 0},
+		{"remove member with invalid session", "DELETE", "/conversations/7/members/20", "invalid", false, 401, 0},
+		{"remove member cross origin", "DELETE", "/conversations/7/members/20", "valid", true, 403, 0},
+		{"wrong path", "DELETE", "/conversations/7/members/20/extra", "valid", false, 404, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			conversations := fakeConversationService{addMembers: func(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
-				calls++
-				if currentUserID != 42 || conversationID != 7 || len(usernames) != 1 || usernames[0] != "anna" {
-					t.Fatal("route must use the verified user ID")
-				}
-				return nil
-			}}
+			conversations := fakeConversationService{
+				addMembers: func(_ context.Context, conversationID, currentUserID int64, usernames []string) error {
+					calls++
+					if tt.method != http.MethodPost || currentUserID != 42 || conversationID != 7 || len(usernames) != 1 || usernames[0] != "anna" {
+						t.Fatal("add route must use the verified user ID")
+					}
+					return nil
+				},
+				removeMember: func(_ context.Context, conversationID, currentUserID, memberUserID int64) error {
+					calls++
+					if tt.method != http.MethodDelete || currentUserID != 42 || conversationID != 7 || memberUserID != 20 {
+						t.Fatal("remove route must use the verified user ID and the target from the path")
+					}
+					return nil
+				},
+			}
 			sessions := fakeSessionAuthenticator(func(_ context.Context, token string) (*session.Session, error) {
 				if token != "valid" {
 					return nil, session.ErrInvalid

@@ -204,7 +204,7 @@ func (h *ConversationHandler) RemoveMember(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	memberUserID, err := strconv.ParseInt(r.PathValue("userId"), 10, 64)
+	memberUserID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
 	if err != nil || memberUserID <= 0 {
 		handleError(w, errInvalidUserID)
 		return

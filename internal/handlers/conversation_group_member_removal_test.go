@@ -44,7 +44,7 @@ func TestConversationHandlerRemoveMember(t *testing.T) {
 
 			req := httptest.NewRequest(http.MethodDelete, "/conversations/7/members/"+strconv.FormatInt(tt.memberID, 10)+"?user_id=999", nil)
 			req.SetPathValue("id", "7")
-			req.SetPathValue("userId", strconv.FormatInt(tt.memberID, 10))
+			req.SetPathValue("user_id", strconv.FormatInt(tt.memberID, 10))
 			req.Header.Set("X-User-ID", "999")
 			req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
 			rec := httptest.NewRecorder()
@@ -80,7 +80,7 @@ func TestConversationHandlerRemoveMemberRejectsInvalidRequest(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodDelete, "/conversations/7/members/20", nil)
 			req.SetPathValue("id", tt.id)
-			req.SetPathValue("userId", tt.memberID)
+			req.SetPathValue("user_id", tt.memberID)
 			var handler http.Handler = http.HandlerFunc(handlers.NewConversationHandler(nil).RemoveMember)
 			if tt.authenticated {
 				req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
