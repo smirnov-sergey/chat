@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
@@ -64,8 +63,8 @@ func (h *ConversationHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || conversationID <= 0 {
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		handleError(w, errInvalidConversationID)
 		return
 	}
@@ -164,8 +163,8 @@ func (h *ConversationHandler) AddMembers(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || conversationID <= 0 {
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		handleError(w, errInvalidConversationID)
 		return
 	}
@@ -198,14 +197,14 @@ func (h *ConversationHandler) RemoveMember(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || conversationID <= 0 {
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		handleError(w, errInvalidConversationID)
 		return
 	}
 
-	memberUserID, err := strconv.ParseInt(r.PathValue("user_id"), 10, 64)
-	if err != nil || memberUserID <= 0 {
+	memberUserID, ok := parsePositiveID(r.PathValue("user_id"))
+	if !ok {
 		handleError(w, errInvalidUserID)
 		return
 	}

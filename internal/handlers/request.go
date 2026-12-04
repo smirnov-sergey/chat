@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -16,6 +17,15 @@ var (
 	errUnsupportedMediaType      = errors.New("Content-Type must be application/json")
 	errUnsupportedPhotoMediaType = errors.New("Content-Type must be image/jpeg or image/png")
 )
+
+func parsePositiveID(raw string) (int64, bool) {
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		return 0, false
+	}
+
+	return id, true
+}
 
 func decodeJSONRequest(w http.ResponseWriter, r *http.Request, maxBytes int64, request any) error {
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

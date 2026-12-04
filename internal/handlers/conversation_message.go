@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
@@ -35,8 +34,8 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || conversationID <= 0 {
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		handleError(w, errInvalidConversationID)
 		return
 	}
@@ -70,8 +69,8 @@ func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	conversationID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || conversationID <= 0 {
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		handleError(w, errInvalidConversationID)
 		return
 	}
@@ -90,8 +89,8 @@ func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request
 			return
 		}
 
-		value, err := strconv.ParseInt(values[0], 10, 64)
-		if err != nil || value <= 0 {
+		value, ok := parsePositiveID(values[0])
+		if !ok {
 			handleError(w, conversation.ErrInvalidCursor)
 			return
 		}

@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"chat/internal/dto"
 	"chat/internal/model/session"
@@ -203,8 +202,8 @@ func requireOwnUserID(r *http.Request) (int64, error) {
 }
 
 func parseUserID(r *http.Request) (int64, error) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
+	id, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
 		return 0, errInvalidUserID
 	}
 	return id, nil
