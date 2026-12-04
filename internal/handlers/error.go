@@ -29,6 +29,8 @@ func handleError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, conversation.ErrOwnerRequired):
 		writeError(w, http.StatusForbidden, conversation.ErrOwnerRequired)
+	case errors.Is(err, conversation.ErrOwnerCannotLeave):
+		writeError(w, http.StatusConflict, conversation.ErrOwnerCannotLeave)
 	case errors.Is(err, conversation.ErrMemberLimit):
 		writeError(w, http.StatusConflict, conversation.ErrMemberLimit)
 	case errors.Is(err, conversation.ErrInvalidMemberList):

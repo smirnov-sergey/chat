@@ -21,6 +21,7 @@ import (
 
 type fakeConversationService struct {
 	addMembers     func(context.Context, int64, int64, []string) error
+	removeMember   func(context.Context, int64, int64, int64) error
 	createGroup    func(context.Context, int64, string, []string) (*conversation.Group, error)
 	createPersonal func(context.Context, int64) (*conversation.Conversation, error)
 	listByUser     func(context.Context, int64) ([]conversation.ListItem, error)
@@ -30,6 +31,10 @@ type fakeConversationService struct {
 
 func (fake fakeConversationService) AddMembers(ctx context.Context, id, actor int64, usernames []string) error {
 	return fake.addMembers(ctx, id, actor, usernames)
+}
+
+func (fake fakeConversationService) RemoveMember(ctx context.Context, id, actorID, memberID int64) error {
+	return fake.removeMember(ctx, id, actorID, memberID)
 }
 
 func (fake fakeConversationService) CreateGroup(ctx context.Context, id int64, name string, usernames []string) (*conversation.Group, error) {
