@@ -82,47 +82,6 @@ func (repo *UserRepository) GetByUsername(ctx context.Context, username string) 
 	return u, nil
 }
 
-func (repo *UserRepository) GetByUsernames(ctx context.Context, usernames []string) ([]user.User, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	users := make([]user.User, 0, len(usernames))
-	if len(usernames) == 0 {
-		return users, nil
-	}
-
-	placeholders := make([]string, len(usernames))
-	args := make([]any, len(usernames))
-	for i, username := range usernames {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
-		args[i] = username
-	}
-
-	rows, err := repo.db.QueryContext(ctx, `
-		SELECT id, username, name, created_at, updated_at, COALESCE(password_hash, ''), photo
-		FROM users
-		WHERE username IN (`+strings.Join(placeholders, ", ")+")", args...)
-	if err != nil {
-		return nil, fmt.Errorf("get users by usernames: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		u, err := scanUser(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan user: %w", err)
-		}
-		users = append(users, *u)
-	}
-
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read users: %w", err)
-	}
-
-	return users, nil
-}
-
 func (repo *UserRepository) GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

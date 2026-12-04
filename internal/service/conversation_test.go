@@ -18,7 +18,6 @@ import (
 type fakeConversationUsers struct {
 	getIDsByUsernames func(context.Context, []string) ([]int64, error)
 	getByUsername     func(context.Context, string) (*user.User, error)
-	getByUsernames    func(context.Context, []string) ([]user.User, error)
 }
 
 func (fake fakeConversationUsers) GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error) {
@@ -27,10 +26,6 @@ func (fake fakeConversationUsers) GetIDsByUsernames(ctx context.Context, usernam
 
 func (fake fakeConversationUsers) GetByUsername(ctx context.Context, username string) (*user.User, error) {
 	return fake.getByUsername(ctx, username)
-}
-
-func (fake fakeConversationUsers) GetByUsernames(ctx context.Context, usernames []string) ([]user.User, error) {
-	return fake.getByUsernames(ctx, usernames)
 }
 
 type fakeConversationRepository struct {

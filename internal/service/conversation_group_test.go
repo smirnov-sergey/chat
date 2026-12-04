@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,23 +46,25 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 			}
 			original := append([]string(nil), usernames...)
 			lookups, creations := 0, 0
-			users := fakeConversationUsers{getByUsernames: func(gotCtx context.Context, names []string) ([]user.User, error) {
+			users := fakeConversationUsers{getIDsByUsernames: func(gotCtx context.Context, names []string) ([]int64, error) {
 				if gotCtx != ctx || len(names) != count {
 					t.Fatal("unexpected lookup context or normalized username")
 				}
-				members := make([]user.User, count)
+				members := make([]int64, count)
 				for i, name := range names {
 					if name != fmt.Sprintf("user_%d", i) {
 						t.Fatal("unexpected normalized username")
 					}
-					members[count-1-i] = user.User{ID: int64(20 + i), Username: name}
+					members[count-1-i] = int64(20 + i)
 				}
 				lookups++
 				return members, nil
 			}}
 			before := time.Now().UTC()
 			store := fakeConversationGroupStore{create: func(gotCtx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
-				if gotCtx != ctx || name != "Семья" || ownerID != 10 || !reflect.DeepEqual(ids, wantIDs) {
+				sortedIDs := slices.Clone(ids)
+				slices.Sort(sortedIDs)
+				if gotCtx != ctx || name != "Семья" || ownerID != 10 || !reflect.DeepEqual(sortedIDs, wantIDs) {
 					t.Fatal("store must receive normalized name and all members including owner")
 				}
 				if createdAt.Location() != time.UTC || createdAt.Before(before) || createdAt.After(time.Now().UTC()) {
@@ -81,6 +84,18 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				t.Fatal("input must remain unchanged; each request must create a new group")
 			}
 		})
+	}
+}
+
+func TestConversationServiceCreateGroupRejectsOwner(t *testing.T) {
+	for _, ids := range [][]int64{{10, 20}, {20, 10}} {
+		users := fakeConversationUsers{getIDsByUsernames: func(context.Context, []string) ([]int64, error) {
+			return ids, nil
+		}}
+		got, err := service.NewConversationService(users, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Team", []string{"ivan", "anna"})
+		if got != nil || !errors.Is(err, conversation.ErrInvalidGroupParticipants) {
+			t.Fatalf("creation = (%+v, %v), want invalid participants", got, err)
+		}
 	}
 }
 
@@ -120,7 +135,7 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 		want                            error
 		wantLookups, wantCreates        int
 	}{
-		{"owner in participants", 10, nil, nil, false, false, conversation.ErrInvalidGroupParticipants, 1, 0},
+		{"only owner in participants", 10, nil, nil, false, false, conversation.ErrInvalidGroupParticipants, 1, 0},
 		{"unknown participant", 0, user.ErrNotFound, nil, false, false, user.ErrNotFound, 1, 0},
 		{"empty lookup result", 0, nil, nil, false, false, user.ErrNotFound, 1, 0},
 		{"lookup failure", 0, dbError, nil, false, false, dbError, 1, 0},
@@ -136,7 +151,7 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 				cancel()
 			}
 			lookups, creates := 0, 0
-			users := fakeConversationUsers{getByUsernames: func(context.Context, []string) ([]user.User, error) {
+			users := fakeConversationUsers{getIDsByUsernames: func(context.Context, []string) ([]int64, error) {
 				lookups++
 				if tt.cancelAfterLookup {
 					cancel()
@@ -145,9 +160,9 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 					return nil, fmt.Errorf("lookup: %w", tt.lookupError)
 				}
 				if tt.memberID == 0 {
-					return []user.User{}, nil
+					return []int64{}, nil
 				}
-				return []user.User{{ID: tt.memberID, Username: "anna"}}, nil
+				return []int64{tt.memberID}, nil
 			}}
 			store := fakeConversationGroupStore{create: func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error) {
 				creates++
@@ -163,9 +178,9 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 
 func TestConversationServiceGroupMissingBatchParticipant(t *testing.T) {
 	lookups := 0
-	users := fakeConversationUsers{getByUsernames: func(context.Context, []string) ([]user.User, error) {
+	users := fakeConversationUsers{getIDsByUsernames: func(context.Context, []string) ([]int64, error) {
 		lookups++
-		return []user.User{{ID: 20, Username: "anna"}}, nil
+		return []int64{20}, nil
 	}}
 	// A missing participant must prevent creation, even when other users exist.
 	got, err := service.NewConversationService(users, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Семья", []string{"anna", "missing"})

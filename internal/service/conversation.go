@@ -14,7 +14,6 @@ import (
 
 type ConversationUsers interface {
 	GetByUsername(ctx context.Context, username string) (*user.User, error)
-	GetByUsernames(ctx context.Context, usernames []string) ([]user.User, error)
 	GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error)
 }
 
@@ -226,7 +225,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 		normalized[i] = username
 	}
 
-	members, err := s.users.GetByUsernames(ctx, normalized)
+	memberIDs, err := s.users.GetIDsByUsernames(ctx, normalized)
 	if err != nil {
 		return nil, fmt.Errorf("find group participants: %w", err)
 	}
@@ -235,26 +234,19 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 		return nil, err
 	}
 
-	membersByUsername := make(map[string]user.User, len(members))
-	for _, member := range members {
-		membersByUsername[member.Username] = member
+	if len(memberIDs) != len(normalized) {
+		return nil, user.ErrNotFound
 	}
 
-	userIDs := []int64{currentUserID}
-	seenUserIDs := map[int64]struct{}{currentUserID: {}}
-	for _, username := range normalized {
-		member, exists := membersByUsername[username]
-		if !exists {
-			return nil, user.ErrNotFound
-		}
-
-		if _, exists := seenUserIDs[member.ID]; exists {
+	for _, id := range memberIDs {
+		if id == currentUserID {
 			return nil, conversation.ErrInvalidGroupParticipants
 		}
-
-		seenUserIDs[member.ID] = struct{}{}
-		userIDs = append(userIDs, member.ID)
 	}
+
+	userIDs := make([]int64, 1, len(memberIDs)+1)
+	userIDs[0] = currentUserID
+	userIDs = append(userIDs, memberIDs...)
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
