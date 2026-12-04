@@ -3,6 +3,8 @@ package conversation
 import "errors"
 
 var (
+	ErrOwnerRequired            = errors.New("only the group owner can manage participants")
+	ErrMemberLimit              = errors.New("group cannot contain more than 50 participants")
 	ErrNotFound                 = errors.New("conversation not found")
 	ErrInvalidCursor            = errors.New("message cursor must be a positive integer")
 	ErrAlreadyExists            = errors.New("conversation already exists")

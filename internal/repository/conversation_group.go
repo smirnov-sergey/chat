@@ -49,3 +49,52 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 
 	return &group, nil
 }
+
+func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin group members transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
+		return err
+	}
+
+	group, err := conversationRepository.GetGroupByIDForUser(ctx, conversationID, currentUserID)
+	if err != nil {
+		return err
+	}
+
+	if group.OwnerUserID != currentUserID {
+		return conversation.ErrOwnerRequired
+	}
+
+	if err := conversationRepository.addMembers(ctx, conversationID, userIDs); err != nil {
+		return err
+	}
+
+	count, err := conversationRepository.countMembers(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+
+	if count > 50 {
+		return conversation.ErrMemberLimit
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit group members: %w", err)
+	}
+
+	return nil
+}
