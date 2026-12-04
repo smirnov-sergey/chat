@@ -5,6 +5,7 @@ import "errors"
 var (
 	ErrInvalidMemberList        = errors.New("member list must contain 1 to 50 usernames")
 	ErrOwnerRequired            = errors.New("only the group owner can manage participants")
+	ErrOwnerCannotLeave         = errors.New("group owner cannot leave")
 	ErrMemberLimit              = errors.New("group cannot contain more than 50 participants")
 	ErrNotFound                 = errors.New("conversation not found")
 	ErrInvalidCursor            = errors.New("message cursor must be a positive integer")

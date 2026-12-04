@@ -98,3 +98,47 @@ func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversatio
 
 	return nil
 }
+
+func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || memberUserID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin group member removal transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
+		return err
+	}
+
+	group, err := conversationRepository.GetGroupByIDForUser(ctx, conversationID, currentUserID)
+	if err != nil {
+		return err
+	}
+
+	if currentUserID != memberUserID && group.OwnerUserID != currentUserID {
+		return conversation.ErrOwnerRequired
+	}
+
+	if group.OwnerUserID == memberUserID {
+		return conversation.ErrOwnerCannotLeave
+	}
+
+	if err := conversationRepository.removeMember(ctx, conversationID, memberUserID); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit group member removal: %w", err)
+	}
+
+	return nil
+}

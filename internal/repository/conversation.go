@@ -299,6 +299,26 @@ func (repo *ConversationRepository) addMembers(ctx context.Context, conversation
 	return nil
 }
 
+func (repo *ConversationRepository) removeMember(ctx context.Context, conversationID, userID int64) error {
+	result, err := repo.db.ExecContext(ctx, `
+		DELETE FROM conversations_members
+		WHERE conversation_id = $1 AND user_id = $2
+	`, conversationID, userID)
+	if err != nil {
+		return fmt.Errorf("remove conversation member: %w", err)
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count removed conversation members: %w", err)
+	}
+	if count == 0 {
+		return conversation.ErrNotFound
+	}
+
+	return nil
+}
+
 func (repo *ConversationRepository) countMembers(ctx context.Context, conversationID int64) (int, error) {
 	var count int
 
