@@ -84,8 +84,12 @@ func NewUserService(
 	}, nil
 }
 
+func normalizeUsername(username string) string {
+	return strings.ToLower(strings.TrimSpace(username))
+}
+
 func (s *UserService) Register(ctx context.Context, username, name, password string) (*UserSession, error) {
-	username = strings.ToLower(strings.TrimSpace(username))
+	username = normalizeUsername(username)
 	if err := validation.ValidateUsername(username); err != nil {
 		return nil, err
 	}
@@ -134,7 +138,7 @@ func (s *UserService) Login(ctx context.Context, username, password string) (*Us
 		return nil, err
 	}
 
-	username = strings.ToLower(strings.TrimSpace(username))
+	username = normalizeUsername(username)
 	if err := validation.ValidateUsername(username); err != nil {
 		return nil, user.ErrInvalidCredentials
 	}

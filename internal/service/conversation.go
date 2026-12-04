@@ -123,7 +123,7 @@ func (s *ConversationService) CreateDirect(ctx context.Context, currentUserID in
 		return nil, conversation.ErrInvalidParticipants
 	}
 
-	recipientUsername = strings.ToLower(strings.TrimSpace(recipientUsername))
+	recipientUsername = normalizeUsername(recipientUsername)
 	if err := validation.ValidateUsername(recipientUsername); err != nil {
 		return nil, err
 	}
@@ -213,7 +213,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	normalized := make([]string, len(usernames))
 	seenUsernames := make(map[string]struct{}, len(usernames))
 	for i, username := range usernames {
-		username = strings.ToLower(strings.TrimSpace(username))
+		username = normalizeUsername(username)
 		if err := validation.ValidateUsername(username); err != nil {
 			return nil, err
 		}
@@ -283,7 +283,7 @@ func (s *ConversationService) AddMembers(ctx context.Context, conversationID, cu
 	seen := make(map[string]struct{}, len(usernames))
 
 	for _, username := range usernames {
-		username = strings.ToLower(strings.TrimSpace(username))
+		username = normalizeUsername(username)
 		if err := validation.ValidateUsername(username); err != nil {
 			return err
 		}
