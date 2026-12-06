@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 
 	"chat/internal/model/conversation"
@@ -88,7 +87,9 @@ func handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, user.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, user.ErrUsernameTaken)
 	default:
-		log.Printf("internal HTTP error: %v", err)
+		if writer, ok := w.(*statusResponseWriter); ok {
+			writer.internalError = err
+		}
 		writeError(w, http.StatusInternalServerError, errInternalServer)
 	}
 }

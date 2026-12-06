@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
+	"os"
 	"time"
 
 	"chat/internal/config"
 	"chat/internal/handlers"
+	"chat/internal/logger"
 	"chat/internal/password"
 	"chat/internal/photo"
 	"chat/internal/postgres"
@@ -23,6 +24,8 @@ import (
 const sessionLifetime = 7 * 24 * time.Hour
 
 func Run(ctx context.Context, cfg config.Config) (runErr error) {
+	l := logger.New(os.Stderr)
+
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -92,25 +95,31 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	appRouter := router.New(userHandler, conversationHandler, conversationMessageHandler)
 
+	requestIDMiddleware := handlers.RequestIDMiddleware()
+	loggingMiddleware := handlers.LoggingMiddleware(l)
 	crossOriginProtectionMiddleware := handlers.CrossOriginProtectionMiddleware()
 	authRateLimitMiddleware := handlers.AuthRateLimitMiddleware()
 	sessionMiddleware := handlers.SessionMiddleware(sessionService)
-	newHandler := crossOriginProtectionMiddleware(
-		authRateLimitMiddleware(
-			sessionMiddleware(appRouter),
+	newHandler := requestIDMiddleware(
+		loggingMiddleware(
+			crossOriginProtectionMiddleware(
+				authRateLimitMiddleware(
+					sessionMiddleware(appRouter),
+				),
+			),
 		),
 	)
 
 	server.Handler = newHandler
 
-	log.Print("PostgreSQL connected")
-	log.Printf("HTTP server listening on %s", listener.Addr())
+	l.Info("PostgreSQL connected")
+	l.Info("HTTP server listening", "addr", listener.Addr().String())
 
-	if err := serve(ctx, server, listener, 10*time.Second); err != nil {
+	if err := serve(ctx, server, listener, 10*time.Second, l); err != nil {
 		return err
 	}
 
-	log.Print("HTTP server stopped")
+	l.Info("HTTP server stopped")
 
 	return nil
 }

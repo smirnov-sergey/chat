@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"chat/internal/config"
+	"chat/internal/logger"
 	"chat/internal/migrate"
 	"chat/internal/postgres"
 
@@ -56,7 +57,7 @@ func run(args []string) error {
 		return err
 	}
 
-	log.Printf("migrations complete: %d applied", applied)
+	logger.New(os.Stderr).Info("migrations complete", "applied", applied)
 
 	return nil
 }

@@ -2,9 +2,14 @@ package handlers
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 
 	"chat/internal/model/session"
@@ -18,6 +23,77 @@ const (
 
 type SessionAuthenticator interface {
 	Authenticate(ctx context.Context, token string) (*session.Session, error)
+}
+
+func RequestIDMiddleware() func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requestID := rand.Text()
+			ctx := context.WithValue(r.Context(), requestIDContextKey{}, requestID)
+			w.Header().Set("X-Request-ID", requestID)
+			next.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+}
+
+func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			writer := &statusResponseWriter{ResponseWriter: w}
+			next.ServeHTTP(writer, r)
+
+			route := r.Pattern
+			if _, path, ok := strings.Cut(route, " "); ok {
+				route = path
+			}
+			status := writer.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+			if err := writer.internalError; err != nil {
+				for errors.Unwrap(err) != nil {
+					err = errors.Unwrap(err)
+				}
+				logger.ErrorContext(r.Context(), "internal HTTP error",
+					"request_id", requestID,
+					"error_type", fmt.Sprintf("%T", err),
+				)
+			}
+			logger.InfoContext(r.Context(), "request",
+				"request_id", requestID,
+				"method", r.Method,
+				"route", route,
+				"status", status,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+		})
+	}
+}
+
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status        int
+	internalError error
+}
+
+func (w *statusResponseWriter) WriteHeader(status int) {
+	if w.status == 0 && (status >= 200 || status == http.StatusSwitchingProtocols) {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusResponseWriter) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 func CrossOriginProtectionMiddleware() func(http.Handler) http.Handler {
@@ -93,7 +169,10 @@ func SessionMiddleware(sessionAuthenticator SessionAuthenticator) func(http.Hand
 			}
 
 			ctx := context.WithValue(r.Context(), userIDContextKey{}, value.UserID)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			authenticatedRequest := r.WithContext(ctx)
+			next.ServeHTTP(w, authenticatedRequest)
+			// ServeMux sets the pattern on the request it receives.
+			r.Pattern = authenticatedRequest.Pattern
 		})
 	}
 }

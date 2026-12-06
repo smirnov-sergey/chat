@@ -3,12 +3,12 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
-	"fmt"
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 )
@@ -61,9 +61,18 @@ func TestMigrateCommandApplyAndRepeat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("migration command: %v\n%s", err, output)
 		}
-		want := fmt.Sprintf("migrations complete: %d applied", expectedApplied)
-		if !strings.Contains(string(output), want) {
-			t.Fatalf("command output = %q, want %q", output, want)
+		// Goose writes progress before the final application log.
+		lines := bytes.Split(bytes.TrimSpace(output), []byte("\n"))
+		var entry struct {
+			Level   string `json:"level"`
+			Message string `json:"msg"`
+			Applied *int   `json:"applied"`
+		}
+		if err := json.Unmarshal(lines[len(lines)-1], &entry); err != nil {
+			t.Fatalf("decode migration log: %v, output=%q", err, output)
+		}
+		if entry.Level != "INFO" || entry.Message != "migrations complete" || entry.Applied == nil || *entry.Applied != expectedApplied {
+			t.Fatalf("migration log = %q, want INFO migrations complete with applied=%d", output, expectedApplied)
 		}
 		var applied, users, sessions int
 		if err := db.QueryRowContext(ctx, `

@@ -21,7 +21,7 @@
 docker compose --env-file .env -f docker/docker-compose.dev.yml up --build --watch
 ```
 
-После лога `HTTP server listening on [::]:8080` (либо аналогичного адреса)
+После события `HTTP server listening` с адресом контейнера в поле `addr`
 проверьте из другого терминала:
 
 ```powershell

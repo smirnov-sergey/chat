@@ -1,14 +1,19 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
+
+	"chat/internal/logger"
 )
 
 func TestServeWaitsForActiveRequest(t *testing.T) {
@@ -33,7 +38,9 @@ func TestServeWaitsForActiveRequest(t *testing.T) {
 	t.Cleanup(func() { server.Close() })
 
 	result := make(chan error, 1)
-	go func() { result <- serve(ctx, server, listener, 5*time.Second) }()
+	var logs bytes.Buffer
+	appLogger := logger.New(&logs)
+	go func() { result <- serve(ctx, server, listener, 5*time.Second, appLogger) }()
 
 	type response struct {
 		body   string
@@ -79,6 +86,17 @@ func TestServeWaitsForActiveRequest(t *testing.T) {
 		t.Fatalf("serve: %v", err)
 	}
 
+	var entry struct {
+		Level   string `json:"level"`
+		Message string `json:"msg"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &entry); err != nil {
+		t.Fatalf("decode shutdown log: %v", err)
+	}
+	if entry.Level != "INFO" || entry.Message != "shutting down HTTP server" {
+		t.Errorf("unexpected shutdown log: %+v", entry)
+	}
+
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 	if err == nil {
 		conn.Close()
@@ -102,7 +120,7 @@ func TestServeForcesCloseAfterShutdownDeadline(t *testing.T) {
 	t.Cleanup(func() { server.Close() })
 
 	result := make(chan error, 1)
-	go func() { result <- serve(ctx, server, listener, 50*time.Millisecond) }()
+	go func() { result <- serve(ctx, server, listener, 50*time.Millisecond, slog.New(slog.DiscardHandler)) }()
 
 	requestDone := make(chan error, 1)
 	go func() {
@@ -135,7 +153,7 @@ func TestServeReturnsListenerError(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	err := serve(ctx, server, listener, time.Second)
+	err := serve(ctx, server, listener, time.Second, slog.New(slog.DiscardHandler))
 	if !errors.Is(err, net.ErrClosed) {
 		t.Errorf("serve error = %v, want closed listener", err)
 	}

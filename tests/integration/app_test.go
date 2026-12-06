@@ -413,6 +413,9 @@ func doAppRequest(t *testing.T, client *http.Client, req *http.Request, wantStat
 	if response.StatusCode != wantStatus {
 		t.Fatalf("%s %s: status=%d, want %d; body=%s", req.Method, req.URL.Path, response.StatusCode, wantStatus, data)
 	}
+	if response.Header.Get("X-Request-ID") == "" {
+		t.Fatalf("%s %s: response with status %d has no X-Request-ID", req.Method, req.URL.Path, response.StatusCode)
+	}
 
 	return response, data
 }

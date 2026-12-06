@@ -24,6 +24,33 @@ var (
 	_ SessionAuthenticator = (*service.SessionService)(nil)
 )
 
+func TestRequestIDMiddleware(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := r.Context().Value(requestIDContextKey{}).(string)
+		if !ok || id == "" || id != w.Header().Get("X-Request-ID") {
+			t.Fatal("request context and response must have the same server-generated ID")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	handler := RequestIDMiddleware()(next)
+
+	var firstID string
+	for i := range 2 {
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Header.Set("X-Request-ID", "from-client")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		id := rec.Header().Get("X-Request-ID")
+		if rec.Code != http.StatusNoContent || id == "" || id == "from-client" || id == firstID {
+			t.Fatalf("unexpected response: status=%d, request ID=%q", rec.Code, id)
+		}
+		if i == 0 {
+			firstID = id
+		}
+	}
+}
+
 func TestSessionMiddleware(t *testing.T) {
 	type traceKey struct{}
 	ctx := context.WithValue(t.Context(), traceKey{}, "request-trace")
