@@ -5,6 +5,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"image"
@@ -28,6 +29,52 @@ import (
 	"chat/internal/dto"
 	"chat/internal/migrate"
 )
+
+func TestAppRunClosesPostgresAfterPhotoProcessorStartupFailure(t *testing.T) {
+	db := integrationDB(t)
+	settings := testPostgresConfig(t)
+	applicationName := "chat_startup_cleanup_" + rand.Text()
+	t.Setenv("PGAPPNAME", applicationName)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	err := app.Run(ctx, config.Config{
+		HTTPAddr:     "127.0.0.1:0",
+		Postgres:     settings,
+		StorageDir:   t.TempDir(),
+		MaxPhotoSize: 0,
+	})
+	const wantError = "create photo processor: maximum photo file size must be positive"
+	if err == nil || err.Error() != wantError {
+		t.Fatalf("app.Run error = %v, want %q", err, wantError)
+	}
+
+	// PostgreSQL may still be processing the connection termination.
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 5*time.Second)
+	defer stopWaiting()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		var connected bool
+		err := db.QueryRowContext(waitCtx, `
+			SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = $1)
+		`, applicationName).Scan(&connected)
+		if err != nil {
+			t.Fatalf("check app's PostgreSQL connection: %v", err)
+		}
+		if !connected {
+			return
+		}
+
+		select {
+		case <-waitCtx.Done():
+			t.Fatal("PostgreSQL connection remained open after failed startup")
+		case <-ticker.C:
+		}
+	}
+}
 
 func TestAppRunAuthentication(t *testing.T) {
 	db := integrationDB(t)

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -21,7 +22,7 @@ import (
 
 const sessionLifetime = 7 * 24 * time.Hour
 
-func Run(ctx context.Context, cfg config.Config) error {
+func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -42,7 +43,11 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("close PostgreSQL: %w", err))
+		}
+	}()
 
 	userRepository := repository.NewUserRepository(db)
 	userRegistrationStore := repository.NewUserRegistrationStore(db)
@@ -55,7 +60,11 @@ func Run(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return fmt.Errorf("create photo storage: %w", err)
 	}
-	defer photoStorage.Close()
+	defer func() {
+		if err := photoStorage.Close(); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("close photo storage: %w", err))
+		}
+	}()
 
 	photoProcessor, err := photo.NewProcessor(cfg.MaxPhotoSize)
 	if err != nil {
