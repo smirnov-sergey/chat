@@ -54,7 +54,7 @@ func run(args []string) error {
 		return err
 	}
 
-	logger.New(os.Stderr).Info("migrations complete", "applied", applied)
+	logger.NewWithLevel(os.Stderr, cfg.LogLevel).Info("migrations complete", "applied", applied)
 
 	return nil
 }

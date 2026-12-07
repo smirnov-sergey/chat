@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 type Config struct {
 	HTTPAddr            string
+	LogLevel            slog.Level
 	SessionCookieSecure bool
 	StorageDir          string
 	MaxPhotoSize        int64
@@ -40,6 +42,7 @@ func (cfg PostgresConfig) ConnectionString() string {
 func Default() Config {
 	return Config{
 		HTTPAddr:            "127.0.0.1:8080",
+		LogLevel:            slog.LevelInfo,
 		SessionCookieSecure: true,
 	}
 }
@@ -49,6 +52,13 @@ func Load() (Config, error) {
 
 	if addr := os.Getenv("HTTP_ADDR"); addr != "" {
 		cfg.HTTPAddr = addr
+	}
+	if value := os.Getenv("LOG_LEVEL"); value != "" {
+		level, err := parseLogLevel(value)
+		if err != nil {
+			return Config{}, err
+		}
+		cfg.LogLevel = level
 	}
 	if sessionCookieSecureValue := os.Getenv("SESSION_COOKIE_SECURE"); sessionCookieSecureValue != "" {
 		secure, err := strconv.ParseBool(sessionCookieSecureValue)
@@ -81,6 +91,21 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func parseLogLevel(value string) (slog.Level, error) {
+	switch strings.ToUpper(strings.TrimSpace(value)) {
+	case "DEBUG":
+		return slog.LevelDebug, nil
+	case "INFO":
+		return slog.LevelInfo, nil
+	case "WARN":
+		return slog.LevelWarn, nil
+	case "ERROR":
+		return slog.LevelError, nil
+	default:
+		return 0, fmt.Errorf("LOG_LEVEL must be DEBUG, INFO, WARN or ERROR")
+	}
 }
 
 func (cfg PostgresConfig) validate() error {

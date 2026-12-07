@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -50,11 +51,15 @@ func TestPostgresConnectionString(t *testing.T) {
 
 func TestDefaultIgnoresEnvironment(t *testing.T) {
 	t.Setenv("HTTP_ADDR", "127.0.0.1:9090")
+	t.Setenv("LOG_LEVEL", "ERROR")
 	t.Setenv("SESSION_COOKIE_SECURE", "false")
 	t.Setenv("STORAGE_DIR", "custom/photos")
 	t.Setenv("MAX_PHOTO_SIZE", "1")
 	if got := config.Default().HTTPAddr; got != "127.0.0.1:8080" {
 		t.Errorf("HTTPAddr = %q, want 127.0.0.1:8080", got)
+	}
+	if got := config.Default().LogLevel; got != slog.LevelInfo {
+		t.Errorf("LogLevel = %v, want INFO", got)
 	}
 	if !config.Default().SessionCookieSecure {
 		t.Error("default session cookie must be Secure regardless of environment")
@@ -64,6 +69,37 @@ func TestDefaultIgnoresEnvironment(t *testing.T) {
 	}
 	if got := config.Default().MaxPhotoSize; got != 0 {
 		t.Errorf("MaxPhotoSize = %d, want no default for a required setting", got)
+	}
+}
+
+func TestLoadLogLevel(t *testing.T) {
+	setRequiredEnvironment(t)
+	for _, tt := range []struct {
+		value string
+		want  slog.Level
+	}{
+		{"", slog.LevelInfo},
+		{"debug", slog.LevelDebug},
+		{"INFO", slog.LevelInfo},
+		{" warn ", slog.LevelWarn},
+		{"ERROR", slog.LevelError},
+	} {
+		t.Run(tt.value, func(t *testing.T) {
+			t.Setenv("LOG_LEVEL", tt.value)
+			cfg, err := config.Load()
+			if err != nil || cfg.LogLevel != tt.want {
+				t.Fatalf("LogLevel = %v, error = %v, want %v", cfg.LogLevel, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidLogLevel(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("LOG_LEVEL", "verbose")
+	cfg, err := config.Load()
+	if err == nil || !strings.Contains(err.Error(), "LOG_LEVEL") || cfg != (config.Config{}) {
+		t.Fatalf("Load error = %v, want LOG_LEVEL error and no configuration", err)
 	}
 }
 
@@ -260,6 +296,7 @@ func setRequiredEnvironment(t *testing.T) {
 		"POSTGRES_DB": "chat", "POSTGRES_USER": "chat",
 		"POSTGRES_PASSWORD": "test_password", "POSTGRES_SSLMODE": "disable",
 		"STORAGE_DIR": "storage/files", "MAX_PHOTO_SIZE": "5242880",
+		"LOG_LEVEL": "",
 	} {
 		t.Setenv(key, value)
 	}

@@ -54,6 +54,7 @@ func TestMigrateCommandApplyAndRepeat(t *testing.T) {
 			"SESSION_COOKIE_SECURE=false",
 			"STORAGE_DIR=storage/files",
 			"MAX_PHOTO_SIZE=5242880",
+			"LOG_LEVEL=INFO",
 			"PGOPTIONS=-c search_path="+schema,
 		)
 		output, err := command.CombinedOutput()

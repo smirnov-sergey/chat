@@ -25,7 +25,7 @@ import (
 const sessionLifetime = 7 * 24 * time.Hour
 
 func Run(ctx context.Context, cfg config.Config) (runErr error) {
-	l := logger.New(os.Stderr)
+	l := logger.NewWithLevel(os.Stderr, cfg.LogLevel)
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
