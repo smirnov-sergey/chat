@@ -2,9 +2,15 @@ package storage
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
+
+	"chat/internal/logger"
 )
 
 type fakePhotoFile struct {
@@ -37,6 +43,12 @@ func (file *fakePhotoFile) Close() error {
 var _ photoFile = (*fakePhotoFile)(nil)
 
 func TestWritePhoto(t *testing.T) {
+	photos, err := NewPhotoStorage(t.TempDir(), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { photos.Close() })
+
 	writeErr := errors.New("write failed")
 	syncErr := errors.New("sync failed")
 	closeErr := errors.New("close failed")
@@ -57,7 +69,7 @@ func TestWritePhoto(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			file := &fakePhotoFile{writeErr: tt.writeErr, syncErr: tt.syncErr, closeErr: tt.closeErr}
 			data := []byte("prepared photo")
-			err := writePhoto(file, data)
+			err := photos.writePhoto("photo", file, data)
 			if !slices.Equal(file.calls, tt.calls) || !bytes.Equal(file.data, data) {
 				t.Fatalf("calls=%v, data=%q; want calls=%v and unchanged data", file.calls, file.data, tt.calls)
 			}
@@ -70,5 +82,36 @@ func TestWritePhoto(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestWritePhotoLogsCleanupFailure(t *testing.T) {
+	directory := t.TempDir()
+	const filename = "unfinished-photo"
+	if err := os.MkdirAll(filepath.Join(directory, filename, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	photos, err := NewPhotoStorage(directory, logger.New(&output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { photos.Close() })
+
+	writeErr := errors.New("write failed")
+	err = photos.writePhoto(filename, &fakePhotoFile{writeErr: writeErr}, nil)
+	var removeErr *os.PathError
+	if !errors.Is(err, writeErr) || !errors.As(err, &removeErr) {
+		t.Fatalf("error = %v, want both write and removal errors", err)
+	}
+
+	var entry struct {
+		Level string `json:"level"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+		t.Fatalf("decode cleanup warning: %v", err)
+	}
+	if entry.Level != "WARN" {
+		t.Fatalf("cleanup log level = %q, want WARN", entry.Level)
 	}
 }

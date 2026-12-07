@@ -39,9 +39,8 @@ func (storage *PhotoStorage) Save(data []byte) (string, error) {
 		return "", fmt.Errorf("create photo file: %w", err)
 	}
 
-	if err := writePhoto(file, data); err != nil {
-		removeErr := storage.root.Remove(filename)
-		return "", fmt.Errorf("write photo file: %w", errors.Join(err, removeErr))
+	if err := storage.writePhoto(filename, file, data); err != nil {
+		return "", err
 	}
 
 	return filename, nil
@@ -69,11 +68,15 @@ func (storage *PhotoStorage) Close() error {
 	return storage.root.Close()
 }
 
-func writePhoto(file photoFile, data []byte) error {
+func (storage *PhotoStorage) writePhoto(filename string, file photoFile, data []byte) error {
 	_, err := file.Write(data)
 	if err == nil {
 		err = file.Sync()
 	}
 
-	return errors.Join(err, file.Close())
+	if err := errors.Join(err, file.Close()); err != nil {
+		return fmt.Errorf("write photo file: %w", errors.Join(err, storage.Delete(filename)))
+	}
+
+	return nil
 }
