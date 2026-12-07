@@ -200,9 +200,11 @@ func SessionMiddleware(sessionAuthenticator SessionAuthenticator) func(http.Hand
 
 			ctx := context.WithValue(r.Context(), userIDContextKey{}, value.UserID)
 			authenticatedRequest := r.WithContext(ctx)
+			// Preserve the pattern for request logging even if the handler panics.
+			defer func() {
+				r.Pattern = authenticatedRequest.Pattern
+			}()
 			next.ServeHTTP(w, authenticatedRequest)
-			// ServeMux sets the pattern on the request it receives.
-			r.Pattern = authenticatedRequest.Pattern
 		})
 	}
 }
