@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 )
 
@@ -14,10 +15,11 @@ type photoFile interface {
 }
 
 type PhotoStorage struct {
-	root *os.Root
+	root   *os.Root
+	logger *slog.Logger
 }
 
-func NewPhotoStorage(directory string) (*PhotoStorage, error) {
+func NewPhotoStorage(directory string, logger *slog.Logger) (*PhotoStorage, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, fmt.Errorf("create photo directory: %w", err)
 	}
@@ -27,7 +29,7 @@ func NewPhotoStorage(directory string) (*PhotoStorage, error) {
 		return nil, fmt.Errorf("open photo directory: %w", err)
 	}
 
-	return &PhotoStorage{root: root}, nil
+	return &PhotoStorage{root: root, logger: logger}, nil
 }
 
 func (storage *PhotoStorage) Save(data []byte) (string, error) {
@@ -56,6 +58,7 @@ func (storage *PhotoStorage) Read(filename string) ([]byte, error) {
 
 func (storage *PhotoStorage) Delete(filename string) error {
 	if err := storage.root.Remove(filename); err != nil && !errors.Is(err, os.ErrNotExist) {
+		storage.logger.Warn("failed to delete user photo file", "error_type", fmt.Sprintf("%T", err))
 		return fmt.Errorf("delete photo file: %w", err)
 	}
 

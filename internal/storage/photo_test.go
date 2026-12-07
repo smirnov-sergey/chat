@@ -3,7 +3,9 @@ package storage_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,12 +13,49 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/logger"
 	"chat/internal/storage"
 )
 
+func TestPhotoStorageLogsDeleteFailure(t *testing.T) {
+	directory := t.TempDir()
+	const filename = "private-photo-name"
+	if err := os.MkdirAll(filepath.Join(directory, filename, "child"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	var output bytes.Buffer
+	photos, err := storage.NewPhotoStorage(directory, logger.New(&output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { photos.Close() })
+
+	if err := photos.Delete("missing-photo"); err != nil || output.Len() != 0 {
+		t.Fatal("a missing file must not cause an error or a warning")
+	}
+	if err := photos.Delete(filename); err == nil {
+		t.Fatal("expected a delete error for a non-empty directory")
+	}
+	var entry struct {
+		Level     string `json:"level"`
+		Message   string `json:"msg"`
+		ErrorType string `json:"error_type"`
+	}
+	if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+		t.Fatalf("decode delete warning: %v", err)
+	}
+	if entry.Level != "WARN" || entry.Message != "failed to delete user photo file" || entry.ErrorType == "" {
+		t.Fatalf("unexpected delete warning: %+v", entry)
+	}
+	if bytes.Contains(output.Bytes(), []byte(filename)) {
+		t.Fatal("delete warning contains the filename")
+	}
+}
+
 func TestPhotoStorageSaveReadDelete(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "data", "photos")
-	photos, err := storage.NewPhotoStorage(directory)
+	photos, err := storage.NewPhotoStorage(directory, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +92,7 @@ func TestPhotoStorageSaveReadDelete(t *testing.T) {
 	if err := photos.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := storage.NewPhotoStorage(directory)
+	reopened, err := storage.NewPhotoStorage(directory, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +109,7 @@ func TestPhotoStorageRejectsOutsidePaths(t *testing.T) {
 	if err := os.WriteFile(outside, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
-	photos, err := storage.NewPhotoStorage(filepath.Join(parent, "photos"))
+	photos, err := storage.NewPhotoStorage(filepath.Join(parent, "photos"), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +141,7 @@ func TestPhotoStorageRejectsOutsideDirectoryLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	directory := filepath.Join(parent, "photos")
-	photos, err := storage.NewPhotoStorage(directory)
+	photos, err := storage.NewPhotoStorage(directory, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +181,7 @@ func TestNewPhotoStorageRejectsInvalidDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, directory := range []string{"", file, filepath.Join(file, "photos")} {
-		if photos, err := storage.NewPhotoStorage(directory); err == nil || photos != nil {
+		if photos, err := storage.NewPhotoStorage(directory, slog.New(slog.DiscardHandler)); err == nil || photos != nil {
 			if photos != nil {
 				photos.Close()
 			}
@@ -152,7 +191,7 @@ func TestNewPhotoStorageRejectsInvalidDirectory(t *testing.T) {
 }
 
 func TestPhotoStorageClosed(t *testing.T) {
-	photos, err := storage.NewPhotoStorage(t.TempDir())
+	photos, err := storage.NewPhotoStorage(t.TempDir(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

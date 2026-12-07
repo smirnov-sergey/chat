@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -224,24 +223,21 @@ func (s *UserService) UploadPhoto(ctx context.Context, userID int64, data []byte
 	}
 
 	if err := ctx.Err(); err != nil {
-		s.deletePhotoFile(filename)
+		_ = s.photoStorage.Delete(filename)
 		return err
 	}
 
 	previous, err := s.repository.UpdatePhoto(ctx, userID, &filename, time.Now().UTC())
 	if err != nil {
+		// Clean up the new file only when the update definitely did not commit.
 		if errors.Is(err, user.ErrNotFound) {
-			s.deletePhotoFile(filename)
-		} else {
-			// A connection failure can leave the update outcome uncertain.
-			// Removing the new file could break an already committed reference.
-			log.Printf("user photo update failed; retained file %q: %v", filename, err)
+			_ = s.photoStorage.Delete(filename)
 		}
 		return fmt.Errorf("update user photo: %w", err)
 	}
 
 	if previous != nil && *previous != filename {
-		s.deletePhotoFile(*previous)
+		_ = s.photoStorage.Delete(*previous)
 	}
 
 	return nil
@@ -258,7 +254,7 @@ func (s *UserService) DeletePhoto(ctx context.Context, userID int64) error {
 	}
 
 	if previous != nil {
-		s.deletePhotoFile(*previous)
+		_ = s.photoStorage.Delete(*previous)
 	}
 
 	return nil
@@ -296,10 +292,4 @@ func (s *UserService) GetPhoto(ctx context.Context, userID int64) ([]byte, error
 	}
 
 	return nil, user.ErrPhotoNotFound
-}
-
-func (s *UserService) deletePhotoFile(filename string) {
-	if err := s.photoStorage.Delete(filename); err != nil {
-		log.Printf("delete unused user photo %q: %v", filename, err)
-	}
 }
