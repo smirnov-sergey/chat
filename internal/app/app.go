@@ -97,14 +97,17 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	requestIDMiddleware := handlers.RequestIDMiddleware()
 	loggingMiddleware := handlers.LoggingMiddleware(l)
+	recoveryMiddleware := handlers.RecoveryMiddleware(l)
 	crossOriginProtectionMiddleware := handlers.CrossOriginProtectionMiddleware()
 	authRateLimitMiddleware := handlers.AuthRateLimitMiddleware()
 	sessionMiddleware := handlers.SessionMiddleware(sessionService)
 	newHandler := requestIDMiddleware(
 		loggingMiddleware(
-			crossOriginProtectionMiddleware(
-				authRateLimitMiddleware(
-					sessionMiddleware(appRouter),
+			recoveryMiddleware(
+				crossOriginProtectionMiddleware(
+					authRateLimitMiddleware(
+						sessionMiddleware(appRouter),
+					),
 				),
 			),
 		),

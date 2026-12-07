@@ -3,9 +3,11 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -60,6 +62,42 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 				"status", status,
 				"duration_ms", time.Since(start).Milliseconds(),
 			)
+		})
+	}
+}
+
+func RecoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writer, ok := w.(*statusResponseWriter)
+			if !ok {
+				writer = &statusResponseWriter{ResponseWriter: w}
+			}
+
+			defer func() {
+				recovered := recover()
+				if recovered == nil {
+					return
+				}
+				if recovered == http.ErrAbortHandler {
+					panic(recovered)
+				}
+
+				requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
+				logger.ErrorContext(r.Context(), "HTTP handler panic",
+					"request_id", requestID,
+					"panic_type", fmt.Sprintf("%T", recovered),
+					"stack", string(debug.Stack()),
+				)
+
+				if writer.status != 0 {
+					// Let net/http abort a partial response without logging the panic again.
+					panic(http.ErrAbortHandler)
+				}
+				writeError(writer, http.StatusInternalServerError, errInternalServer)
+			}()
+
+			next.ServeHTTP(writer, r)
 		})
 	}
 }
