@@ -3,18 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
 
 	"chat/internal/app"
 	"chat/internal/config"
+	"chat/internal/logger"
 )
 
 func main() {
 	if err := run(); err != nil {
-		log.Print(err)
+		logger.New(os.Stderr).Error("Chat failed", "error", err)
 		os.Exit(1)
 	}
 }

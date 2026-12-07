@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,7 +17,7 @@ import (
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		log.Print(err)
+		logger.New(os.Stderr).Error("migration command failed", "error", err)
 		os.Exit(1)
 	}
 }

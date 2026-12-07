@@ -56,6 +56,8 @@ go run ./cmd/migrate up
 
 Итог команды записывается в `stderr` как JSON-событие `migrations complete`.
 Поле `applied` содержит число применённых миграций.
+При завершении из-за ошибки команда записывает событие `migration command failed`
+уровня `ERROR`.
 
 Команда читает `.env` и использует те же `POSTGRES_*`, что и HTTP-сервер.
 Общий загрузчик конфигурации также требует `STORAGE_DIR` и `MAX_PHOTO_SIZE`;
