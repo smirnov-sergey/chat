@@ -19,12 +19,12 @@ func TestRunRejectsInvalidArguments(t *testing.T) {
 
 func TestRunRejectsMalformedDotEnv(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.WriteFile(".env", []byte("POSTGRES_HOST=\"unterminated\n"), 0600); err != nil {
+	if err := os.WriteFile(".env", []byte("POSTGRES_PASSWORD=\"test-secret\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	err := run([]string{"up"})
-	if err == nil || !strings.HasPrefix(err.Error(), "load .env:") {
-		t.Fatalf("run error = %v, want .env loading error", err)
+	if err == nil || err.Error() != "load .env: invalid syntax" {
+		t.Fatal("want a .env syntax error without the value from the file")
 	}
 }
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,8 +10,6 @@ import (
 
 	"chat/internal/app"
 	"chat/internal/config"
-
-	"github.com/joho/godotenv"
 )
 
 func main() {
@@ -23,8 +20,8 @@ func main() {
 }
 
 func run() error {
-	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("load .env: %w", err)
+	if err := config.LoadDotEnv(); err != nil {
+		return err
 	}
 
 	cfg, err := config.Load()

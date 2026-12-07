@@ -14,8 +14,6 @@ import (
 	"chat/internal/logger"
 	"chat/internal/migrate"
 	"chat/internal/postgres"
-
-	"github.com/joho/godotenv"
 )
 
 func main() {
@@ -30,8 +28,8 @@ func run(args []string) error {
 		return errors.New("usage: go run ./cmd/migrate up")
 	}
 
-	if err := godotenv.Load(); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("load .env: %w", err)
+	if err := config.LoadDotEnv(); err != nil {
+		return err
 	}
 
 	cfg, err := config.Load()
