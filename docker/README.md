@@ -21,15 +21,16 @@
 docker compose --env-file .env -f docker/docker-compose.dev.yml up --build --watch
 ```
 
-После события `HTTP server listening` с адресом контейнера в поле `addr`
-проверьте из другого терминала:
+Проверка запуска из другого терминала.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/health
 docker compose --env-file .env -f docker/docker-compose.dev.yml ps
 ```
 
-Ожидаются лог `PostgreSQL connected`, `200 OK` и PostgreSQL со статусом `healthy`.
+Ожидаются `200 OK` от `/health` и статус `healthy` у PostgreSQL.
+При уровне `INFO` или `DEBUG` приложение также пишет `PostgreSQL connected`
+и `HTTP server listening` с адресом контейнера в поле `addr`.
 Проверка `/health` не подтверждает наличие прикладных таблиц.
 Перед запросами регистрации и входа отдельно примените миграции:
 
