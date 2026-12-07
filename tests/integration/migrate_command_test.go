@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os/exec"
@@ -61,14 +60,12 @@ func TestMigrateCommandApplyAndRepeat(t *testing.T) {
 		if err != nil {
 			t.Fatalf("migration command: %v\n%s", err, output)
 		}
-		// Goose writes progress before the final application log.
-		lines := bytes.Split(bytes.TrimSpace(output), []byte("\n"))
 		var entry struct {
 			Level   string `json:"level"`
 			Message string `json:"msg"`
 			Applied *int   `json:"applied"`
 		}
-		if err := json.Unmarshal(lines[len(lines)-1], &entry); err != nil {
+		if err := json.Unmarshal(output, &entry); err != nil {
 			t.Fatalf("decode migration log: %v, output=%q", err, output)
 		}
 		if entry.Level != "INFO" || entry.Message != "migrations complete" || entry.Applied == nil || *entry.Applied != expectedApplied {

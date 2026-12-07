@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
+		ErrorLog:          slog.NewLogLogger(l.With("component", "net/http").Handler(), slog.LevelError),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
