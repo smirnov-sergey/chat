@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,8 @@ import (
 
 	"chat/internal/logger"
 	"chat/internal/model/session"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestLoggingMiddleware(t *testing.T) {
@@ -84,44 +87,63 @@ func TestLoggingMiddleware(t *testing.T) {
 }
 
 func TestLoggingMiddlewareCorrelatesInternalError(t *testing.T) {
-	var output bytes.Buffer
-	requestLogger := logger.New(&output)
 	cause := errors.New("private details")
-	handler := RequestIDMiddleware()(LoggingMiddleware(requestLogger)(http.HandlerFunc(
-		func(w http.ResponseWriter, _ *http.Request) {
-			handleError(w, &net.OpError{Op: "read", Net: "tcp", Err: cause})
-		},
-	)))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
-
-	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "internal server error") {
-		t.Fatalf("unexpected client response: %d %q", rec.Code, rec.Body.String())
-	}
-	if strings.Contains(output.String(), "private details") || strings.Contains(rec.Body.String(), "private details") {
-		t.Fatal("internal error details leaked")
-	}
-
-	requestID := rec.Header().Get("X-Request-ID")
-	decoder := json.NewDecoder(&output)
-	for _, want := range []struct {
-		level, message, errorType string
+	sqlError := &pgconn.PgError{Code: "23503", Message: "private details"}
+	for _, tt := range []struct {
+		name      string
+		err       error
+		cause     error
+		operation string
+		sqlState  string
 	}{
-		{"ERROR", "internal HTTP error", fmt.Sprintf("%T", cause)},
-		{"INFO", "request", ""},
+		{name: "network", err: &net.OpError{Op: "read", Net: "tcp", Err: cause}, cause: cause, operation: "read"},
+		{name: "file", err: &fs.PathError{Op: "open", Path: "/private-path", Err: cause}, cause: cause, operation: "open"},
+		{name: "postgres", err: sqlError, cause: sqlError, sqlState: "23503"},
 	} {
-		var entry struct {
-			Level     string `json:"level"`
-			Message   string `json:"msg"`
-			RequestID string `json:"request_id"`
-			ErrorType string `json:"error_type"`
-		}
-		if err := decoder.Decode(&entry); err != nil {
-			t.Fatalf("decode %q log: %v", want.message, err)
-		}
-		if requestID == "" || entry.RequestID != requestID || entry.Level != want.level ||
-			entry.Message != want.message || entry.ErrorType != want.errorType {
-			t.Fatalf("unexpected %q log: %+v", want.message, entry)
-		}
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			handler := RequestIDMiddleware()(LoggingMiddleware(logger.New(&output))(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					handleError(w, fmt.Errorf("operation failed: %w", tt.err))
+				},
+			)))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+			if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "internal server error") {
+				t.Fatalf("unexpected client response: %d %q", rec.Code, rec.Body.String())
+			}
+			for _, private := range []string{"private details", "/private-path"} {
+				if strings.Contains(output.String(), private) || strings.Contains(rec.Body.String(), private) {
+					t.Fatal("internal error details leaked")
+				}
+			}
+
+			requestID := rec.Header().Get("X-Request-ID")
+			decoder := json.NewDecoder(&output)
+			for _, want := range []struct {
+				level, message, errorType, operation, sqlState string
+			}{
+				{"ERROR", "internal HTTP error", fmt.Sprintf("%T", tt.cause), tt.operation, tt.sqlState},
+				{"INFO", "request", "", "", ""},
+			} {
+				var entry struct {
+					Level     string `json:"level"`
+					Message   string `json:"msg"`
+					RequestID string `json:"request_id"`
+					ErrorType string `json:"error_type"`
+					Operation string `json:"operation"`
+					SQLState  string `json:"sqlstate"`
+				}
+				if err := decoder.Decode(&entry); err != nil {
+					t.Fatalf("decode %q log: %v", want.message, err)
+				}
+				if requestID == "" || entry.RequestID != requestID || entry.Level != want.level ||
+					entry.Message != want.message || entry.ErrorType != want.errorType ||
+					entry.Operation != want.operation || entry.SQLState != want.sqlState {
+					t.Fatalf("unexpected %q log: %+v", want.message, entry)
+				}
+			}
+		})
 	}
 }

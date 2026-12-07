@@ -3,8 +3,6 @@ package handlers
 import (
 	"context"
 	"crypto/rand"
-	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/netip"
@@ -53,13 +51,7 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 			}
 			requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
 			if err := writer.internalError; err != nil {
-				for errors.Unwrap(err) != nil {
-					err = errors.Unwrap(err)
-				}
-				logger.ErrorContext(r.Context(), "internal HTTP error",
-					"request_id", requestID,
-					"error_type", fmt.Sprintf("%T", err),
-				)
+				logHTTPError(r.Context(), logger, requestID, err)
 			}
 			logger.InfoContext(r.Context(), "request",
 				"request_id", requestID,

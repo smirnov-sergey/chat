@@ -1,7 +1,12 @@
 package handlers
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
 	"net/http"
 
 	"chat/internal/model/conversation"
@@ -92,4 +97,31 @@ func handleError(w http.ResponseWriter, err error) {
 		}
 		writeError(w, http.StatusInternalServerError, errInternalServer)
 	}
+}
+
+func logHTTPError(ctx context.Context, logger *slog.Logger, requestID string, err error) {
+	cause := err
+	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
+		cause = next
+	}
+
+	attrs := []slog.Attr{
+		slog.String("request_id", requestID),
+		slog.String("error_type", fmt.Sprintf("%T", cause)),
+	}
+
+	var sqlError interface{ SQLState() string }
+	var pathError *fs.PathError
+	var networkError *net.OpError
+
+	switch {
+	case errors.As(err, &sqlError):
+		attrs = append(attrs, slog.String("sqlstate", sqlError.SQLState()))
+	case errors.As(err, &pathError):
+		attrs = append(attrs, slog.String("operation", pathError.Op))
+	case errors.As(err, &networkError):
+		attrs = append(attrs, slog.String("operation", networkError.Op))
+	}
+
+	logger.LogAttrs(ctx, slog.LevelError, "internal HTTP error", attrs...)
 }
