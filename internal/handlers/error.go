@@ -25,6 +25,17 @@ var (
 	errTooManyRequests       = errors.New("too many requests")
 )
 
+type httpError struct {
+	stage string
+	err   error
+}
+
+func recordHTTPError(w http.ResponseWriter, stage string, err error) {
+	if writer, ok := w.(*statusResponseWriter); ok {
+		writer.internalErrors = append(writer.internalErrors, httpError{stage: stage, err: err})
+	}
+}
+
 func crossOriginDenied(w http.ResponseWriter, _ *http.Request) {
 	handleError(w, errCrossOriginRequest)
 }
@@ -92,14 +103,13 @@ func handleError(w http.ResponseWriter, err error) {
 	case errors.Is(err, user.ErrUsernameTaken):
 		writeError(w, http.StatusConflict, user.ErrUsernameTaken)
 	default:
-		if writer, ok := w.(*statusResponseWriter); ok {
-			writer.internalError = err
-		}
+		recordHTTPError(w, "handle_request", err)
 		writeError(w, http.StatusInternalServerError, errInternalServer)
 	}
 }
 
-func logHTTPError(ctx context.Context, logger *slog.Logger, requestID string, err error) {
+func logHTTPError(ctx context.Context, logger *slog.Logger, requestID string, failure httpError) {
+	err := failure.err
 	cause := err
 	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
 		cause = next
@@ -107,6 +117,7 @@ func logHTTPError(ctx context.Context, logger *slog.Logger, requestID string, er
 
 	attrs := []slog.Attr{
 		slog.String("request_id", requestID),
+		slog.String("stage", failure.stage),
 		slog.String("error_type", fmt.Sprintf("%T", cause)),
 	}
 

@@ -2,12 +2,14 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"chat/internal/dto"
+	"chat/internal/logger"
 )
 
 func TestWritePNG(t *testing.T) {
@@ -104,5 +106,61 @@ func TestWriteJSONDoesNotRetryAfterWriteError(t *testing.T) {
 	if w.status != http.StatusOK || w.headerCalls != 1 || w.writeCalls != 1 {
 		t.Fatalf("status = %d, header calls = %d, write calls = %d; want 200, 1, 1",
 			w.status, w.headerCalls, w.writeCalls)
+	}
+}
+
+func TestResponseErrorsAreLogged(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		write      http.HandlerFunc
+		wantStages []string
+		wantStatus int
+	}{
+		{
+			name: "invalid JSON response and failed fallback write",
+			write: func(w http.ResponseWriter, _ *http.Request) {
+				writeJSON(w, http.StatusOK, make(chan int))
+			},
+			wantStages: []string{"marshal_response", "write_response"},
+			wantStatus: http.StatusInternalServerError,
+		},
+		{
+			name: "failed PNG write",
+			write: func(w http.ResponseWriter, _ *http.Request) {
+				writePNG(w, []byte("PNG"))
+			},
+			wantStages: []string{"write_photo_response"},
+			wantStatus: http.StatusOK,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var output bytes.Buffer
+			handler := RequestIDMiddleware()(LoggingMiddleware(logger.New(&output))(tt.write))
+			w := &failedResponseWriter{header: make(http.Header)}
+			handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/health", nil))
+
+			if w.status != tt.wantStatus || w.writeCalls != 1 {
+				t.Fatalf("status = %d, writes = %d, want %d and 1", w.status, w.writeCalls, tt.wantStatus)
+			}
+			if bytes.Contains(output.Bytes(), []byte("connection closed")) {
+				t.Fatal("raw write error leaked")
+			}
+
+			decoder := json.NewDecoder(&output)
+			requestID := w.Header().Get("X-Request-ID")
+			for _, stage := range tt.wantStages {
+				var entry struct {
+					Level     string `json:"level"`
+					RequestID string `json:"request_id"`
+					Stage     string `json:"stage"`
+				}
+				if err := decoder.Decode(&entry); err != nil {
+					t.Fatalf("decode response error log: %v", err)
+				}
+				if requestID == "" || entry.RequestID != requestID || entry.Level != "ERROR" || entry.Stage != stage {
+					t.Fatalf("log = %+v, want ERROR at %q for request %q", entry, stage, requestID)
+				}
+			}
+		})
 	}
 }

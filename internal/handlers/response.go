@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -20,7 +19,7 @@ func writeError(w http.ResponseWriter, status int, err error) {
 func writeJSON(w http.ResponseWriter, status int, response any) {
 	data, err := json.Marshal(response)
 	if err != nil {
-		log.Printf("marshal HTTP response: %v", err)
+		recordHTTPError(w, "marshal_response", err)
 		status = http.StatusInternalServerError
 		data = []byte(`{"error":"internal server error"}`)
 	}
@@ -28,7 +27,7 @@ func writeJSON(w http.ResponseWriter, status int, response any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if _, err := w.Write(append(data, '\n')); err != nil {
-		log.Printf("write HTTP response: %v", err)
+		recordHTTPError(w, "write_response", err)
 	}
 }
 
@@ -39,7 +38,7 @@ func writePNG(w http.ResponseWriter, data []byte) {
 	w.WriteHeader(http.StatusOK)
 
 	if _, err := w.Write(data); err != nil {
-		log.Printf("write photo response: %v", err)
+		recordHTTPError(w, "write_photo_response", err)
 	}
 }
 

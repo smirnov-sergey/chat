@@ -52,8 +52,8 @@ func LoggingMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 				status = http.StatusOK
 			}
 			requestID, _ := r.Context().Value(requestIDContextKey{}).(string)
-			if err := writer.internalError; err != nil {
-				logHTTPError(r.Context(), logger, requestID, err)
+			for _, failure := range writer.internalErrors {
+				logHTTPError(r.Context(), logger, requestID, failure)
 			}
 			logger.InfoContext(r.Context(), "request",
 				"request_id", requestID,
@@ -104,8 +104,8 @@ func RecoveryMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
 
 type statusResponseWriter struct {
 	http.ResponseWriter
-	status        int
-	internalError error
+	status         int
+	internalErrors []httpError
 }
 
 func (w *statusResponseWriter) WriteHeader(status int) {
