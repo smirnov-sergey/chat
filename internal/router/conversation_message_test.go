@@ -51,7 +51,7 @@ func TestConversationMessageRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages))
+			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages), nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"text":"hello"}`))
 			req.Header.Set("Content-Type", "application/json")

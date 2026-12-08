@@ -10,6 +10,7 @@ func New(
 	userHandler *handlers.UserHandler,
 	conversationHandler *handlers.ConversationHandler,
 	conversationMessageHandler *handlers.ConversationMessageHandler,
+	conversationEventsHandler *handlers.ConversationEventsHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -18,6 +19,7 @@ func New(
 	routesUsers(mux, userHandler)
 	routesConversations(mux, conversationHandler)
 	routesConversationMessages(mux, conversationMessageHandler)
+	routesConversationEvents(mux, conversationEventsHandler)
 
 	return mux
 }
@@ -48,4 +50,8 @@ func routesConversations(mux *http.ServeMux, conversationHandler *handlers.Conve
 func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *handlers.ConversationMessageHandler) {
 	mux.HandleFunc("POST /conversations/{id}/messages", conversationMessageHandler.Create)
 	mux.HandleFunc("GET /conversations/{id}/messages", conversationMessageHandler.List)
+}
+
+func routesConversationEvents(mux *http.ServeMux, conversationEventsHandler *handlers.ConversationEventsHandler) {
+	mux.HandleFunc("GET /conversations/{id}/events", conversationEventsHandler.Stream)
 }

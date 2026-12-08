@@ -1,0 +1,115 @@
+package handlers
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"time"
+
+	"chat/internal/events"
+	"chat/internal/model/conversation"
+	"chat/internal/model/session"
+)
+
+const (
+	conversationEventWriteTimeout = 5 * time.Second
+	conversationHeartbeatInterval = 15 * time.Second
+)
+
+type ConversationEventsAccess interface {
+	GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
+}
+
+type ConversationEventsHandler struct {
+	access        ConversationEventsAccess
+	subscriptions *events.Subscriptions
+	shutdown      <-chan struct{}
+}
+
+func NewConversationEventsHandler(access ConversationEventsAccess, subscriptions *events.Subscriptions, shutdown <-chan struct{}) *ConversationEventsHandler {
+	return &ConversationEventsHandler{access: access, subscriptions: subscriptions, shutdown: shutdown}
+}
+
+func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	if _, err := h.access.GetByID(ctx, conversationID, currentUserID); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	controller := http.NewResponseController(w)
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
+		handleError(w, err)
+		return
+	}
+	defer func() {
+		// net/http может дописать завершение ответа после возврата обработчика.
+		_ = controller.SetWriteDeadline(time.Now().Add(conversationEventWriteTimeout))
+	}()
+
+	signals, unsubscribe := h.subscriptions.Subscribe(conversationID)
+	defer unsubscribe()
+
+	heartbeat := time.NewTicker(conversationHeartbeatInterval)
+	defer heartbeat.Stop()
+
+	frame := ": connected\n\n"
+	for {
+		if err := writeConversationEvent(w, controller, frame); err != nil {
+			recordHTTPError(w, "write_conversation_event", err)
+			return
+		}
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-h.shutdown:
+			return
+		case _, open := <-signals:
+			if !open {
+				return
+			}
+			frame = "event: messages_changed\ndata: {}\n\n"
+		case <-heartbeat.C:
+			frame = ": heartbeat\n\n"
+		}
+	}
+}
+
+func writeConversationEvent(w http.ResponseWriter, controller *http.ResponseController, frame string) error {
+	if err := controller.SetWriteDeadline(time.Now().Add(conversationEventWriteTimeout)); err != nil {
+		return err
+	}
+
+	if _, err := io.WriteString(w, frame); err != nil {
+		return err
+	}
+
+	if err := controller.Flush(); err != nil {
+		return err
+	}
+
+	return controller.SetWriteDeadline(time.Time{})
+}

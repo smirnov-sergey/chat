@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"chat/internal/config"
+	"chat/internal/events"
 	"chat/internal/handlers"
 	"chat/internal/logger"
 	"chat/internal/password"
@@ -95,7 +96,15 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	conversationMessageService := service.NewConversationMessageService(conversationRepository, conversationMessageRepository, conversationMessageStore)
 	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService)
 
-	appRouter := router.New(userHandler, conversationHandler, conversationMessageHandler)
+	var subscriptions events.Subscriptions
+	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, &subscriptions, ctx.Done())
+
+	appRouter := router.New(
+		userHandler,
+		conversationHandler,
+		conversationMessageHandler,
+		conversationEventsHandler,
+	)
 
 	requestIDMiddleware := handlers.RequestIDMiddleware()
 	loggingMiddleware := handlers.LoggingMiddleware(l)

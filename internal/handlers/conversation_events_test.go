@@ -1,0 +1,120 @@
+package handlers_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"chat/internal/events"
+	"chat/internal/handlers"
+	"chat/internal/model/conversation"
+	"chat/internal/model/session"
+)
+
+func TestConversationEventsRequiresAccess(t *testing.T) {
+	for _, tt := range []struct {
+		name, id, token string
+		status          int
+		message         string
+	}{
+		{"missing session", "7", "", http.StatusUnauthorized, session.ErrInvalid.Error()},
+		{"invalid conversation ID", "0", "session-token", http.StatusBadRequest, "invalid conversation ID"},
+		{"nonparticipant", "7", "session-token", http.StatusNotFound, conversation.ErrNotFound.Error()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
+				if conversationID != 7 || userID != 42 {
+					t.Fatal("incorrect access check arguments")
+				}
+				return nil, conversation.ErrNotFound
+			}}
+			stream := handlers.NewConversationEventsHandler(access, nil, nil)
+			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(stream.Stream))
+			req := httptest.NewRequest(http.MethodGet, "/conversations/"+tt.id+"/events", nil)
+			req.SetPathValue("id", tt.id)
+			if tt.token != "" {
+				req.AddCookie(&http.Cookie{Name: "chat_session", Value: tt.token})
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			assertConversationError(t, rec, tt.status, tt.message)
+		})
+	}
+}
+
+func TestConversationEventsHead(t *testing.T) {
+	access := fakeConversationService{getByID: func(context.Context, int64, int64) (*conversation.Conversation, error) {
+		return &conversation.Conversation{ID: 7}, nil
+	}}
+	stream := handlers.NewConversationEventsHandler(access, nil, nil)
+	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(stream.Stream))
+	req := httptest.NewRequest(http.MethodHead, "/conversations/7/events", nil)
+	req.SetPathValue("id", "7")
+	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Body.Len() != 0 {
+		t.Fatalf("unexpected HEAD response: %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+	}
+}
+
+func TestConversationEventsStream(t *testing.T) {
+	var subscriptions events.Subscriptions
+	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
+		if conversationID != 7 || userID != 42 {
+			return nil, conversation.ErrNotFound
+		}
+		return &conversation.Conversation{ID: conversationID}, nil
+	}}
+	shutdown := make(chan struct{})
+	stream := handlers.NewConversationEventsHandler(access, &subscriptions, shutdown)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
+	handler := handlers.LoggingMiddleware(slog.New(slog.DiscardHandler))(
+		handlers.SessionMiddleware(conversationSessionAuthenticator{})(mux),
+	)
+	streamDone := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(streamDone)
+		handler.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	defer close(shutdown)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/conversations/7/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
+	response, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" ||
+		response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("X-Accel-Buffering") != "no" {
+		t.Fatalf("unexpected stream response: %d %v", response.StatusCode, response.Header)
+	}
+	assertFrame := func(want string) {
+		t.Helper()
+		frame := make([]byte, len(want))
+		if _, err := io.ReadFull(response.Body, frame); err != nil || string(frame) != want {
+			t.Fatalf("frame = %q, error = %v, want %q", frame, err, want)
+		}
+	}
+	assertFrame(": connected\n\n")
+	subscriptions.Notify(7)
+	assertFrame("event: messages_changed\ndata: {}\n\n")
+
+	cancel()
+	select {
+	case <-streamDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stream did not stop after the client disconnected")
+	}
+}

@@ -28,6 +28,7 @@ import (
 	"chat/internal/config"
 	"chat/internal/dto"
 	"chat/internal/migrate"
+	"chat/internal/repository"
 )
 
 func TestAppRunClosesPostgresAfterPhotoProcessorStartupFailure(t *testing.T) {
@@ -382,7 +383,7 @@ func TestAppRunAuthentication(t *testing.T) {
 
 	const login = `{"username":"ivan","password":"long personal password"}`
 	request(http.MethodPost, "/auth/login", login, nil, true, http.StatusForbidden)
-	request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
+	loggedIn, _ := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
 	for range 9 {
 		request(http.MethodPost, "/auth/login", `{"username":"missing","password":"wrong-password"}`, nil, false, http.StatusUnauthorized)
 	}
@@ -394,6 +395,41 @@ func TestAppRunAuthentication(t *testing.T) {
 	if strings.TrimSpace(string(body)) != `{"error":"too many requests"}` || limited.Header.Get("Set-Cookie") != "" {
 		t.Fatal("rate limit response must contain the public error and no new session cookie")
 	}
+
+	t.Run("event stream closes on shutdown", func(t *testing.T) {
+		personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, profile.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := "/conversations/" + strconv.FormatInt(personal.ID, 10) + "/events"
+		request(http.MethodGet, path, "", otherCookies[0], false, http.StatusNotFound)
+		loginCookies := loggedIn.Cookies()
+		if len(loginCookies) != 1 {
+			t.Fatal("login must create a session")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.AddCookie(loginCookies[0])
+		response, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-Request-ID") == "" {
+			t.Fatalf("unexpected event stream response: %d %v", response.StatusCode, response.Header)
+		}
+		const connected = ": connected\n\n"
+		frame := make([]byte, len(connected))
+		if _, err := io.ReadFull(response.Body, frame); err != nil || string(frame) != connected {
+			t.Fatalf("initial stream frame = %q, error = %v", frame, err)
+		}
+		stop()
+		if rest, err := io.ReadAll(response.Body); err != nil || len(rest) != 0 {
+			t.Fatalf("stream did not end cleanly on shutdown: data = %q, error = %v", rest, err)
+		}
+	})
 }
 
 func doAppRequest(t *testing.T, client *http.Client, req *http.Request, wantStatus int) (*http.Response, []byte) {
