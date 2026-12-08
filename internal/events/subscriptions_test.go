@@ -12,12 +12,18 @@ func TestSubscriptionsNotify(t *testing.T) {
 	var subscriptions events.Subscriptions
 	first, _ := subscriptions.Subscribe(7, 42, []byte("first-session-hash"))
 	second, _ := subscriptions.Subscribe(7, 43, []byte("second-session-hash"))
-	unrelated, _ := subscriptions.Subscribe(8, 42, []byte("first-session-hash"))
+	unrelatedConversation, _ := subscriptions.Subscribe(42, 42, []byte("first-session-hash"))
+	firstList, _ := subscriptions.SubscribeList(42, []byte("first-session-hash"))
+	otherSessionList, _ := subscriptions.SubscribeList(42, []byte("other-session-hash"))
+	secondList, _ := subscriptions.SubscribeList(43, []byte("second-session-hash"))
+	unrelatedList, _ := subscriptions.SubscribeList(7, []byte("unrelated-session-hash"))
 
 	notified := make(chan struct{})
 	go func() {
 		subscriptions.Notify(7)
 		subscriptions.Notify(7)
+		subscriptions.NotifyLists([]int64{42, 43})
+		subscriptions.NotifyLists([]int64{42, 43})
 		close(notified)
 	}()
 	select {
@@ -26,7 +32,7 @@ func TestSubscriptionsNotify(t *testing.T) {
 		t.Fatal("a full signal channel blocked notification")
 	}
 
-	for _, signals := range []<-chan struct{}{first, second} {
+	for _, signals := range []<-chan struct{}{first, second, firstList, otherSessionList, secondList} {
 		select {
 		case _, open := <-signals:
 			if !open {
@@ -41,10 +47,12 @@ func TestSubscriptionsNotify(t *testing.T) {
 		default:
 		}
 	}
-	select {
-	case <-unrelated:
-		t.Fatal("subscriber received a signal for a different conversation")
-	default:
+	for _, signals := range []<-chan struct{}{unrelatedConversation, unrelatedList} {
+		select {
+		case <-signals:
+			t.Fatal("an unrelated subscription received a signal")
+		default:
+		}
 	}
 }
 
@@ -83,6 +91,7 @@ func TestSubscriptionsRevoke(t *testing.T) {
 	subscriptions.Notify(7)
 	otherUser, _ := subscriptions.Subscribe(7, 43, []byte("other-user-session-hash"))
 	otherConversation, _ := subscriptions.Subscribe(8, 42, []byte("first-session-hash"))
+	list, _ := subscriptions.SubscribeList(42, []byte("first-session-hash"))
 
 	subscriptions.Revoke(7, 42)
 	unsubscribe()
@@ -99,7 +108,8 @@ func TestSubscriptionsRevoke(t *testing.T) {
 
 	subscriptions.Notify(7)
 	subscriptions.Notify(8)
-	for _, signals := range []<-chan struct{}{otherUser, otherConversation} {
+	subscriptions.NotifyLists([]int64{42})
+	for _, signals := range []<-chan struct{}{otherUser, otherConversation, list} {
 		select {
 		case _, open := <-signals:
 			if !open {
@@ -117,13 +127,15 @@ func TestSubscriptionsRevokeSession(t *testing.T) {
 	first, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
 	second, _ := subscriptions.Subscribe(7, 42, tokenHash)
 	otherConversation, _ := subscriptions.Subscribe(8, 42, tokenHash)
+	list, unsubscribeList := subscriptions.SubscribeList(42, tokenHash)
 	subscriptions.Notify(7)
 	subscriptions.Notify(8)
+	subscriptions.NotifyLists([]int64{42})
 	otherSession, _ := subscriptions.Subscribe(7, 42, []byte("second-session-hash"))
+	otherSessionList, _ := subscriptions.SubscribeList(42, []byte("second-session-hash"))
 
 	subscriptions.RevokeSession([]byte("first-session-hash"))
-	unsubscribe()
-	for _, signals := range []<-chan struct{}{first, second, otherConversation} {
+	for _, signals := range []<-chan struct{}{first, second, otherConversation, list} {
 		select {
 		case _, open := <-signals:
 			if open {
@@ -133,15 +145,20 @@ func TestSubscriptionsRevokeSession(t *testing.T) {
 			t.Fatal("session revocation did not close a subscription")
 		}
 	}
+	unsubscribe()
+	unsubscribeList()
 
 	subscriptions.Notify(7)
-	select {
-	case _, open := <-otherSession:
-		if !open {
-			t.Fatal("session revocation closed the other session's subscription")
+	subscriptions.NotifyLists([]int64{42})
+	for _, signals := range []<-chan struct{}{otherSession, otherSessionList} {
+		select {
+		case _, open := <-signals:
+			if !open {
+				t.Fatal("session revocation closed the other session's subscription")
+			}
+		default:
+			t.Fatal("the other session did not receive a signal")
 		}
-	default:
-		t.Fatal("the other session did not receive a signal")
 	}
 }
 
@@ -154,13 +171,16 @@ func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 		<-start
 		for range 100 {
 			subscriptions.Notify(7)
+			subscriptions.NotifyLists([]int64{42})
 		}
 	})
 	operations.Go(func() {
 		<-start
 		for range 100 {
 			_, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
+			_, unsubscribeList := subscriptions.SubscribeList(42, tokenHash)
 			unsubscribe()
+			unsubscribeList()
 		}
 	})
 	operations.Go(func() {
