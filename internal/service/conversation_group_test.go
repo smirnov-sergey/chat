@@ -78,7 +78,7 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				creations++
 				return &conversation.Group{Conversation: conversation.Conversation{ID: int64(creations), Type: conversation.TypeGroup, CreatedAt: createdAt}, OwnerUserID: ownerID, Name: name}, nil
 			}}
-			s := service.NewConversationService(users, nil, nil, nil, store)
+			s := service.NewConversationService(users, nil, nil, nil, store, nil)
 			for i := 1; i <= 2; i++ {
 				got, err := s.CreateGroup(ctx, 10, "\u2003 Семья \n", usernames)
 				if err != nil || got == nil || got.ID != int64(i) || got.Name != "Семья" || got.OwnerUserID != 10 {
@@ -97,7 +97,7 @@ func TestConversationServiceCreateGroupRejectsOwner(t *testing.T) {
 		users := fakeConversationUsers{getIDsByUsernames: func(context.Context, []string) ([]int64, error) {
 			return ids, nil
 		}}
-		got, err := service.NewConversationService(users, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Team", []string{"ivan", "anna"})
+		got, err := service.NewConversationService(users, nil, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Team", []string{"ivan", "anna"})
 		if got != nil || !errors.Is(err, conversation.ErrInvalidGroupParticipants) {
 			t.Fatalf("creation = (%+v, %v), want invalid participants", got, err)
 		}
@@ -122,7 +122,7 @@ func TestConversationServiceGroupInvalidInput(t *testing.T) {
 		{"duplicate normalized username", 10, "Семья", []string{"anna", " ANNA "}, conversation.ErrInvalidGroupParticipants},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := service.NewConversationService(nil, nil, nil, nil, nil).CreateGroup(t.Context(), tt.ownerID, tt.groupName, tt.usernames)
+			got, err := service.NewConversationService(nil, nil, nil, nil, nil, nil).CreateGroup(t.Context(), tt.ownerID, tt.groupName, tt.usernames)
 			if got != nil || !errors.Is(err, tt.want) {
 				t.Fatalf("creation = (%+v, %v), want %v", got, err, tt.want)
 			}
@@ -173,7 +173,7 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 				creates++
 				return &conversation.Group{}, fmt.Errorf("store: %w", tt.storeError)
 			}}
-			got, err := service.NewConversationService(users, nil, nil, nil, store).CreateGroup(ctx, 10, "Семья", []string{"anna"})
+			got, err := service.NewConversationService(users, nil, nil, nil, store, nil).CreateGroup(ctx, 10, "Семья", []string{"anna"})
 			if got != nil || !errors.Is(err, tt.want) || lookups != tt.wantLookups || creates != tt.wantCreates {
 				t.Fatalf("result = (%+v, %v), lookups/creates=%d/%d; want %v, %d/%d", got, err, lookups, creates, tt.want, tt.wantLookups, tt.wantCreates)
 			}
@@ -188,7 +188,7 @@ func TestConversationServiceGroupMissingBatchParticipant(t *testing.T) {
 		return []int64{20}, nil
 	}}
 	// A missing participant must prevent creation, even when other users exist.
-	got, err := service.NewConversationService(users, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Семья", []string{"anna", "missing"})
+	got, err := service.NewConversationService(users, nil, nil, nil, nil, nil).CreateGroup(t.Context(), 10, "Семья", []string{"anna", "missing"})
 	if got != nil || !errors.Is(err, user.ErrNotFound) || lookups != 1 {
 		t.Fatalf("creation = (%+v, %v), lookups=%d", got, err, lookups)
 	}
@@ -210,20 +210,20 @@ func TestConversationServiceGetGroupByID(t *testing.T) {
 			}
 			return want, nil
 		}}
-		got, err := service.NewConversationService(nil, repo, nil, nil, nil).GetGroupByID(ctx, 7, 10)
+		got, err := service.NewConversationService(nil, repo, nil, nil, nil, nil).GetGroupByID(ctx, 7, 10)
 		if !called || !errors.Is(err, wantError) || (wantError == nil && got != want) || (wantError != nil && got != nil) {
 			t.Fatalf("lookup = (%+v, %v), want error %v", got, err, wantError)
 		}
 	}
 	for _, ids := range [][2]int64{{0, 10}, {-1, 10}, {7, 0}, {7, -1}} {
-		got, err := service.NewConversationService(nil, nil, nil, nil, nil).GetGroupByID(t.Context(), ids[0], ids[1])
+		got, err := service.NewConversationService(nil, nil, nil, nil, nil, nil).GetGroupByID(t.Context(), ids[0], ids[1])
 		if got != nil || !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("invalid IDs: (%+v, %v)", got, err)
 		}
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got, err := service.NewConversationService(nil, nil, nil, nil, nil).GetGroupByID(ctx, 7, 10)
+	got, err := service.NewConversationService(nil, nil, nil, nil, nil, nil).GetGroupByID(ctx, 7, 10)
 	if got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled lookup: (%+v, %v)", got, err)
 	}

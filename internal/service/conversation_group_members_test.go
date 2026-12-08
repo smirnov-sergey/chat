@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"chat/internal/events"
 	"chat/internal/model/conversation"
 	"chat/internal/model/user"
 	"chat/internal/service"
@@ -31,6 +32,9 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
+			var subscriptions events.Subscriptions
+			signals, unsubscribe := subscriptions.Subscribe(7, tt.memberID)
+			defer unsubscribe()
 			calls := 0
 			store := fakeConversationGroupStore{
 				removeMember: func(gotCtx context.Context, id, actorID, memberID int64) error {
@@ -38,22 +42,37 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 					if gotCtx != ctx || id != 7 || actorID != tt.actorID || memberID != tt.memberID {
 						t.Fatalf("unexpected store arguments: group=%d, actor=%d, member=%d", id, actorID, memberID)
 					}
+					select {
+					case <-signals:
+						t.Fatal("subscription changed before the store returned")
+					default:
+					}
 					return tt.storeErr
 				},
 			}
-			s := service.NewConversationService(nil, nil, nil, nil, store)
+			s := service.NewConversationService(nil, nil, nil, nil, store, &subscriptions)
 			if err := s.RemoveMember(ctx, 7, tt.actorID, tt.memberID); !errors.Is(err, tt.storeErr) {
 				t.Fatalf("error = %v, want %v", err, tt.storeErr)
 			}
 			if calls != 1 {
 				t.Fatalf("store calls = %d, want 1", calls)
 			}
+			select {
+			case _, open := <-signals:
+				if open || tt.storeErr != nil {
+					t.Fatal("subscription must close only after successful removal")
+				}
+			default:
+				if tt.storeErr == nil {
+					t.Fatal("successful removal did not close the subscription")
+				}
+			}
 		})
 	}
 }
 
 func TestConversationServiceRemoveMemberRejectsInvalidInput(t *testing.T) {
-	s := service.NewConversationService(nil, nil, nil, nil, nil)
+	s := service.NewConversationService(nil, nil, nil, nil, nil, nil)
 	for _, ids := range [][3]int64{{0, 10, 20}, {7, -1, 20}, {7, 10, 0}} {
 		if err := s.RemoveMember(t.Context(), ids[0], ids[1], ids[2]); !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("IDs %v: error = %v, want ErrNotFound", ids, err)
@@ -109,7 +128,7 @@ func TestConversationServiceAddMembers(t *testing.T) {
 				return nil
 			}}
 			for range 2 {
-				if err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(ctx, 7, 10, names); err != nil {
+				if err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(ctx, 7, 10, names); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -138,7 +157,7 @@ func TestConversationServiceAddMembersDuplicates(t *testing.T) {
 		}
 		return nil
 	}}
-	err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
+	err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
 	if err != nil || !called {
 		t.Fatalf("error = %v, called = %v", err, called)
 	}
@@ -203,7 +222,7 @@ func TestConversationServiceAddMembersFailures(t *testing.T) {
 				calls = append(calls, "store")
 				return fmt.Errorf("store: %w", tt.storeError)
 			}}
-			err := service.NewConversationService(users, repo, nil, nil, store).AddMembers(ctx, tt.id, tt.actor, tt.names)
+			err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(ctx, tt.id, tt.actor, tt.names)
 			if !errors.Is(err, tt.want) || !reflect.DeepEqual(calls, tt.calls) {
 				t.Fatalf("error=%v, calls=%v; want %v, %v", err, calls, tt.want, tt.calls)
 			}

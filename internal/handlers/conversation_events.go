@@ -46,6 +46,14 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	var signals <-chan struct{}
+	if r.Method != http.MethodHead {
+		// Регистрируем поток до проверки участия, чтобы отзыв мог его закрыть.
+		var unsubscribe func()
+		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentUserID)
+		defer unsubscribe()
+	}
+
 	if _, err := h.access.GetByID(ctx, conversationID, currentUserID); err != nil {
 		handleError(w, err)
 		return
@@ -68,9 +76,6 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		// net/http может дописать завершение ответа после возврата обработчика.
 		_ = controller.SetWriteDeadline(time.Now().Add(conversationEventWriteTimeout))
 	}()
-
-	signals, unsubscribe := h.subscriptions.Subscribe(conversationID)
-	defer unsubscribe()
 
 	heartbeat := time.NewTicker(conversationHeartbeatInterval)
 	defer heartbeat.Stop()

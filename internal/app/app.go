@@ -84,11 +84,20 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	userHandler := handlers.NewUserHandler(userService, cfg.SessionCookieSecure, cfg.MaxPhotoSize)
 
+	var subscriptions events.Subscriptions
+
 	conversationRepository := repository.NewConversationRepository(db)
 	conversationDirectStore := repository.NewConversationDirectStore(db)
 	conversationPersonalStore := repository.NewConversationPersonalStore(db)
 	conversationGroupStore := repository.NewConversationGroupStore(db)
-	conversationService := service.NewConversationService(userRepository, conversationRepository, conversationDirectStore, conversationPersonalStore, conversationGroupStore)
+	conversationService := service.NewConversationService(
+		userRepository,
+		conversationRepository,
+		conversationDirectStore,
+		conversationPersonalStore,
+		conversationGroupStore,
+		&subscriptions,
+	)
 	conversationHandler := handlers.NewConversationHandler(conversationService)
 
 	conversationMessageRepository := repository.NewConversationMessageRepository(db)
@@ -96,7 +105,6 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	conversationMessageService := service.NewConversationMessageService(conversationRepository, conversationMessageRepository, conversationMessageStore)
 	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService)
 
-	var subscriptions events.Subscriptions
 	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, &subscriptions, ctx.Done())
 
 	appRouter := router.New(

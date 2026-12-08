@@ -115,7 +115,7 @@ func TestConversationServiceCreateDirect(t *testing.T) {
 				calls = append(calls, "lookup")
 				return want, nil
 			}}
-			got, err := service.NewConversationService(users, repo, store, nil, nil).CreateDirect(ctx, 10, tt.username)
+			got, err := service.NewConversationService(users, repo, store, nil, nil, nil).CreateDirect(ctx, 10, tt.username)
 			if err != nil || got != want {
 				t.Fatalf("CreateDirect = (%+v, %v), want the stored conversation", got, err)
 			}
@@ -149,7 +149,7 @@ func TestConversationServiceCreateDirectInvalidInput(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			// No dependency may be called for invalid input.
-			s := service.NewConversationService(nil, nil, nil, nil, nil)
+			s := service.NewConversationService(nil, nil, nil, nil, nil, nil)
 			got, err := s.CreateDirect(t.Context(), tt.userID, tt.username)
 			if got != nil || !errors.Is(err, tt.want) {
 				t.Fatalf("CreateDirect = (%+v, %v), want nil and %v", got, err, tt.want)
@@ -208,7 +208,7 @@ func TestConversationServiceCreateDirectFailures(t *testing.T) {
 				calls = append(calls, "lookup")
 				return nil, tt.readError
 			}}
-			got, err := service.NewConversationService(users, repo, store, nil, nil).CreateDirect(ctx, 10, " ANNA ")
+			got, err := service.NewConversationService(users, repo, store, nil, nil, nil).CreateDirect(ctx, 10, " ANNA ")
 			if got != nil || !errors.Is(err, tt.want) {
 				t.Fatalf("CreateDirect = (%+v, %v), want nil and %v", got, err, tt.want)
 			}

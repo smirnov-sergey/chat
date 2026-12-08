@@ -26,13 +26,14 @@ func TestConversationEventsRequiresAccess(t *testing.T) {
 		{"nonparticipant", "7", "session-token", http.StatusNotFound, conversation.ErrNotFound.Error()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			var subscriptions events.Subscriptions
 			access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
 				if conversationID != 7 || userID != 42 {
 					t.Fatal("incorrect access check arguments")
 				}
 				return nil, conversation.ErrNotFound
 			}}
-			stream := handlers.NewConversationEventsHandler(access, nil, nil)
+			stream := handlers.NewConversationEventsHandler(access, &subscriptions, nil)
 			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(stream.Stream))
 			req := httptest.NewRequest(http.MethodGet, "/conversations/"+tt.id+"/events", nil)
 			req.SetPathValue("id", tt.id)
@@ -116,5 +117,35 @@ func TestConversationEventsStream(t *testing.T) {
 	case <-streamDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("stream did not stop after the client disconnected")
+	}
+}
+
+func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
+	var subscriptions events.Subscriptions
+	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
+		// Проверка участия уже состоялась, но до её возврата подписка отозвана.
+		subscriptions.Revoke(conversationID, userID)
+		return &conversation.Conversation{ID: conversationID}, nil
+	}}
+	stream := handlers.NewConversationEventsHandler(access, &subscriptions, nil)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
+	server := httptest.NewServer(handlers.SessionMiddleware(conversationSessionAuthenticator{})(mux))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/conversations/7/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
+	response, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != ": connected\n\n" {
+		t.Fatalf("revoked stream must close immediately: status = %d, body = %q, error = %v", response.StatusCode, body, err)
 	}
 }
