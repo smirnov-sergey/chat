@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/dto"
 	"chat/internal/handlers"
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
@@ -25,7 +26,10 @@ func TestConversationHandlerListByUser(t *testing.T) {
 		conversations []conversation.ListItem
 	}{
 		{"ordered list", []conversation.ListItem{
-			{ID: 7, Type: conversation.TypeDirect, Title: "Анна", CreatedAt: createdAt},
+			{
+				ID: 7, Type: conversation.TypeDirect, Title: "Анна", CreatedAt: createdAt,
+				LastMessage: &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 43, Text: "Привет!", CreatedAt: createdAt.Add(time.Minute)},
+			},
 			{ID: 3, Type: conversation.TypePersonal, Title: "Избранное", CreatedAt: createdAt.Add(-time.Hour)},
 			{ID: 2, Type: conversation.TypeGroup, Title: "Семья", CreatedAt: createdAt.Add(-2 * time.Hour)},
 		}},
@@ -68,9 +72,24 @@ func TestConversationHandlerListByUser(t *testing.T) {
 				if err := json.Unmarshal(body[i]["title"], &title); err != nil {
 					t.Fatal(err)
 				}
-				if len(body[i]) != 4 || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
+				if len(body[i]) != 5 || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
 					string(body[i]["created_at"]) != `"`+c.CreatedAt.UTC().Format(time.RFC3339Nano)+`"` {
 					t.Fatalf("unexpected item %d: %s", i, rec.Body.String())
+				}
+				lastMessage := body[i]["last_message"]
+				if c.LastMessage == nil {
+					if string(lastMessage) != "null" {
+						t.Fatalf("item %d last_message = %s, want null", i, lastMessage)
+					}
+					continue
+				}
+				var message dto.ConversationMessageResponse
+				if err := json.Unmarshal(lastMessage, &message); err != nil {
+					t.Fatal(err)
+				}
+				if message.ID != c.LastMessage.ID || message.ConversationID != c.ID || message.SenderUserID != c.LastMessage.SenderUserID ||
+					message.Text != c.LastMessage.Text || message.CreatedAt != c.LastMessage.CreatedAt.UTC() {
+					t.Fatalf("unexpected last_message for item %d: %s", i, lastMessage)
 				}
 			}
 			if len(tt.conversations) == 0 && strings.TrimSpace(rec.Body.String()) != "[]" {

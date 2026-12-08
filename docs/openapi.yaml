@@ -1468,9 +1468,11 @@ paths:
       operationId: listUserConversations
       description: |
         Возвращает все переписки текущего пользователя, определённого по сессии.
-        Каждый элемент имеет одинаковый формат: id, type, title, created_at.
+        Каждый элемент содержит id, type, title, created_at и last_message.
         title — «Избранное» для personal, текущее имя собеседника для direct
         и текущее название группы для group. Владелец и состав группы не включаются.
+        last_message содержит последнее сообщение в том же формате, что и история,
+        либо null для пустой переписки.
         Пагинации нет. Список отсортирован по убыванию времени последнего
         сообщения (с наибольшим ID внутри переписки). Для пустой переписки
         используется её дата создания. При одинаковом времени первыми идут
@@ -1779,6 +1781,7 @@ components:
         - type
         - title
         - created_at
+        - last_message
       properties:
         id:
           type: integer
@@ -1797,6 +1800,11 @@ components:
           format: date-time
           description: Дата создания переписки в UTC; изменение title не меняет её.
           example: '2026-11-24T12:00:00Z'
+        last_message:
+          description: Последнее сообщение переписки или null, если сообщений ещё нет.
+          oneOf:
+            - $ref: '#/components/schemas/ConversationMessageResponse'
+            - type: 'null'
     UserRegistrationRequest:
       type: object
       additionalProperties: false

@@ -71,7 +71,8 @@ func TestToConversationListItemResponse(t *testing.T) {
 			if err := json.Unmarshal(fields["title"], &title); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 4 || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" || string(fields["created_at"]) != `"2026-11-24T12:00:00Z"` {
+			if len(fields) != 5 || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" ||
+				string(fields["created_at"]) != `"2026-11-24T12:00:00Z"` || string(fields["last_message"]) != "null" {
 				t.Fatalf("unexpected list item: %s", data)
 			}
 			if item != before || response.CreatedAt.Location() != time.UTC {

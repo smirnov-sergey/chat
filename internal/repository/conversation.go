@@ -153,12 +153,18 @@ func (repo *ConversationRepository) GetGroupByIDForUser(ctx context.Context, con
 
 func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
 	rows, err := repo.db.QueryContext(ctx, `
-		SELECT c.id, c.type, c.created_at,
-			CASE c.type
-				WHEN 'personal' THEN 'Избранное'
-				WHEN 'direct' THEN u.name
-				WHEN 'group' THEN g.name
-			END AS title
+		SELECT c.id,
+			   c.type,
+			   c.created_at,
+			   CASE c.type
+				   WHEN 'personal' THEN 'Избранное'
+				   WHEN 'direct' THEN u.name
+				   WHEN 'group' THEN g.name
+				   END AS title,
+			   last_message.id,
+			   last_message.sender_user_id,
+			   last_message.text,
+			   last_message.created_at
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
 			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
@@ -168,7 +174,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			END
 			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
 			LEFT JOIN LATERAL (
-				SELECT cm.created_at
+				SELECT cm.id, cm.sender_user_id, cm.text, cm.created_at
 				FROM conversations_messages cm
 				WHERE cm.conversation_id = c.id
 				ORDER BY cm.id DESC
@@ -186,8 +192,25 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 	conversations := make([]conversation.ListItem, 0)
 	for rows.Next() {
 		var c conversation.ListItem
-		if err := rows.Scan(&c.ID, &c.Type, &c.CreatedAt, &c.Title); err != nil {
+		var messageID, senderUserID sql.NullInt64
+		var messageText sql.NullString
+		var messageCreatedAt sql.NullTime
+
+		if err := rows.Scan(
+			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
+			&messageID, &senderUserID, &messageText, &messageCreatedAt,
+		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
+		}
+
+		if messageID.Valid {
+			c.LastMessage = &conversation.Message{
+				ID:             messageID.Int64,
+				ConversationID: c.ID,
+				SenderUserID:   senderUserID.Int64,
+				Text:           messageText.String,
+				CreatedAt:      messageCreatedAt.Time,
+			}
 		}
 		conversations = append(conversations, c)
 	}

@@ -40,19 +40,27 @@ type ConversationResponse struct {
 }
 
 type ConversationListItemResponse struct {
-	ID        int64             `json:"id"`
-	Type      conversation.Type `json:"type"`
-	Title     string            `json:"title"`
-	CreatedAt time.Time         `json:"created_at"`
+	ID          int64                        `json:"id"`
+	Type        conversation.Type            `json:"type"`
+	Title       string                       `json:"title"`
+	CreatedAt   time.Time                    `json:"created_at"`
+	LastMessage *ConversationMessageResponse `json:"last_message"`
 }
 
 func ToConversationListItemResponse(item conversation.ListItem) ConversationListItemResponse {
-	return ConversationListItemResponse{
+	response := ConversationListItemResponse{
 		ID:        item.ID,
 		Type:      item.Type,
 		Title:     item.Title,
 		CreatedAt: item.CreatedAt.UTC(),
 	}
+
+	if item.LastMessage != nil {
+		lastMessage := ToConversationMessageResponse(item.LastMessage)
+		response.LastMessage = &lastMessage
+	}
+
+	return response
 }
 
 func ToConversationResponse(c *conversation.Conversation) ConversationResponse {
