@@ -63,6 +63,40 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 		}
 	}
 
+	t.Run("forward pagination", func(t *testing.T) {
+		for _, tt := range []struct {
+			afterID    int64
+			start, end int
+			more       bool
+		}{
+			{0, 0, 50, true},
+			{messages[49].ID, 50, 100, true},
+			{messages[99].ID, 100, 105, false},
+			{messages[54].ID, 55, 105, false},
+			{messages[104].ID, 105, 105, false},
+		} {
+			page, err := repo.ListAfter(ctx, direct.ID, tt.afterID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if page.Messages == nil || len(page.Messages) != tt.end-tt.start {
+				t.Fatalf("after %d: size=%d, want %d", tt.afterID, len(page.Messages), tt.end-tt.start)
+			}
+			for i, message := range page.Messages {
+				if want := messages[tt.start+i].ID; message.ID != want {
+					t.Fatalf("after %d: message %d has ID %d, want %d", tt.afterID, i, message.ID, want)
+				}
+			}
+			if tt.more {
+				if page.NextCursor == nil || *page.NextCursor != messages[tt.end-1].ID {
+					t.Fatalf("after %d: continuation must reference the last returned message", tt.afterID)
+				}
+			} else if page.NextCursor != nil {
+				t.Fatalf("after %d: unexpected continuation", tt.afterID)
+			}
+		}
+	})
+
 	var beforeID *int64
 	var collected []conversation.Message
 	for pageNumber, wantSize := range []int{50, 50, 5} {

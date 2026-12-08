@@ -9,6 +9,7 @@ var (
 	ErrMemberLimit              = errors.New("group cannot contain more than 50 participants")
 	ErrNotFound                 = errors.New("conversation not found")
 	ErrInvalidCursor            = errors.New("message cursor must be a positive integer")
+	ErrInvalidAfterCursor       = errors.New("message cursor must be a non-negative integer")
 	ErrAlreadyExists            = errors.New("conversation already exists")
 	ErrInvalidParticipants      = errors.New("direct conversation requires two distinct positive user IDs")
 	ErrInvalidGroupParticipants = errors.New("group requires 1 to 49 distinct participants other than its owner")

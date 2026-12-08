@@ -102,3 +102,46 @@ func TestConversationMessageServiceListFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationMessageServiceListAfter(t *testing.T) {
+	dbError := errors.New("database unavailable")
+	for _, tt := range []struct {
+		name                            string
+		afterID                         int64
+		accessError, listError, wantErr error
+		wantList                        bool
+	}{
+		{name: "first page", afterID: 0, wantList: true},
+		{name: "after a message", afterID: 100, wantList: true},
+		{name: "nonparticipant", afterID: 100, accessError: conversation.ErrNotFound, wantErr: conversation.ErrNotFound},
+		{name: "negative cursor", afterID: -1, wantErr: conversation.ErrInvalidAfterCursor},
+		{name: "list failure", afterID: 100, listError: dbError, wantErr: dbError, wantList: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			wantPage := &conversation.MessagePage{Messages: []conversation.Message{{ID: 101, ConversationID: 7}}}
+			checked, listed := false, false
+			access := fakeConversationRepository{getByIDForUser: func(gotCtx context.Context, id, userID int64) (*conversation.Conversation, error) {
+				if gotCtx != ctx || id != 7 || userID != 42 {
+					t.Fatal("incorrect access check arguments")
+				}
+				checked = true
+				return &conversation.Conversation{ID: id}, tt.accessError
+			}}
+			repo := fakeConversationMessageRepository{listAfter: func(gotCtx context.Context, id, afterID int64) (*conversation.MessagePage, error) {
+				if !checked || gotCtx != ctx || id != 7 || afterID != tt.afterID {
+					t.Fatal("listing must follow access checking with the original context and cursor")
+				}
+				listed = true
+				return wantPage, tt.listError
+			}}
+			got, err := service.NewConversationMessageService(access, repo, nil).ListAfter(ctx, 7, 42, tt.afterID)
+			if tt.wantErr != nil {
+				wantPage = nil
+			}
+			if got != wantPage || !errors.Is(err, tt.wantErr) || !checked || listed != tt.wantList {
+				t.Fatalf("result = (%+v, %v), access/list=%v/%v; want (%+v, %v), true/%v", got, err, checked, listed, wantPage, tt.wantErr, tt.wantList)
+			}
+		})
+	}
+}

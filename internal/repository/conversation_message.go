@@ -11,6 +11,11 @@ import (
 
 const conversationMessagePageSize = 50
 
+const conversationMessagesQuery = `
+	SELECT id, conversation_id, sender_user_id, text, created_at
+	FROM conversations_messages
+	WHERE conversation_id = $1`
+
 type conversationMessageQueryer interface {
 	rowQueryer
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -25,20 +30,21 @@ func NewConversationMessageRepository(db conversationMessageQueryer) *Conversati
 }
 
 func (repo *ConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
-	query := `
-		SELECT id, conversation_id, sender_user_id, text, created_at
-		FROM conversations_messages
-		WHERE conversation_id = $1`
-
-	args := []any{conversationID}
-
 	if beforeID != nil {
-		query += " AND id < $2"
-		args = append(args, *beforeID)
+		query := conversationMessagesQuery + " AND id < $2 ORDER BY id DESC LIMIT $3"
+		return repo.listPage(ctx, query, conversationID, *beforeID, conversationMessagePageSize+1)
 	}
 
-	query += " ORDER BY id DESC LIMIT 51"
+	query := conversationMessagesQuery + " ORDER BY id DESC LIMIT $2"
+	return repo.listPage(ctx, query, conversationID, conversationMessagePageSize+1)
+}
 
+func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
+	query := conversationMessagesQuery + " AND id > $2 ORDER BY id ASC LIMIT $3"
+	return repo.listPage(ctx, query, conversationID, afterID, conversationMessagePageSize+1)
+}
+
+func (repo *ConversationMessageRepository) listPage(ctx context.Context, query string, args ...any) (*conversation.MessagePage, error) {
 	rows, err := repo.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation messages: %w", err)

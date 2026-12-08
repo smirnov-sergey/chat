@@ -14,11 +14,16 @@ import (
 )
 
 type fakeConversationMessageRepository struct {
-	list func(context.Context, int64, *int64) (*conversation.MessagePage, error)
+	list      func(context.Context, int64, *int64) (*conversation.MessagePage, error)
+	listAfter func(context.Context, int64, int64) (*conversation.MessagePage, error)
 }
 
 func (fake fakeConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	return fake.list(ctx, conversationID, beforeID)
+}
+
+func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
+	return fake.listAfter(ctx, conversationID, afterID)
 }
 
 type fakeConversationMessageStore func(context.Context, int64, int64, string) (*conversation.Message, error)

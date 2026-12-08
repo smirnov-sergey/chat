@@ -14,6 +14,7 @@ type ConversationMessageAccess interface {
 
 type ConversationMessageRepository interface {
 	List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error)
+	ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error)
 }
 
 type ConversationMessageStore interface {
@@ -31,19 +32,7 @@ func NewConversationMessageService(access ConversationMessageAccess, repository 
 }
 
 func (s *ConversationMessageService) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	if conversationID <= 0 || currentUserID <= 0 {
-		return nil, conversation.ErrNotFound
-	}
-
-	if _, err := s.access.GetByIDForUser(ctx, conversationID, currentUserID); err != nil {
-		return nil, fmt.Errorf("get conversation for message history: %w", err)
-	}
-
-	if err := ctx.Err(); err != nil {
+	if err := s.checkHistoryAccess(ctx, conversationID, currentUserID); err != nil {
 		return nil, err
 	}
 
@@ -57,6 +46,39 @@ func (s *ConversationMessageService) List(ctx context.Context, conversationID, c
 	}
 
 	return page, nil
+}
+
+func (s *ConversationMessageService) ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error) {
+	if err := s.checkHistoryAccess(ctx, conversationID, currentUserID); err != nil {
+		return nil, err
+	}
+
+	if afterID < 0 {
+		return nil, conversation.ErrInvalidAfterCursor
+	}
+
+	page, err := s.repository.ListAfter(ctx, conversationID, afterID)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation messages after cursor: %w", err)
+	}
+
+	return page, nil
+}
+
+func (s *ConversationMessageService) checkHistoryAccess(ctx context.Context, conversationID, currentUserID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	if _, err := s.access.GetByIDForUser(ctx, conversationID, currentUserID); err != nil {
+		return fmt.Errorf("get conversation for message history: %w", err)
+	}
+
+	return ctx.Err()
 }
 
 func (s *ConversationMessageService) Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error) {
