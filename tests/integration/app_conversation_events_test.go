@@ -17,6 +17,28 @@ import (
 )
 
 const messagesChangedFrame = "event: messages_changed\ndata: {}\n\n"
+const conversationsChangedFrame = "event: conversations_changed\ndata: {}\n\n"
+
+func sendAppConversationMessage(t *testing.T, ctx context.Context, client *http.Client, conversationURL string, cookie *http.Cookie, text string) dto.ConversationMessageResponse {
+	t.Helper()
+
+	body, err := json.Marshal(dto.ConversationMessageRequest{Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, conversationURL+"/messages", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	_, data := doAppRequest(t, client, req, http.StatusCreated)
+	var message dto.ConversationMessageResponse
+	if err := json.Unmarshal(data, &message); err != nil {
+		t.Fatal(err)
+	}
+	return message
+}
 
 func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *http.Client, baseURL string, conversationID int64, senderCookie, receiverCookie *http.Cookie) {
 	t.Helper()
@@ -27,22 +49,7 @@ func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *htt
 
 	send := func(text string) dto.ConversationMessageResponse {
 		t.Helper()
-		body, err := json.Marshal(dto.ConversationMessageRequest{Text: text})
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, conversationURL+"/messages", bytes.NewReader(body))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.AddCookie(senderCookie)
-		_, data := doAppRequest(t, sender, req, http.StatusCreated)
-		var message dto.ConversationMessageResponse
-		if err := json.Unmarshal(data, &message); err != nil {
-			t.Fatal(err)
-		}
-		return message
+		return sendAppConversationMessage(t, ctx, sender, conversationURL, senderCookie, text)
 	}
 	read := func(query string) dto.ConversationMessagePageResponse {
 		t.Helper()
@@ -98,6 +105,7 @@ func testAppConversationStreamsAfterLogout(t *testing.T, ctx context.Context, cl
 	t.Helper()
 	conversationURL := baseURL + "/conversations/" + strconv.FormatInt(conversationID, 10)
 	eventsURL := conversationURL + "/events"
+	listEventsURL := baseURL + "/conversations/events"
 	request := func(method, url, body string, cookie *http.Cookie, status int) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewBufferString(body))
@@ -112,14 +120,20 @@ func testAppConversationStreamsAfterLogout(t *testing.T, ctx context.Context, cl
 	}
 
 	revoked := openConversationEventStream(t, ctx, client, eventsURL, logoutCookie)
+	revokedList := openConversationEventStream(t, ctx, client, listEventsURL, logoutCookie)
 	active := openConversationEventStream(t, ctx, client, eventsURL, activeCookie)
+	activeList := openConversationEventStream(t, ctx, client, listEventsURL, activeCookie)
 	request(http.MethodPost, baseURL+"/auth/logout", "", logoutCookie, http.StatusNoContent)
-	if rest, err := io.ReadAll(revoked); err != nil || len(rest) != 0 {
-		t.Fatalf("stream did not end on logout: data = %q, error = %v", rest, err)
+	for _, stream := range []io.Reader{revoked, revokedList} {
+		if rest, err := io.ReadAll(stream); err != nil || len(rest) != 0 {
+			t.Fatalf("stream did not end on logout: data = %q, error = %v", rest, err)
+		}
 	}
 	request(http.MethodGet, eventsURL, "", logoutCookie, http.StatusUnauthorized)
+	request(http.MethodGet, listEventsURL, "", logoutCookie, http.StatusUnauthorized)
 	request(http.MethodPost, conversationURL+"/messages", `{"text":"Сообщение из второй сессии"}`, activeCookie, http.StatusCreated)
 	assertEventFrame(t, active, messagesChangedFrame)
+	assertEventFrame(t, activeList, conversationsChangedFrame)
 }
 
 func openConversationEventStream(t *testing.T, ctx context.Context, client *http.Client, url string, cookie *http.Cookie) io.ReadCloser {

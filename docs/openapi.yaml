@@ -240,8 +240,8 @@ paths:
       summary: Выход пользователя
       description: |
         Удаляет сессию, определённую cookie chat_session, и очищает эту cookie.
-        После успешного удаления закрываются SSE-потоки этой сессии во всех
-        переписках. Остальные сессии пользователя сохраняются.
+        После успешного удаления закрываются SSE-потоки этой сессии
+        для отдельных переписок и общего списка. Остальные сессии сохраняются.
         Тело запроса не требуется.
 
         Повторный выход, отсутствие cookie, некорректный токен, истёкшая или уже
@@ -1344,6 +1344,46 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Content-Type must be application/json
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
+  /conversations/events:
+    get:
+      summary: Подписка на изменения списка переписок
+      operationId: streamConversationListEvents
+      description: |
+        Открывает SSE-поток списка переписок пользователя из действующей сессии.
+        Комментарий `: connected` означает, что поток открыт. После фиксации
+        сообщения в любой переписке пользователя приходит событие
+        `conversations_changed` с данными `{}`. Несколько сообщений могут дать
+        один сигнал. Комментарий `: heartbeat` поддерживает активность соединения.
+
+        Клиент запрашивает `GET /conversations` сразу после открытия потока,
+        в том числе при переподключении, и после каждого `conversations_changed`.
+        Поток закрывается при истечении сессии или выходе через `POST /auth/logout`.
+        Повторное подключение с такой сессией возвращает 401.
+        `HEAD` возвращает заголовки без подписки.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Поток изменений списка переписок.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+            X-Accel-Buffering:
+              schema:
+                type: string
+                const: 'no'
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: ": connected\n\nevent: conversations_changed\ndata: {}\n\n"
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
