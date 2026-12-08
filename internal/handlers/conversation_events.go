@@ -34,11 +34,12 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 
 	ctx := r.Context()
-	currentUserID, ok := userIDFromContext(ctx)
+	currentSession, ok := sessionFromContext(ctx)
 	if !ok {
 		handleError(w, session.ErrInvalid)
 		return
 	}
+	expiresAt := currentSession.ExpiresAt
 
 	conversationID, ok := parsePositiveID(r.PathValue("id"))
 	if !ok {
@@ -50,11 +51,16 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	if r.Method != http.MethodHead {
 		// Регистрируем поток до проверки участия, чтобы отзыв мог его закрыть.
 		var unsubscribe func()
-		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentUserID)
+		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentSession.UserID)
 		defer unsubscribe()
 	}
 
-	if _, err := h.access.GetByID(ctx, conversationID, currentUserID); err != nil {
+	_, err := h.access.GetByID(ctx, conversationID, currentSession.UserID)
+	if !time.Now().Before(expiresAt) {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+	if err != nil {
 		handleError(w, err)
 		return
 	}
@@ -66,6 +72,9 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+
+	ctx, cancel := context.WithDeadline(ctx, expiresAt)
+	defer cancel()
 
 	controller := http.NewResponseController(w)
 	if err := controller.SetWriteDeadline(time.Time{}); err != nil {
@@ -81,8 +90,8 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	defer heartbeat.Stop()
 
 	frame := ": connected\n\n"
-	for {
-		if err := writeConversationEvent(w, controller, frame); err != nil {
+	for ctx.Err() == nil {
+		if err := writeConversationEvent(w, controller, frame, expiresAt); err != nil {
 			recordHTTPError(w, "write_conversation_event", err)
 			return
 		}
@@ -103,8 +112,13 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func writeConversationEvent(w http.ResponseWriter, controller *http.ResponseController, frame string) error {
-	if err := controller.SetWriteDeadline(time.Now().Add(conversationEventWriteTimeout)); err != nil {
+func writeConversationEvent(w http.ResponseWriter, controller *http.ResponseController, frame string, expiresAt time.Time) error {
+	deadline := time.Now().Add(conversationEventWriteTimeout)
+	if expiresAt.Before(deadline) {
+		deadline = expiresAt
+	}
+
+	if err := controller.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
 

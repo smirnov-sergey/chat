@@ -192,13 +192,13 @@ func SessionMiddleware(sessionAuthenticator SessionAuthenticator) func(http.Hand
 				return
 			}
 
-			value, err := sessionAuthenticator.Authenticate(r.Context(), cookie.Value)
+			authenticatedSession, err := sessionAuthenticator.Authenticate(r.Context(), cookie.Value)
 			if err != nil {
 				handleError(w, err)
 				return
 			}
 
-			ctx := context.WithValue(r.Context(), userIDContextKey{}, value.UserID)
+			ctx := context.WithValue(r.Context(), sessionContextKey{}, authenticatedSession)
 			authenticatedRequest := r.WithContext(ctx)
 			// Preserve the pattern for request logging even if the handler panics.
 			defer func() {

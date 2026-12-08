@@ -57,13 +57,19 @@ func (fake fakeConversationService) GetByID(ctx context.Context, conversationID,
 	return fake.getByID(ctx, conversationID, currentUserID)
 }
 
-type conversationSessionAuthenticator struct{}
+type conversationSessionAuthenticator struct {
+	expiresAt time.Time
+}
 
-func (conversationSessionAuthenticator) Authenticate(_ context.Context, token string) (*session.Session, error) {
+func (auth conversationSessionAuthenticator) Authenticate(_ context.Context, token string) (*session.Session, error) {
 	if token != "session-token" {
 		return nil, session.ErrInvalid
 	}
-	return &session.Session{UserID: 42}, nil
+	expiresAt := auth.expiresAt
+	if expiresAt.IsZero() {
+		expiresAt = time.Now().Add(time.Hour)
+	}
+	return &session.Session{UserID: 42, ExpiresAt: expiresAt}, nil
 }
 
 var (

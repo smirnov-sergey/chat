@@ -1,11 +1,23 @@
 package handlers
 
-import "context"
+import (
+	"context"
 
-type userIDContextKey struct{}
+	"chat/internal/model/session"
+)
+
+type sessionContextKey struct{}
 type requestIDContextKey struct{}
 
 func userIDFromContext(ctx context.Context) (int64, bool) {
-	id, ok := ctx.Value(userIDContextKey{}).(int64)
-	return id, ok
+	currentSession, ok := sessionFromContext(ctx)
+	if !ok {
+		return 0, false
+	}
+	return currentSession.UserID, true
+}
+
+func sessionFromContext(ctx context.Context) (*session.Session, bool) {
+	currentSession, ok := ctx.Value(sessionContextKey{}).(*session.Session)
+	return currentSession, ok && currentSession != nil
 }
