@@ -69,14 +69,46 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	expiresAt := currentSession.ExpiresAt
-	_, err := h.access.GetByID(ctx, conversationID, currentSession.UserID)
-	if !time.Now().Before(expiresAt) {
+	if _, err := h.access.GetByID(ctx, conversationID, currentSession.UserID); err != nil {
+		if !time.Now().Before(currentSession.ExpiresAt) {
+			err = session.ErrInvalid
+		}
+
+		handleError(w, err)
+		return
+	}
+
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, "messages_changed")
+}
+
+func (h *ConversationEventsHandler) StreamList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	currentSession, ok := sessionFromContext(r.Context())
+	if !ok {
 		handleError(w, session.ErrInvalid)
 		return
 	}
-	if err != nil {
-		handleError(w, err)
+
+	var signals <-chan struct{}
+	if r.Method != http.MethodHead {
+		// Регистрируем поток до повторной проверки сессии, чтобы отзыв мог его закрыть.
+		var unsubscribe func()
+		signals, unsubscribe = h.subscriptions.SubscribeList(currentSession.UserID, currentSession.TokenHash)
+		defer unsubscribe()
+
+		if _, err := authenticateSession(r, h.sessions); err != nil {
+			handleError(w, err)
+			return
+		}
+	}
+
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, "conversations_changed")
+}
+
+func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.Request, expiresAt time.Time, signals <-chan struct{}, eventName string) {
+	if !time.Now().Before(expiresAt) {
+		handleError(w, session.ErrInvalid)
 		return
 	}
 
@@ -88,7 +120,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ctx, cancel := context.WithDeadline(ctx, expiresAt)
+	ctx, cancel := context.WithDeadline(r.Context(), expiresAt)
 	defer cancel()
 
 	controller := http.NewResponseController(w)
@@ -104,6 +136,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	heartbeat := time.NewTicker(conversationHeartbeatInterval)
 	defer heartbeat.Stop()
 
+	eventFrame := "event: " + eventName + "\ndata: {}\n\n"
 	frame := ": connected\n\n"
 	for ctx.Err() == nil {
 		if err := writeConversationEvent(w, controller, frame, expiresAt); err != nil {
@@ -120,7 +153,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 			if !open {
 				return
 			}
-			frame = "event: messages_changed\ndata: {}\n\n"
+			frame = eventFrame
 		case <-heartbeat.C:
 			frame = ": heartbeat\n\n"
 		}

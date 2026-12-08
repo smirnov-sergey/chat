@@ -13,6 +13,7 @@ import (
 	"chat/internal/handlers"
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
+	"chat/internal/router"
 )
 
 type eventSessionAuthenticator func(context.Context, string) (*session.Session, error)
@@ -61,18 +62,36 @@ func TestConversationEventsHead(t *testing.T) {
 		return &conversation.Conversation{ID: 7}, nil
 	}}
 	stream := handlers.NewConversationEventsHandler(access, nil, nil, nil)
-	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(stream.Stream))
-	req := httptest.NewRequest(http.MethodHead, "/conversations/7/events", nil)
-	req.SetPathValue("id", "7")
-	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Body.Len() != 0 {
-		t.Fatalf("unexpected HEAD response: %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(router.New(nil, nil, nil, stream))
+	for _, path := range []string{"/conversations/7/events", "/conversations/events"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodHead, path, nil)
+			req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Body.Len() != 0 {
+				t.Fatalf("unexpected HEAD response: %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+			}
+		})
 	}
 }
 
 func TestConversationEventsStream(t *testing.T) {
+	for _, tt := range []struct {
+		path, frame string
+		notify      func(*events.Subscriptions)
+	}{
+		{"/conversations/7/events", "event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
+		{"/conversations/events", "event: conversations_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.NotifyLists([]int64{42}) }},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			testConversationEventsStream(t, tt.path, tt.frame, tt.notify)
+		})
+	}
+}
+
+func testConversationEventsStream(t *testing.T, path, frame string, notify func(*events.Subscriptions)) {
+	t.Helper()
 	var subscriptions events.Subscriptions
 	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
 		if conversationID != 7 || userID != 42 {
@@ -83,8 +102,7 @@ func TestConversationEventsStream(t *testing.T) {
 	shutdown := make(chan struct{})
 	auth := conversationSessionAuthenticator{}
 	stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, shutdown)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
+	mux := router.New(nil, nil, nil, stream)
 	handler := handlers.LoggingMiddleware(slog.New(slog.DiscardHandler))(
 		handlers.SessionMiddleware(auth)(mux),
 	)
@@ -97,10 +115,11 @@ func TestConversationEventsStream(t *testing.T) {
 	defer close(shutdown)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/conversations/7/events", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path+"?user_id=999", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("X-User-ID", "999")
 	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
 	response, err := server.Client().Do(req)
 	if err != nil {
@@ -119,8 +138,8 @@ func TestConversationEventsStream(t *testing.T) {
 		}
 	}
 	assertFrame(": connected\n\n")
-	subscriptions.Notify(7)
-	assertFrame("event: messages_changed\ndata: {}\n\n")
+	notify(&subscriptions)
+	assertFrame(frame)
 
 	cancel()
 	select {
@@ -195,6 +214,15 @@ func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
 }
 
 func TestConversationEventsRechecksSessionAfterSubscribe(t *testing.T) {
+	for _, path := range []string{"/conversations/7/events", "/conversations/events"} {
+		t.Run(path, func(t *testing.T) {
+			testConversationEventsRechecksSessionAfterSubscribe(t, path)
+		})
+	}
+}
+
+func testConversationEventsRechecksSessionAfterSubscribe(t *testing.T, path string) {
+	t.Helper()
 	for _, tt := range []struct {
 		name     string
 		revokeOn int
@@ -223,13 +251,12 @@ func TestConversationEventsRechecksSessionAfterSubscribe(t *testing.T) {
 				return &conversation.Conversation{ID: 7}, nil
 			}}
 			stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
+			mux := router.New(nil, nil, nil, stream)
 			server := httptest.NewServer(handlers.SessionMiddleware(auth)(mux))
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/conversations/7/events", nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

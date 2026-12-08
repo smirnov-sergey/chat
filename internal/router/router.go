@@ -54,5 +54,6 @@ func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *
 }
 
 func routesConversationEvents(mux *http.ServeMux, conversationEventsHandler *handlers.ConversationEventsHandler) {
+	mux.HandleFunc("GET /conversations/events", conversationEventsHandler.StreamList)
 	mux.HandleFunc("GET /conversations/{id}/events", conversationEventsHandler.Stream)
 }
