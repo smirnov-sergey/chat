@@ -185,14 +185,7 @@ func SessionMiddleware(sessionAuthenticator SessionAuthenticator) func(http.Hand
 			}
 
 			w.Header().Set("Cache-Control", "no-store")
-			cookie, err := r.Cookie(sessionCookieName)
-
-			if err != nil || cookie.Value == "" {
-				handleError(w, session.ErrInvalid)
-				return
-			}
-
-			authenticatedSession, err := sessionAuthenticator.Authenticate(r.Context(), cookie.Value)
+			authenticatedSession, err := authenticateSession(r, sessionAuthenticator)
 			if err != nil {
 				handleError(w, err)
 				return
@@ -207,4 +200,13 @@ func SessionMiddleware(sessionAuthenticator SessionAuthenticator) func(http.Hand
 			next.ServeHTTP(w, authenticatedRequest)
 		})
 	}
+}
+
+func authenticateSession(r *http.Request, authenticator SessionAuthenticator) (*session.Session, error) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return nil, session.ErrInvalid
+	}
+
+	return authenticator.Authenticate(r.Context(), cookie.Value)
 }

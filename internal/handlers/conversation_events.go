@@ -22,12 +22,23 @@ type ConversationEventsAccess interface {
 
 type ConversationEventsHandler struct {
 	access        ConversationEventsAccess
+	sessions      SessionAuthenticator
 	subscriptions *events.Subscriptions
 	shutdown      <-chan struct{}
 }
 
-func NewConversationEventsHandler(access ConversationEventsAccess, subscriptions *events.Subscriptions, shutdown <-chan struct{}) *ConversationEventsHandler {
-	return &ConversationEventsHandler{access: access, subscriptions: subscriptions, shutdown: shutdown}
+func NewConversationEventsHandler(
+	access ConversationEventsAccess,
+	sessions SessionAuthenticator,
+	subscriptions *events.Subscriptions,
+	shutdown <-chan struct{},
+) *ConversationEventsHandler {
+	return &ConversationEventsHandler{
+		access:        access,
+		sessions:      sessions,
+		subscriptions: subscriptions,
+		shutdown:      shutdown,
+	}
 }
 
 func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
@@ -39,8 +50,6 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		handleError(w, session.ErrInvalid)
 		return
 	}
-	expiresAt := currentSession.ExpiresAt
-
 	conversationID, ok := parsePositiveID(r.PathValue("id"))
 	if !ok {
 		handleError(w, errInvalidConversationID)
@@ -49,12 +58,18 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 
 	var signals <-chan struct{}
 	if r.Method != http.MethodHead {
-		// Регистрируем поток до проверки участия, чтобы отзыв мог его закрыть.
+		// Регистрируем поток до проверки сессии и участия, чтобы отзыв мог его закрыть.
 		var unsubscribe func()
 		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentSession.UserID, currentSession.TokenHash)
 		defer unsubscribe()
+
+		if _, err := authenticateSession(r, h.sessions); err != nil {
+			handleError(w, err)
+			return
+		}
 	}
 
+	expiresAt := currentSession.ExpiresAt
 	_, err := h.access.GetByID(ctx, conversationID, currentSession.UserID)
 	if !time.Now().Before(expiresAt) {
 		handleError(w, session.ErrInvalid)

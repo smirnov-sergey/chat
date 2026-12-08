@@ -15,6 +15,12 @@ import (
 	"chat/internal/model/session"
 )
 
+type eventSessionAuthenticator func(context.Context, string) (*session.Session, error)
+
+func (auth eventSessionAuthenticator) Authenticate(ctx context.Context, token string) (*session.Session, error) {
+	return auth(ctx, token)
+}
+
 func TestConversationEventsRequiresAccess(t *testing.T) {
 	for _, tt := range []struct {
 		name, id, token string
@@ -35,8 +41,9 @@ func TestConversationEventsRequiresAccess(t *testing.T) {
 				}
 				return nil, conversation.ErrNotFound
 			}}
-			stream := handlers.NewConversationEventsHandler(access, &subscriptions, nil)
-			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{expiresAt: tt.expiresAt})(http.HandlerFunc(stream.Stream))
+			auth := conversationSessionAuthenticator{expiresAt: tt.expiresAt}
+			stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
+			handler := handlers.SessionMiddleware(auth)(http.HandlerFunc(stream.Stream))
 			req := httptest.NewRequest(http.MethodGet, "/conversations/"+tt.id+"/events", nil)
 			req.SetPathValue("id", tt.id)
 			if tt.token != "" {
@@ -53,7 +60,7 @@ func TestConversationEventsHead(t *testing.T) {
 	access := fakeConversationService{getByID: func(context.Context, int64, int64) (*conversation.Conversation, error) {
 		return &conversation.Conversation{ID: 7}, nil
 	}}
-	stream := handlers.NewConversationEventsHandler(access, nil, nil)
+	stream := handlers.NewConversationEventsHandler(access, nil, nil, nil)
 	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(stream.Stream))
 	req := httptest.NewRequest(http.MethodHead, "/conversations/7/events", nil)
 	req.SetPathValue("id", "7")
@@ -74,11 +81,12 @@ func TestConversationEventsStream(t *testing.T) {
 		return &conversation.Conversation{ID: conversationID}, nil
 	}}
 	shutdown := make(chan struct{})
-	stream := handlers.NewConversationEventsHandler(access, &subscriptions, shutdown)
+	auth := conversationSessionAuthenticator{}
+	stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, shutdown)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
 	handler := handlers.LoggingMiddleware(slog.New(slog.DiscardHandler))(
-		handlers.SessionMiddleware(conversationSessionAuthenticator{})(mux),
+		handlers.SessionMiddleware(auth)(mux),
 	)
 	streamDone := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -127,11 +135,12 @@ func TestConversationEventsCloseOnSessionExpiry(t *testing.T) {
 	access := fakeConversationService{getByID: func(context.Context, int64, int64) (*conversation.Conversation, error) {
 		return &conversation.Conversation{ID: 7}, nil
 	}}
-	stream := handlers.NewConversationEventsHandler(access, &subscriptions, nil)
+	expiresAt := time.Now().Add(time.Second)
+	auth := conversationSessionAuthenticator{expiresAt: expiresAt}
+	stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
-	expiresAt := time.Now().Add(time.Second)
-	server := httptest.NewServer(handlers.SessionMiddleware(conversationSessionAuthenticator{expiresAt: expiresAt})(mux))
+	server := httptest.NewServer(handlers.SessionMiddleware(auth)(mux))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -161,10 +170,11 @@ func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
 		subscriptions.Revoke(conversationID, userID)
 		return &conversation.Conversation{ID: conversationID}, nil
 	}}
-	stream := handlers.NewConversationEventsHandler(access, &subscriptions, nil)
+	auth := conversationSessionAuthenticator{}
+	stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
-	server := httptest.NewServer(handlers.SessionMiddleware(conversationSessionAuthenticator{})(mux))
+	server := httptest.NewServer(handlers.SessionMiddleware(auth)(mux))
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -181,5 +191,58 @@ func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
 	body, err := io.ReadAll(response.Body)
 	if err != nil || response.StatusCode != http.StatusOK || string(body) != ": connected\n\n" {
 		t.Fatalf("revoked stream must close immediately: status = %d, body = %q, error = %v", response.StatusCode, body, err)
+	}
+}
+
+func TestConversationEventsRechecksSessionAfterSubscribe(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		revokeOn int
+		status   int
+		body     string
+	}{
+		{"logout before subscription", 1, http.StatusUnauthorized, `{"error":"invalid or expired session"}` + "\n"},
+		{"logout during recheck", 2, http.StatusOK, ": connected\n\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var subscriptions events.Subscriptions
+			storedSession := &session.Session{TokenHash: []byte("session-hash"), UserID: 42, ExpiresAt: time.Now().Add(time.Hour)}
+			checks := 0
+			auth := eventSessionAuthenticator(func(_ context.Context, _ string) (*session.Session, error) {
+				checks++
+				if checks > tt.revokeOn {
+					return nil, session.ErrInvalid
+				}
+				if checks == tt.revokeOn {
+					// Сессию прочитали, но logout завершился до возврата проверки.
+					subscriptions.RevokeSession(storedSession.TokenHash)
+				}
+				return storedSession, nil
+			})
+			access := fakeConversationService{getByID: func(context.Context, int64, int64) (*conversation.Conversation, error) {
+				return &conversation.Conversation{ID: 7}, nil
+			}}
+			stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET /conversations/{id}/events", stream.Stream)
+			server := httptest.NewServer(handlers.SessionMiddleware(auth)(mux))
+			defer server.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/conversations/7/events", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
+			response, err := server.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			body, err := io.ReadAll(response.Body)
+			if err != nil || response.StatusCode != tt.status || string(body) != tt.body {
+				t.Fatalf("status = %d, body = %q, error = %v; want %d and %q", response.StatusCode, body, err, tt.status, tt.body)
+			}
+		})
 	}
 }

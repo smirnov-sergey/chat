@@ -110,7 +110,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	)
 	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService)
 
-	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, &subscriptions, ctx.Done())
+	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, sessionService, &subscriptions, ctx.Done())
 
 	appRouter := router.New(
 		userHandler,
