@@ -19,8 +19,9 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create func(context.Context, int64, int64, string) (*conversation.Message, error)
-	list   func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	create    func(context.Context, int64, int64, string) (*conversation.Message, error)
+	list      func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	listAfter func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
 }
 
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, error) {
@@ -187,4 +188,8 @@ func TestConversationMessageHandlerEscapedUnicode(t *testing.T) {
 
 func (fake fakeConversationMessageService) List(ctx context.Context, conversationID, userID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	return fake.list(ctx, conversationID, userID, beforeID)
+}
+
+func (fake fakeConversationMessageService) ListAfter(ctx context.Context, conversationID, userID, afterID int64) (*conversation.MessagePage, error) {
+	return fake.listAfter(ctx, conversationID, userID, afterID)
 }

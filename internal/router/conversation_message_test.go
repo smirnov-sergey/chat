@@ -75,3 +75,7 @@ func TestConversationMessageRoute(t *testing.T) {
 func (fake fakeConversationMessageService) List(ctx context.Context, conversationID, userID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	return fake.list(ctx, conversationID, userID, beforeID)
 }
+
+func (fakeConversationMessageService) ListAfter(context.Context, int64, int64, int64) (*conversation.MessagePage, error) {
+	panic("unexpected ListAfter call")
+}

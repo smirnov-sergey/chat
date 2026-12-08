@@ -71,6 +71,7 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 	}
 	request(http.MethodGet, directID, "", "", nil, 401)
 	request(http.MethodGet, directID, "&before_id=0", "", firstCookie, 400)
+	request(http.MethodGet, personalID, "&after_id=0", "", secondCookie, 404)
 
 	want := []dto.ConversationMessageResponse{first.Messages[1], first.Messages[0]}
 	for i := 0; i < 49; i++ {
@@ -96,6 +97,19 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 		if message != want[len(want)-1-i] {
 			t.Fatalf("unexpected message at position %d", i)
 		}
+	}
+	forward := read(directID, "&after_id=0", firstCookie)
+	if len(forward.Messages) != 50 || forward.NextCursor == nil || *forward.NextCursor != want[49].ID {
+		t.Fatal("forward history must return the first 50 messages and a continuation")
+	}
+	for i, message := range forward.Messages {
+		if message != want[i] {
+			t.Fatalf("unexpected forward message at position %d", i)
+		}
+	}
+	newer := read(directID, "&after_id="+strconv.FormatInt(*forward.NextCursor, 10), secondCookie)
+	if len(newer.Messages) != 1 || newer.Messages[0] != want[50] || newer.NextCursor != nil {
+		t.Fatal("forward continuation must return the final message")
 	}
 	request(http.MethodPost, directID, "", `{"text":"new between pages"}`, secondCookie, 201)
 	last := read(directID, "&before_id="+strconv.FormatInt(*page.NextCursor, 10), secondCookie)

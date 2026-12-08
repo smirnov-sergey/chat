@@ -94,6 +94,27 @@ func TestConversationMessageHandlerListEmpty(t *testing.T) {
 	}
 }
 
+func TestConversationMessageHandlerListAfter(t *testing.T) {
+	for _, cursor := range []int64{0, 150, 9223372036854775807} {
+		query := fmt.Sprintf("after_id=%d", cursor)
+		t.Run(query, func(t *testing.T) {
+			calls := 0
+			s := fakeConversationMessageService{listAfter: func(_ context.Context, id, userID, afterID int64) (*conversation.MessagePage, error) {
+				calls++
+				if id != 7 || userID != 42 || afterID != cursor {
+					t.Fatal("incorrect service arguments")
+				}
+				return &conversation.MessagePage{}, nil
+			}}
+			rec := httptest.NewRecorder()
+			conversationMessageListHandler(s).ServeHTTP(rec, conversationMessageListRequest(query))
+			if rec.Code != http.StatusOK || calls != 1 {
+				t.Fatalf("status = %d, ListAfter calls = %d, want 200 and 1", rec.Code, calls)
+			}
+		})
+	}
+}
+
 func TestConversationMessageHandlerListInvalidRequests(t *testing.T) {
 	for _, query := range []string{"before_id=", "before_id", "before_id=0", "before_id=-1", "before_id=abc", "before_id=1.5", "before_id=9223372036854775808", "before_id=1&before_id=2", "before_id=%XX", "before_id=1;other=2"} {
 		t.Run(query, func(t *testing.T) {
@@ -108,6 +129,25 @@ func TestConversationMessageHandlerListInvalidRequests(t *testing.T) {
 		rec := httptest.NewRecorder()
 		conversationMessageListHandler(nil).ServeHTTP(rec, req)
 		assertConversationError(t, rec, 400, "invalid conversation ID")
+	}
+}
+
+func TestConversationMessageHandlerListInvalidAfterCursor(t *testing.T) {
+	for _, tt := range []struct{ query, message string }{
+		{"after_id", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=-1", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=abc", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=1.5", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=9223372036854775808", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=0&after_id=1", conversation.ErrInvalidAfterCursor.Error()},
+		{"after_id=%XX", conversation.ErrInvalidCursor.Error()},
+		{"before_id=1&after_id=0", "before_id and after_id cannot be combined"},
+	} {
+		t.Run(tt.query, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			conversationMessageListHandler(nil).ServeHTTP(rec, conversationMessageListRequest(tt.query))
+			assertConversationError(t, rec, http.StatusBadRequest, tt.message)
+		})
 	}
 }
 

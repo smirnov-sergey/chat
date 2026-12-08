@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
@@ -15,6 +16,7 @@ const maxConversationMessageBodyBytes = 64 << 10
 type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
+	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
 }
 
 type ConversationMessageHandler struct {
@@ -63,7 +65,8 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
-	currentUserID, ok := userIDFromContext(r.Context())
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
 	if !ok {
 		handleError(w, session.ErrInvalid)
 		return
@@ -81,24 +84,44 @@ func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var beforeID *int64
+	before, hasBefore := query["before_id"]
+	after, hasAfter := query["after_id"]
+	var page *conversation.MessagePage
 
-	if values, exists := query["before_id"]; exists {
-		if len(values) != 1 {
+	switch {
+	case hasBefore && hasAfter:
+		handleError(w, errConflictingMessageCursors)
+		return
+	case hasAfter:
+		if len(after) != 1 {
+			handleError(w, conversation.ErrInvalidAfterCursor)
+			return
+		}
+
+		afterID, parseErr := strconv.ParseInt(after[0], 10, 64)
+		if parseErr != nil || afterID < 0 {
+			handleError(w, conversation.ErrInvalidAfterCursor)
+			return
+		}
+
+		page, err = h.conversationMessageService.ListAfter(ctx, conversationID, currentUserID, afterID)
+	case hasBefore:
+		if len(before) != 1 {
 			handleError(w, conversation.ErrInvalidCursor)
 			return
 		}
 
-		value, ok := parsePositiveID(values[0])
+		beforeID, ok := parsePositiveID(before[0])
 		if !ok {
 			handleError(w, conversation.ErrInvalidCursor)
 			return
 		}
 
-		beforeID = &value
+		page, err = h.conversationMessageService.List(ctx, conversationID, currentUserID, &beforeID)
+	default:
+		page, err = h.conversationMessageService.List(ctx, conversationID, currentUserID, nil)
 	}
 
-	page, err := h.conversationMessageService.List(r.Context(), conversationID, currentUserID, beforeID)
 	if err != nil {
 		handleError(w, err)
 		return

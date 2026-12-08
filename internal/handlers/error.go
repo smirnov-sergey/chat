@@ -17,12 +17,13 @@ import (
 )
 
 var (
-	errInternalServer        = errors.New("internal server error")
-	errCrossOriginRequest    = errors.New("cross-origin request blocked")
-	errInvalidUserID         = errors.New("invalid user ID")
-	errInvalidConversationID = errors.New("invalid conversation ID")
-	errAccessDenied          = errors.New("access denied")
-	errTooManyRequests       = errors.New("too many requests")
+	errInternalServer            = errors.New("internal server error")
+	errCrossOriginRequest        = errors.New("cross-origin request blocked")
+	errInvalidUserID             = errors.New("invalid user ID")
+	errInvalidConversationID     = errors.New("invalid conversation ID")
+	errConflictingMessageCursors = errors.New("before_id and after_id cannot be combined")
+	errAccessDenied              = errors.New("access denied")
+	errTooManyRequests           = errors.New("too many requests")
 )
 
 type httpError struct {
@@ -58,6 +59,10 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, conversation.ErrNotFound)
 	case errors.Is(err, conversation.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidCursor)
+	case errors.Is(err, conversation.ErrInvalidAfterCursor):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidAfterCursor)
+	case errors.Is(err, errConflictingMessageCursors):
+		writeError(w, http.StatusBadRequest, errConflictingMessageCursors)
 	case errors.Is(err, conversation.ErrInvalidParticipants):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidParticipants)
 	case errors.Is(err, conversation.ErrInvalidGroupParticipants):
