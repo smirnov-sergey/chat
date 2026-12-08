@@ -53,8 +53,8 @@ func TestUserProfileHTTP(t *testing.T) {
 	authRateLimitMiddleware := handlers.AuthRateLimitMiddleware()
 	sessionMiddleware := handlers.SessionMiddleware(sessions)
 	h := crossOriginProtectionMiddleware(authRateLimitMiddleware(sessionMiddleware(appRouter)))
-	requestProfile := func(id int64, token string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodGet, "/users/"+strconv.FormatInt(id, 10)+"?user_id=999", nil).WithContext(ctx)
+	requestProfile := func(path, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path+"?user_id=999", nil).WithContext(ctx)
 		req.Header.Set("X-User-ID", "999")
 		if token != "" {
 			req.AddCookie(&http.Cookie{Name: "chat_session", Value: token})
@@ -81,22 +81,24 @@ func TestUserProfileHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec := requestProfile(u.ID, token.Value)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("profile status = %d, want 200; body: %s", rec.Code, rec.Body.String())
-		}
-		var profile dto.UserResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &profile); err != nil {
-			t.Fatal(err)
-		}
-		if profile.ID != u.ID || profile.Username != username || profile.Name != u.Name {
-			t.Fatal("profile must belong to the cookie's session regardless of client-supplied user IDs")
-		}
-		if strings.Contains(rec.Body.String(), u.PasswordHash) || strings.Contains(rec.Body.String(), token.Value) {
-			t.Fatal("profile must not expose the password hash or session token")
-		}
-		if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
-			t.Fatal("profile response must disable caching without issuing cookies")
+		for _, path := range []string{"/users/" + strconv.FormatInt(u.ID, 10), "/users/me"} {
+			rec := requestProfile(path, token.Value)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s status = %d, want 200; body: %s", path, rec.Code, rec.Body.String())
+			}
+			var profile dto.UserResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &profile); err != nil {
+				t.Fatal(err)
+			}
+			if profile.ID != u.ID || profile.Username != username || profile.Name != u.Name {
+				t.Fatalf("%s must return the profile of the cookie's session", path)
+			}
+			if strings.Contains(rec.Body.String(), u.PasswordHash) || strings.Contains(rec.Body.String(), token.Value) {
+				t.Fatalf("%s must not expose the password hash or session token", path)
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
+				t.Fatalf("%s must disable caching without issuing cookies", path)
+			}
 		}
 		after, err := sessions.Authenticate(ctx, token.Value)
 		if err != nil {
@@ -108,7 +110,7 @@ func TestUserProfileHTTP(t *testing.T) {
 	}
 	for i, token := range tokens {
 		foreignID := ids[1-i]
-		rec := requestProfile(foreignID, token)
+		rec := requestProfile("/users/"+strconv.FormatInt(foreignID, 10), token)
 		if rec.Code != http.StatusForbidden || rec.Body.String() != "{\"error\":\"access denied\"}\n" {
 			t.Fatalf("foreign profile status = %d, body = %q; want 403", rec.Code, rec.Body.String())
 		}
@@ -119,10 +121,12 @@ func TestUserProfileHTTP(t *testing.T) {
 	if _, err := db.ExecContext(ctx, "UPDATE sessions SET expires_at = created_at + INTERVAL '1 microsecond' WHERE user_id = $1", ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range []string{"", "malformed", tokens[0], tokens[1]} {
-		rec := requestProfile(ids[0], token)
-		if rec.Code != http.StatusUnauthorized || rec.Body.String() != "{\"error\":\"invalid or expired session\"}\n" {
-			t.Fatalf("invalid session status = %d, body = %q; want 401 with the public session error", rec.Code, rec.Body.String())
+	for _, path := range []string{"/users/" + strconv.FormatInt(ids[0], 10), "/users/me"} {
+		for _, token := range []string{"", "malformed", tokens[0], tokens[1]} {
+			rec := requestProfile(path, token)
+			if rec.Code != http.StatusUnauthorized || rec.Body.String() != "{\"error\":\"invalid or expired session\"}\n" {
+				t.Fatalf("%s status = %d, body = %q; want 401 with the public session error", path, rec.Code, rec.Body.String())
+			}
 		}
 	}
 }

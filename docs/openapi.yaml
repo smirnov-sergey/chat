@@ -291,6 +291,25 @@ paths:
               example:
                 error: internal server error
 
+  /users/me:
+    get:
+      summary: Получение текущего пользователя
+      description: |
+        Определяет пользователя по действующей сессии из cookie chat_session.
+        Чтение профиля не продлевает сессию и не выдаёт новую cookie.
+      operationId: getCurrentUser
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          $ref: '#/components/responses/UserProfile'
+        '401':
+          $ref: '#/components/responses/UserProfileUnauthorized'
+        '404':
+          $ref: '#/components/responses/UserProfileNotFound'
+        '500':
+          $ref: '#/components/responses/UserProfileInternalError'
+
   /users/{id}:
     get:
       summary: Получение пользователя по ID
@@ -319,16 +338,7 @@ paths:
           example: 42
       responses:
         '200':
-          description: Профиль пользователя из действующей сессии.
-          headers:
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UserResponse'
+          $ref: '#/components/responses/UserProfile'
         '400':
           description: ID не является положительным целым числом в диапазоне int64.
           content:
@@ -338,13 +348,7 @@ paths:
               example:
                 error: invalid user ID
         '401':
-          description: Cookie отсутствует, токен некорректен либо сессия истекла или отозвана.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: invalid or expired session
+          $ref: '#/components/responses/UserProfileUnauthorized'
         '403':
           description: ID из URL не совпадает с ID пользователя сессии.
           content:
@@ -354,21 +358,9 @@ paths:
               example:
                 error: access denied
         '404':
-          description: Запись пользователя с собственным ID не найдена.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: user not found
+          $ref: '#/components/responses/UserProfileNotFound'
         '500':
-          description: Внутренняя ошибка. Технические подробности клиенту не возвращаются.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: internal server error
+          $ref: '#/components/responses/UserProfileInternalError'
 
   /users/{id}/photo:
     get:
@@ -1506,6 +1498,41 @@ paths:
 
 components:
   responses:
+    UserProfile:
+      description: Профиль пользователя из действующей сессии.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/UserResponse'
+    UserProfileUnauthorized:
+      description: Cookie отсутствует, токен некорректен либо сессия истекла или отозвана.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: invalid or expired session
+    UserProfileNotFound:
+      description: Запись пользователя с собственным ID не найдена.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: user not found
+    UserProfileInternalError:
+      description: Внутренняя ошибка. Технические подробности клиенту не возвращаются.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: internal server error
     ConversationUnauthorized:
       description: Cookie отсутствует, токен некорректен либо сессия истекла или отозвана.
       content:

@@ -31,6 +31,7 @@ func routesAuth(mux *http.ServeMux, userHandler *handlers.UserHandler) {
 }
 
 func routesUsers(mux *http.ServeMux, userHandler *handlers.UserHandler) {
+	mux.HandleFunc("GET /users/me", userHandler.GetMe)
 	mux.HandleFunc("GET /users/{id}", userHandler.GetByID)
 	mux.HandleFunc("PUT /users/{id}/photo", userHandler.UploadPhoto)
 	mux.HandleFunc("GET /users/{id}/photo", userHandler.GetPhoto)

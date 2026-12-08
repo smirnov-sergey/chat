@@ -85,6 +85,18 @@ func (h *UserHandler) Login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dto.ToUserResponse(result.User))
 }
 
+func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	id, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	h.writeProfile(r.Context(), w, id)
+}
+
 func (h *UserHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -94,13 +106,7 @@ func (h *UserHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, err := h.userService.GetByID(r.Context(), id)
-	if err != nil {
-		handleError(w, err)
-		return
-	}
-
-	writeJSON(w, http.StatusOK, dto.ToUserResponse(u))
+	h.writeProfile(r.Context(), w, id)
 }
 
 func (h *UserHandler) Logout(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +187,16 @@ func (h *UserHandler) DeletePhoto(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *UserHandler) writeProfile(ctx context.Context, w http.ResponseWriter, id int64) {
+	u, err := h.userService.GetByID(ctx, id)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToUserResponse(u))
 }
 
 func requireOwnUserID(r *http.Request) (int64, error) {

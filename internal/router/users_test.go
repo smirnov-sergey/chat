@@ -34,7 +34,17 @@ func unexpectedSessionAuthenticator(t *testing.T) fakeSessionAuthenticator {
 }
 
 func TestUserProfileHTTP(t *testing.T) {
-	req := httptest.NewRequest(http.MethodGet, "/users/42?user_id=999", nil)
+	t.Run("by ID", func(t *testing.T) {
+		testUserProfileHTTP(t, "/users/42")
+	})
+	t.Run("current user", func(t *testing.T) {
+		testUserProfileHTTP(t, "/users/me")
+	})
+}
+
+func testUserProfileHTTP(t *testing.T, path string) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, path+"?user_id=999", nil)
 	req.Header.Set("X-User-ID", "999")
 	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
 	now := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC)
