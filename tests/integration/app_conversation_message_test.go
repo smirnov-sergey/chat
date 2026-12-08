@@ -111,4 +111,7 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 	t.Run("history", func(t *testing.T) {
 		testAppConversationMessageHistory(t, ctx, db, client, baseURL, direct.ID, personal.ID, firstCookie, secondCookie)
 	})
+	t.Run("realtime reconnect", func(t *testing.T) {
+		testAppConversationReconnect(t, ctx, client, baseURL, direct.ID, firstCookie, secondCookie)
+	})
 }

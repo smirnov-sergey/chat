@@ -137,28 +137,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
 	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
-	openMemberStream := func() io.Reader {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path+"/events", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.AddCookie(secondCookie)
-		response, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { response.Body.Close() })
-		if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" {
-			t.Fatalf("unexpected group event stream response: %d %v", response.StatusCode, response.Header)
-		}
-		const connected = ": connected\n\n"
-		frame := make([]byte, len(connected))
-		if _, err := io.ReadFull(response.Body, frame); err != nil || string(frame) != connected {
-			t.Fatalf("initial stream frame = %q, error = %v", frame, err)
-		}
-		return response.Body
-	}
+	eventsURL := baseURL + path + "/events"
 	assertStreamClosed := func(stream io.Reader) {
 		t.Helper()
 		if rest, err := io.ReadAll(stream); err != nil || len(rest) != 0 {
@@ -167,7 +146,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("DELETE", ownerPath, "", firstCookie, 409)
 	request("DELETE", ownerPath, "", secondCookie, 403)
-	stream := openMemberStream()
+	stream := openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
 	request("DELETE", memberPath, "", secondCookie, 204)
 	assertStreamClosed(stream)
 	request("DELETE", memberPath, "", secondCookie, 404)
@@ -223,7 +202,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		}
 	}
 	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
-	stream = openMemberStream()
+	stream = openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
 	request("DELETE", memberPath, "", firstCookie, 204)
 	assertStreamClosed(stream)
 	request("DELETE", memberPath, "", firstCookie, 404)

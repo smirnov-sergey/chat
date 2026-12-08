@@ -407,26 +407,9 @@ func TestAppRunAuthentication(t *testing.T) {
 		if len(loginCookies) != 1 {
 			t.Fatal("login must create a session")
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.AddCookie(loginCookies[0])
-		response, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-Request-ID") == "" {
-			t.Fatalf("unexpected event stream response: %d %v", response.StatusCode, response.Header)
-		}
-		const connected = ": connected\n\n"
-		frame := make([]byte, len(connected))
-		if _, err := io.ReadFull(response.Body, frame); err != nil || string(frame) != connected {
-			t.Fatalf("initial stream frame = %q, error = %v", frame, err)
-		}
+		stream := openConversationEventStream(t, ctx, client, baseURL+path, loginCookies[0])
 		stop()
-		if rest, err := io.ReadAll(response.Body); err != nil || len(rest) != 0 {
+		if rest, err := io.ReadAll(stream); err != nil || len(rest) != 0 {
 			t.Fatalf("stream did not end cleanly on shutdown: data = %q, error = %v", rest, err)
 		}
 	})
