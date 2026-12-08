@@ -102,7 +102,12 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	conversationMessageRepository := repository.NewConversationMessageRepository(db)
 	conversationMessageStore := repository.NewConversationMessageStore(db)
-	conversationMessageService := service.NewConversationMessageService(conversationRepository, conversationMessageRepository, conversationMessageStore)
+	conversationMessageService := service.NewConversationMessageService(
+		conversationRepository,
+		conversationMessageRepository,
+		conversationMessageStore,
+		&subscriptions,
+	)
 	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService)
 
 	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, &subscriptions, ctx.Done())

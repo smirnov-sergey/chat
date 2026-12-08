@@ -21,14 +21,24 @@ type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error)
 }
 
+type ConversationMessageNotifier interface {
+	Notify(conversationID int64)
+}
+
 type ConversationMessageService struct {
 	access     ConversationMessageAccess
 	repository ConversationMessageRepository
 	store      ConversationMessageStore
+	notifier   ConversationMessageNotifier
 }
 
-func NewConversationMessageService(access ConversationMessageAccess, repository ConversationMessageRepository, store ConversationMessageStore) *ConversationMessageService {
-	return &ConversationMessageService{access: access, repository: repository, store: store}
+func NewConversationMessageService(
+	access ConversationMessageAccess,
+	repository ConversationMessageRepository,
+	store ConversationMessageStore,
+	notifier ConversationMessageNotifier,
+) *ConversationMessageService {
+	return &ConversationMessageService{access: access, repository: repository, store: store, notifier: notifier}
 }
 
 func (s *ConversationMessageService) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
@@ -98,6 +108,8 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 	if err != nil {
 		return nil, fmt.Errorf("create conversation message: %w", err)
 	}
+
+	s.notifier.Notify(conversationID)
 
 	return message, nil
 }

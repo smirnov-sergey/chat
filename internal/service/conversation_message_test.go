@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/events"
 	"chat/internal/model/conversation"
 	"chat/internal/repository"
 	"chat/internal/service"
@@ -41,7 +42,11 @@ var (
 )
 
 func TestConversationMessageServiceCreate(t *testing.T) {
-	ctx := t.Context()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var subscriptions events.Subscriptions
+	signals, unsubscribe := subscriptions.Subscribe(7, 43)
+	defer unsubscribe()
 	text := "  Привет 👋\n\tмир  "
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	calls := 0
@@ -50,41 +55,64 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 		if gotCtx != ctx || id != 7 || userID != 42 || gotText != text {
 			t.Fatal("store must receive original context, IDs and unchanged text")
 		}
+		select {
+		case <-signals:
+			t.Fatal("notification arrived before the store returned")
+		default:
+		}
+		// Запрос может быть отменён сразу после фиксации сообщения.
+		cancel()
 		return want, nil
 	})
-	got, err := service.NewConversationMessageService(nil, nil, store).Create(ctx, 7, 42, text)
+	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(ctx, 7, 42, text)
 	if err != nil || got != want || calls != 1 {
 		t.Fatalf("result = (%+v, %v), want stored message", got, err)
+	}
+	select {
+	case _, open := <-signals:
+		if !open {
+			t.Fatal("message notification closed the subscription")
+		}
+	default:
+		t.Fatal("no notification after the message was stored")
 	}
 }
 
 func TestConversationMessageServiceCreateInvalidInput(t *testing.T) {
 	for _, ids := range [][2]int64{{0, 42}, {-1, 42}, {7, 0}, {7, -1}} {
-		got, err := service.NewConversationMessageService(nil, nil, nil).Create(t.Context(), ids[0], ids[1], "text")
+		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), ids[0], ids[1], "text")
 		if got != nil || !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("IDs %v: result = (%+v, %v), want not found", ids, got, err)
 		}
 	}
-	got, err := service.NewConversationMessageService(nil, nil, nil).Create(t.Context(), 7, 42, " \t\n")
+	got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), 7, 42, " \t\n")
 	if got != nil || !errors.Is(err, validation.ErrInvalidConversationMessageText) {
 		t.Fatalf("result = (%+v, %v), want invalid text", got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got, err = service.NewConversationMessageService(nil, nil, nil).Create(ctx, 7, 42, "text")
+	got, err = service.NewConversationMessageService(nil, nil, nil, nil).Create(ctx, 7, 42, "text")
 	if got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("result = (%+v, %v), want canceled", got, err)
 	}
 }
 
 func TestConversationMessageServiceCreateFailures(t *testing.T) {
+	var subscriptions events.Subscriptions
+	signals, unsubscribe := subscriptions.Subscribe(7, 43)
+	defer unsubscribe()
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
 		store := fakeConversationMessageStore(func(context.Context, int64, int64, string) (*conversation.Message, error) {
 			return &conversation.Message{ID: 19}, fmt.Errorf("store: %w", want)
 		})
-		got, err := service.NewConversationMessageService(nil, nil, store).Create(t.Context(), 7, 42, "text")
+		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text")
 		if got != nil || !errors.Is(err, want) {
 			t.Fatalf("result = (%+v, %v), want error %v", got, err, want)
+		}
+		select {
+		case <-signals:
+			t.Fatal("failed message creation produced a signal")
+		default:
 		}
 	}
 }
