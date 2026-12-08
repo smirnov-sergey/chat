@@ -167,8 +167,15 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				ELSE d.low_user_id
 			END
 			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
+			LEFT JOIN LATERAL (
+				SELECT cm.created_at
+				FROM conversations_messages cm
+				WHERE cm.conversation_id = c.id
+				ORDER BY cm.id DESC
+				LIMIT 1
+			) last_message ON true
 		WHERE m.user_id = $1
-		ORDER BY c.created_at DESC, c.id DESC`,
+		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
 		currentUserID,
 	)
 	if err != nil {

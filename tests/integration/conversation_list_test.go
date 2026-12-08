@@ -69,6 +69,24 @@ func TestConversationRepositoryListByUser(t *testing.T) {
 	}
 	assertConversationList(t, otherUser, foreign, first)
 
+	messages := repository.NewConversationMessageRepository(db)
+	for _, message := range []conversation.Message{
+		{ConversationID: oldest.ID, SenderUserID: ids[0], Text: "Новое сообщение", CreatedAt: now.Add(2 * time.Hour)},
+		{ConversationID: first.ID, SenderUserID: ids[1], Text: "До перевода часов", CreatedAt: now.Add(4 * time.Hour)},
+		{ConversationID: first.ID, SenderUserID: ids[1], Text: "После перевода часов", CreatedAt: newest.CreatedAt},
+		{ConversationID: foreign.ID, SenderUserID: ids[1], Text: "Чужая переписка", CreatedAt: now.Add(5 * time.Hour)},
+	} {
+		if err := messages.Create(ctx, &message); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	all, err = repo.ListByUser(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConversationList(t, all, oldest, newest, first, second)
+
 	for _, userID := range []int64{ids[5], ids[5] + 1} {
 		list, err := repo.ListByUser(ctx, userID)
 		if err != nil {
