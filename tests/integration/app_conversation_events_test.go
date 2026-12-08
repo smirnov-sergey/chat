@@ -16,13 +16,14 @@ import (
 	"chat/internal/dto"
 )
 
+const messagesChangedFrame = "event: messages_changed\ndata: {}\n\n"
+
 func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *http.Client, baseURL string, conversationID int64, senderCookie, receiverCookie *http.Cookie) {
 	t.Helper()
 	transport := &http.Transport{}
 	t.Cleanup(transport.CloseIdleConnections)
 	receiver := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	conversationURL := baseURL + "/conversations/" + strconv.FormatInt(conversationID, 10)
-	const changed = "event: messages_changed\ndata: {}\n\n"
 
 	send := func(text string) dto.ConversationMessageResponse {
 		t.Helper()
@@ -76,7 +77,7 @@ func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *htt
 	lastID := history.Messages[0].ID
 	stream := openConversationEventStream(t, ctx, receiver, conversationURL+"/events", receiverCookie)
 	live := send("Сообщение при открытом потоке")
-	assertEventFrame(t, stream, changed)
+	assertEventFrame(t, stream, messagesChangedFrame)
 	lastID = assertAfter(lastID, live)
 	if err := stream.Close(); err != nil {
 		t.Fatal(err)
@@ -89,8 +90,36 @@ func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *htt
 	lastID = assertAfter(lastID, firstMissed, secondMissed, duringCatchUp)
 
 	// Сигнал мог прийти до дочитывания. Повторный запрос использует новый ID.
-	assertEventFrame(t, stream, changed)
+	assertEventFrame(t, stream, messagesChangedFrame)
 	assertAfter(lastID)
+}
+
+func testAppConversationStreamsAfterLogout(t *testing.T, ctx context.Context, client *http.Client, baseURL string, conversationID int64, logoutCookie, activeCookie *http.Cookie) {
+	t.Helper()
+	conversationURL := baseURL + "/conversations/" + strconv.FormatInt(conversationID, 10)
+	eventsURL := conversationURL + "/events"
+	request := func(method, url, body string, cookie *http.Cookie, status int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewBufferString(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.AddCookie(cookie)
+		doAppRequest(t, client, req, status)
+	}
+
+	revoked := openConversationEventStream(t, ctx, client, eventsURL, logoutCookie)
+	active := openConversationEventStream(t, ctx, client, eventsURL, activeCookie)
+	request(http.MethodPost, baseURL+"/auth/logout", "", logoutCookie, http.StatusNoContent)
+	if rest, err := io.ReadAll(revoked); err != nil || len(rest) != 0 {
+		t.Fatalf("stream did not end on logout: data = %q, error = %v", rest, err)
+	}
+	request(http.MethodGet, eventsURL, "", logoutCookie, http.StatusUnauthorized)
+	request(http.MethodPost, conversationURL+"/messages", `{"text":"Сообщение из второй сессии"}`, activeCookie, http.StatusCreated)
+	assertEventFrame(t, active, messagesChangedFrame)
 }
 
 func openConversationEventStream(t *testing.T, ctx context.Context, client *http.Client, url string, cookie *http.Cookie) io.ReadCloser {

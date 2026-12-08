@@ -28,7 +28,6 @@ import (
 	"chat/internal/config"
 	"chat/internal/dto"
 	"chat/internal/migrate"
-	"chat/internal/repository"
 )
 
 func TestAppRunClosesPostgresAfterPhotoProcessorStartupFailure(t *testing.T) {
@@ -374,17 +373,28 @@ func TestAppRunAuthentication(t *testing.T) {
 			t.Fatal("repeated deletion must keep the photo absent and updated_at unchanged")
 		}
 	})
-	request(http.MethodPost, "/auth/logout", "", cookies[0], false, http.StatusNoContent)
+	_, personalData := request(http.MethodPost, "/conversations/personal", "", cookies[0], false, http.StatusOK)
+	var personal dto.ConversationResponse
+	if err := json.Unmarshal(personalData, &personal); err != nil {
+		t.Fatal(err)
+	}
+	const login = `{"username":"ivan","password":"long personal password"}`
+	secondLogin, _ := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
+	secondSessionCookies := secondLogin.Cookies()
+	if len(secondSessionCookies) != 1 || secondSessionCookies[0].Value == cookies[0].Value {
+		t.Fatal("login must create a separate session")
+	}
+	testAppConversationStreamsAfterLogout(t, ctx, client, baseURL, personal.ID, cookies[0], secondSessionCookies[0])
 	request(http.MethodPost, "/conversations/personal", "", cookies[0], false, http.StatusUnauthorized)
 	request(http.MethodPost, "/conversations/1/messages", `{"text":"after logout"}`, cookies[0], false, http.StatusUnauthorized)
 	request(http.MethodGet, "/conversations/1/messages", "", cookies[0], false, http.StatusUnauthorized)
 	request(http.MethodPost, "/conversations/direct", `{"recipient_username":"anna"}`, cookies[0], false, http.StatusUnauthorized)
 	request(http.MethodGet, profilePath, "", cookies[0], false, http.StatusUnauthorized)
 
-	const login = `{"username":"ivan","password":"long personal password"}`
 	request(http.MethodPost, "/auth/login", login, nil, true, http.StatusForbidden)
 	loggedIn, _ := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
-	for range 9 {
+	// Два успешных входа уже учтены в лимите.
+	for range 8 {
 		request(http.MethodPost, "/auth/login", `{"username":"missing","password":"wrong-password"}`, nil, false, http.StatusUnauthorized)
 	}
 	limited, body := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusTooManyRequests)
@@ -397,10 +407,6 @@ func TestAppRunAuthentication(t *testing.T) {
 	}
 
 	t.Run("event stream closes on shutdown", func(t *testing.T) {
-		personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, profile.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
 		path := "/conversations/" + strconv.FormatInt(personal.ID, 10) + "/events"
 		request(http.MethodGet, path, "", otherCookies[0], false, http.StatusNotFound)
 		loginCookies := loggedIn.Cookies()
