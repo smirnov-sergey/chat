@@ -27,9 +27,9 @@ func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, con
 	return fake.listAfter(ctx, conversationID, afterID)
 }
 
-type fakeConversationMessageStore func(context.Context, int64, int64, string) (*conversation.Message, error)
+type fakeConversationMessageStore func(context.Context, int64, int64, string) (*conversation.Message, []int64, error)
 
-func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, error) {
+func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, []int64, error) {
 	return fake(ctx, conversationID, userID, text)
 }
 
@@ -47,34 +47,47 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 	var subscriptions events.Subscriptions
 	signals, unsubscribe := subscriptions.Subscribe(7, 43, []byte("recipient-session-hash"))
 	defer unsubscribe()
+	senderList, _ := subscriptions.SubscribeList(42, []byte("sender-session-hash"))
+	recipientList, _ := subscriptions.SubscribeList(43, []byte("recipient-session-hash"))
+	outsiderList, _ := subscriptions.SubscribeList(44, []byte("outsider-session-hash"))
+	active := map[string]<-chan struct{}{"conversation": signals, "sender list": senderList, "recipient list": recipientList}
 	text := "  Привет 👋\n\tмир  "
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	calls := 0
-	store := fakeConversationMessageStore(func(gotCtx context.Context, id, userID int64, gotText string) (*conversation.Message, error) {
+	store := fakeConversationMessageStore(func(gotCtx context.Context, id, userID int64, gotText string) (*conversation.Message, []int64, error) {
 		calls++
 		if gotCtx != ctx || id != 7 || userID != 42 || gotText != text {
 			t.Fatal("store must receive original context, IDs and unchanged text")
 		}
-		select {
-		case <-signals:
-			t.Fatal("notification arrived before the store returned")
-		default:
+		for name, channel := range active {
+			select {
+			case <-channel:
+				t.Fatalf("%s received a notification before the store returned", name)
+			default:
+			}
 		}
 		// Запрос может быть отменён сразу после фиксации сообщения.
 		cancel()
-		return want, nil
+		return want, []int64{42, 43}, nil
 	})
 	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(ctx, 7, 42, text)
 	if err != nil || got != want || calls != 1 {
 		t.Fatalf("result = (%+v, %v), want stored message", got, err)
 	}
-	select {
-	case _, open := <-signals:
-		if !open {
-			t.Fatal("message notification closed the subscription")
+	for name, channel := range active {
+		select {
+		case _, open := <-channel:
+			if !open {
+				t.Fatalf("%s subscription was closed", name)
+			}
+		default:
+			t.Fatalf("%s did not receive a notification after the message was stored", name)
 		}
+	}
+	select {
+	case <-outsiderList:
+		t.Fatal("the outsider's list received a notification")
 	default:
-		t.Fatal("no notification after the message was stored")
 	}
 }
 
@@ -101,9 +114,10 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 	var subscriptions events.Subscriptions
 	signals, unsubscribe := subscriptions.Subscribe(7, 43, []byte("recipient-session-hash"))
 	defer unsubscribe()
+	listSignals, _ := subscriptions.SubscribeList(43, []byte("recipient-session-hash"))
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
-		store := fakeConversationMessageStore(func(context.Context, int64, int64, string) (*conversation.Message, error) {
-			return &conversation.Message{ID: 19}, fmt.Errorf("store: %w", want)
+		store := fakeConversationMessageStore(func(context.Context, int64, int64, string) (*conversation.Message, []int64, error) {
+			return &conversation.Message{ID: 19}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		})
 		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text")
 		if got != nil || !errors.Is(err, want) {
@@ -111,7 +125,9 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 		}
 		select {
 		case <-signals:
-			t.Fatal("failed message creation produced a signal")
+			t.Fatal("failed message creation notified the conversation")
+		case <-listSignals:
+			t.Fatal("failed message creation notified the conversation list")
 		default:
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -47,33 +48,43 @@ func TestConversationMessageStoreCreate(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	for _, pair := range [][2]int64{{direct.ID, ids[0]}, {direct.ID, ids[1]}, {personal.ID, ids[0]}} {
+	for _, tt := range []struct {
+		conversationID, senderID int64
+		userIDs                  []int64
+	}{
+		{direct.ID, ids[0], ids[:2]},
+		{direct.ID, ids[1], ids[:2]},
+		{personal.ID, ids[0], ids[:1]},
+	} {
 		before := time.Now().UTC().Truncate(time.Microsecond)
-		message, err := store.Create(ctx, pair[0], pair[1], " Привет 👋\n ")
+		message, userIDs, err := store.Create(ctx, tt.conversationID, tt.senderID, " Привет 👋\n ")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if message.ConversationID != pair[0] || message.SenderUserID != pair[1] || message.Text != " Привет 👋\n " || message.CreatedAt.Before(before) || message.CreatedAt.After(time.Now().UTC()) {
+		if message.ConversationID != tt.conversationID || message.SenderUserID != tt.senderID || message.Text != " Привет 👋\n " || message.CreatedAt.Before(before) || message.CreatedAt.After(time.Now().UTC()) {
 			t.Fatalf("unexpected message: %+v", message)
+		}
+		if !slices.Equal(userIDs, tt.userIDs) {
+			t.Fatalf("conversation %d members = %v, want %v", tt.conversationID, userIDs, tt.userIDs)
 		}
 		assertConversationMessage(t, ctx, db, *message)
 	}
 	for _, pair := range [][2]int64{{direct.ID, ids[2]}, {personal.ID, ids[1]}, {9223372036854775807, ids[0]}, {0, ids[0]}, {direct.ID, 0}} {
-		message, err := store.Create(ctx, pair[0], pair[1], "denied")
-		if message != nil || !errors.Is(err, conversation.ErrNotFound) {
-			t.Fatalf("result = (%+v, %v), want not found", message, err)
+		message, userIDs, err := store.Create(ctx, pair[0], pair[1], "denied")
+		if message != nil || userIDs != nil || !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("result = (%+v, %v, %v), want not found", message, userIDs, err)
 		}
 	}
 	// Bypass service validation to force an INSERT failure after locking and access checking.
-	message, err := store.Create(ctx, direct.ID, ids[0], "invalid\x00text")
-	if message != nil || err == nil {
-		t.Fatalf("result = (%+v, %v), want insertion failure", message, err)
+	message, userIDs, err := store.Create(ctx, direct.ID, ids[0], "invalid\x00text")
+	if message != nil || userIDs != nil || err == nil {
+		t.Fatalf("result = (%+v, %v, %v), want insertion failure", message, userIDs, err)
 	}
 	canceledCtx, cancelRequest := context.WithCancel(ctx)
 	cancelRequest()
-	message, err = store.Create(canceledCtx, direct.ID, ids[0], "canceled")
-	if message != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("result = (%+v, %v), want canceled", message, err)
+	message, userIDs, err = store.Create(canceledCtx, direct.ID, ids[0], "canceled")
+	if message != nil || userIDs != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("result = (%+v, %v, %v), want canceled", message, userIDs, err)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages").Scan(&count); err != nil {
@@ -82,7 +93,7 @@ func TestConversationMessageStoreCreate(t *testing.T) {
 	if count != 3 {
 		t.Fatalf("message count = %d, want 3", count)
 	}
-	message, err = store.Create(ctx, direct.ID, ids[0], "after rollback")
+	message, _, err = store.Create(ctx, direct.ID, ids[0], "after rollback")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +133,7 @@ func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		message, err := store.Create(ctx, direct.ID, ids[1], "second")
+		message, _, err := store.Create(ctx, direct.ID, ids[1], "second")
 		done <- result{message, err}
 	}()
 	waitForConversationMessageLock(t, ctx, db, pid)
@@ -136,7 +147,7 @@ func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 	if len(page.Messages) != 0 {
 		t.Fatal("uncommitted messages must not be visible")
 	}
-	other, err := store.Create(probeCtx, personal.ID, ids[0], "independent")
+	other, _, err := store.Create(probeCtx, personal.ID, ids[0], "independent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,9 +205,9 @@ func TestConversationMessageStoreChecksAccessAfterWaiting(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		message, err := repository.NewConversationMessageStore(db).Create(ctx, direct.ID, ids[1], "revoked")
-		if message != nil {
-			done <- errors.New("failed creation returned a message")
+		message, userIDs, err := repository.NewConversationMessageStore(db).Create(ctx, direct.ID, ids[1], "revoked")
+		if message != nil || userIDs != nil {
+			done <- errors.New("failed creation returned a message or members")
 			return
 		}
 		done <- err

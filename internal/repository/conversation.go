@@ -361,3 +361,30 @@ func (repo *ConversationRepository) countMembers(ctx context.Context, conversati
 
 	return count, nil
 }
+
+func (repo *ConversationRepository) listMemberIDs(ctx context.Context, conversationID int64) ([]int64, error) {
+	rows, err := repo.db.QueryContext(ctx, `
+		SELECT user_id
+		FROM conversations_members
+		WHERE conversation_id = $1
+		ORDER BY user_id`, conversationID)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation members: %w", err)
+	}
+	defer rows.Close()
+
+	var userIDs []int64
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			return nil, fmt.Errorf("scan conversation member ID: %w", err)
+		}
+		userIDs = append(userIDs, userID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read conversation members: %w", err)
+	}
+
+	return userIDs, nil
+}

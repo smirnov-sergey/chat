@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"time"
 
 	"chat/internal/model/conversation"
@@ -17,28 +18,32 @@ func NewConversationMessageStore(db *sql.DB) *ConversationMessageStore {
 	return &ConversationMessageStore{db: db}
 }
 
-func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error) {
+func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, []int64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if conversationID <= 0 || currentUserID <= 0 {
-		return nil, conversation.ErrNotFound
+		return nil, nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, fmt.Errorf("begin conversation message transaction: %w", err)
+		return nil, nil, fmt.Errorf("begin conversation message transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
-	if _, err := conversationRepository.GetByIDForUser(ctx, conversationID, currentUserID); err != nil {
-		return nil, err
+	userIDs, err := conversationRepository.listMemberIDs(ctx, conversationID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !slices.Contains(userIDs, currentUserID) {
+		return nil, nil, conversation.ErrNotFound
 	}
 
 	message := &conversation.Message{
@@ -49,12 +54,12 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	if err := NewConversationMessageRepository(tx).Create(ctx, message); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit conversation message: %w", err)
+		return nil, nil, fmt.Errorf("commit conversation message: %w", err)
 	}
 
-	return message, nil
+	return message, userIDs, nil
 }

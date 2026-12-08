@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestConversationGroupStoreAddMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ids[0], "Before joining")
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ids[0], "Before joining")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,9 +105,12 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, err := messageStore.Create(ctx, group.ID, memberID, "Before leaving")
+	message, userIDs, err := messageStore.Create(ctx, group.ID, memberID, "Before leaving")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !slices.Equal(userIDs, ids[:2]) {
+		t.Fatalf("members before leaving = %v, want %v", userIDs, ids[:2])
 	}
 
 	if err := store.RemoveMember(ctx, group.ID, ownerID, ownerID); !errors.Is(err, conversation.ErrOwnerCannotLeave) {
@@ -139,7 +143,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if _, err := history.List(ctx, group.ID, memberID, nil); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("read history after leaving: got %v, want ErrNotFound", err)
 	}
-	if _, err := messageStore.Create(ctx, group.ID, memberID, "After leaving"); !errors.Is(err, conversation.ErrNotFound) {
+	if _, _, err := messageStore.Create(ctx, group.ID, memberID, "After leaving"); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("send after leaving: got %v, want ErrNotFound", err)
 	}
 
@@ -162,6 +166,13 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	}
 	if _, err := history.List(ctx, group.ID, memberID, nil); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("read history after removal: got %v, want ErrNotFound", err)
+	}
+	_, userIDs, err = messageStore.Create(ctx, group.ID, ownerID, "After removal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(userIDs, ids[:1]) {
+		t.Fatalf("members after removal = %v, want %v", userIDs, ids[:1])
 	}
 }
 
