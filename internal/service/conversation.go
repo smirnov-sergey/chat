@@ -39,8 +39,9 @@ type ConversationGroupStore interface {
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 }
 
-type ConversationSubscriptionRevoker interface {
+type ConversationSubscriptions interface {
 	Revoke(conversationID, userID int64)
+	NotifyLists(userIDs []int64)
 }
 
 type ConversationService struct {
@@ -49,7 +50,7 @@ type ConversationService struct {
 	directStore   ConversationDirectStore
 	personalStore ConversationPersonalStore
 	groupStore    ConversationGroupStore
-	subscriptions ConversationSubscriptionRevoker
+	subscriptions ConversationSubscriptions
 }
 
 func NewConversationService(
@@ -58,7 +59,7 @@ func NewConversationService(
 	directStore ConversationDirectStore,
 	personalStore ConversationPersonalStore,
 	groupStore ConversationGroupStore,
-	subscriptions ConversationSubscriptionRevoker,
+	subscriptions ConversationSubscriptions,
 ) *ConversationService {
 	return &ConversationService{
 		users:         users,
@@ -337,6 +338,7 @@ func (s *ConversationService) RemoveMember(ctx context.Context, conversationID, 
 	}
 
 	s.subscriptions.Revoke(conversationID, memberUserID)
+	s.subscriptions.NotifyLists([]int64{memberUserID})
 
 	return nil
 }

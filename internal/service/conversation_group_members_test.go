@@ -35,6 +35,10 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 			var subscriptions events.Subscriptions
 			signals, unsubscribe := subscriptions.Subscribe(7, tt.memberID, []byte("member-session-hash"))
 			defer unsubscribe()
+			listSignals, unsubscribeList := subscriptions.SubscribeList(tt.memberID, []byte("member-session-hash"))
+			defer unsubscribeList()
+			ownerListSignals, unsubscribeOwnerList := subscriptions.SubscribeList(10, []byte("owner-session-hash"))
+			defer unsubscribeOwnerList()
 			calls := 0
 			store := fakeConversationGroupStore{
 				removeMember: func(gotCtx context.Context, id, actorID, memberID int64) error {
@@ -45,6 +49,8 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 					select {
 					case <-signals:
 						t.Fatal("subscription changed before the store returned")
+					case <-listSignals:
+						t.Fatal("list notification arrived before the store returned")
 					default:
 					}
 					return tt.storeErr
@@ -66,6 +72,21 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 				if tt.storeErr == nil {
 					t.Fatal("successful removal did not close the subscription")
 				}
+			}
+			select {
+			case _, open := <-listSignals:
+				if !open || tt.storeErr != nil {
+					t.Fatal("only successful removal must notify the member's open list")
+				}
+			default:
+				if tt.storeErr == nil {
+					t.Fatal("successful removal did not notify the member's list")
+				}
+			}
+			select {
+			case <-ownerListSignals:
+				t.Fatal("the owner's list changed after member removal")
+			default:
 			}
 		})
 	}
