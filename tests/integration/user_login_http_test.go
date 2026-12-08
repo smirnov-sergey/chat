@@ -36,7 +36,7 @@ func TestUserLoginHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	const sessionLifetime = 7 * 24 * time.Hour
-	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime)
+	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -55,9 +55,11 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 		}
 	}()
 
+	var subscriptions events.Subscriptions
+
 	userRepository := repository.NewUserRepository(db)
 	userRegistrationStore := repository.NewUserRegistrationStore(db)
-	sessionService, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime)
+	sessionService, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime, &subscriptions)
 	if err != nil {
 		return fmt.Errorf("create session service: %w", err)
 	}
@@ -83,8 +85,6 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	}
 
 	userHandler := handlers.NewUserHandler(userService, cfg.SessionCookieSecure, cfg.MaxPhotoSize)
-
-	var subscriptions events.Subscriptions
 
 	conversationRepository := repository.NewConversationRepository(db)
 	conversationDirectStore := repository.NewConversationDirectStore(db)

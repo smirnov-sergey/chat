@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/events"
 	"chat/internal/model/session"
 	"chat/internal/service"
 )
@@ -33,9 +34,9 @@ func (repo fakeSessionRepository) DeleteByTokenHash(ctx context.Context, hash []
 	return repo.delete(ctx, hash)
 }
 
-func newSessionService(t *testing.T, repo fakeSessionRepository) *service.SessionService {
+func newSessionService(t *testing.T, repo fakeSessionRepository, subscriptions service.SessionSubscriptionRevoker) *service.SessionService {
 	t.Helper()
-	s, err := service.NewSessionService(repo, 7*24*time.Hour)
+	s, err := service.NewSessionService(repo, 7*24*time.Hour, subscriptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +45,7 @@ func newSessionService(t *testing.T, repo fakeSessionRepository) *service.Sessio
 
 func TestNewSessionServiceRejectsInvalidLifetime(t *testing.T) {
 	for _, lifetime := range []time.Duration{0, -time.Second} {
-		s, err := service.NewSessionService(fakeSessionRepository{}, lifetime)
+		s, err := service.NewSessionService(fakeSessionRepository{}, lifetime, nil)
 		if s != nil || err == nil {
 			t.Fatalf("NewSessionService(%v) = (%v, %v), want (nil, error)", lifetime, s, err)
 		}
@@ -62,7 +63,7 @@ func TestSessionServiceCreate(t *testing.T) {
 		saved = append(saved, value)
 		return nil
 	}}
-	s := newSessionService(t, repo)
+	s := newSessionService(t, repo, nil)
 	var previousToken string
 	for i := range 2 {
 		token, err := s.Create(ctx, 42)
@@ -106,7 +107,7 @@ func TestSessionServiceAuthenticate(t *testing.T) {
 		}
 		return want, nil
 	}}
-	got, err := newSessionService(t, repo).Authenticate(ctx, token)
+	got, err := newSessionService(t, repo, nil).Authenticate(ctx, token)
 	if err != nil || got != want {
 		t.Fatalf("Authenticate = (%+v, %v), want the stored session", got, err)
 	}
@@ -117,7 +118,7 @@ func TestSessionServiceRejectsInvalidTokens(t *testing.T) {
 	for _, token := range []string{"", "short", valid + "=", " " + valid, strings.Repeat("!", 43), valid[:42] + "B"} {
 		t.Run(fmt.Sprintf("%q", token), func(t *testing.T) {
 			// No repository method may be called for a malformed token.
-			s := newSessionService(t, fakeSessionRepository{})
+			s := newSessionService(t, fakeSessionRepository{}, nil)
 			got, err := s.Authenticate(t.Context(), token)
 			if got != nil || !errors.Is(err, session.ErrInvalid) {
 				t.Fatalf("Authenticate = (%+v, %v), want (nil, ErrInvalid)", got, err)
@@ -144,7 +145,7 @@ func TestSessionServiceAuthenticateRejectsMissingAndExpiredSessions(t *testing.T
 			repo := fakeSessionRepository{get: func(context.Context, []byte) (*session.Session, error) {
 				return tt.value, tt.err
 			}}
-			got, err := newSessionService(t, repo).Authenticate(t.Context(), token)
+			got, err := newSessionService(t, repo, nil).Authenticate(t.Context(), token)
 			if got != nil || !errors.Is(err, session.ErrInvalid) {
 				t.Fatalf("Authenticate = (%+v, %v), want (nil, ErrInvalid)", got, err)
 			}
@@ -157,18 +158,36 @@ func TestSessionServiceLogout(t *testing.T) {
 	raw := bytes.Repeat([]byte{1}, 32)
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	hash := sha256.Sum256(raw)
+	var subscriptions events.Subscriptions
+	signals, unsubscribe := subscriptions.Subscribe(7, 42, hash[:])
+	defer unsubscribe()
 	calls := 0
 	repo := fakeSessionRepository{delete: func(gotCtx context.Context, gotHash []byte) error {
 		calls++
 		if gotCtx != ctx || !bytes.Equal(gotHash, hash[:]) {
 			t.Fatal("deletion must receive the caller's context and token hash")
 		}
+		if calls == 1 {
+			select {
+			case <-signals:
+				t.Fatal("subscription closed before deletion completed")
+			default:
+			}
+		}
 		return nil
 	}}
-	s := newSessionService(t, repo)
+	s := newSessionService(t, repo, &subscriptions)
 	for range 2 {
 		if err := s.Logout(ctx, token); err != nil {
 			t.Fatal(err)
+		}
+		select {
+		case _, open := <-signals:
+			if open {
+				t.Fatal("subscription is still open after logout")
+			}
+		default:
+			t.Fatal("logout did not close the subscription")
 		}
 	}
 	if calls != 2 {
@@ -183,8 +202,13 @@ func TestSessionServiceRepositoryErrors(t *testing.T) {
 		get:    func(context.Context, []byte) (*session.Session, error) { return nil, want },
 		delete: func(context.Context, []byte) error { return want },
 	}
-	s := newSessionService(t, repo)
-	token := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	raw := make([]byte, 32)
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	hash := sha256.Sum256(raw)
+	var subscriptions events.Subscriptions
+	signals, unsubscribe := subscriptions.Subscribe(7, 42, hash[:])
+	defer unsubscribe()
+	s := newSessionService(t, repo, &subscriptions)
 	if got, err := s.Create(t.Context(), 42); got != nil || !errors.Is(err, want) {
 		t.Fatalf("Create = (%+v, %v), want (nil, repository error)", got, err)
 	}
@@ -194,12 +218,17 @@ func TestSessionServiceRepositoryErrors(t *testing.T) {
 	if err := s.Logout(t.Context(), token); !errors.Is(err, want) {
 		t.Fatalf("Logout = %v, want repository error", err)
 	}
+	select {
+	case <-signals:
+		t.Fatal("failed deletion changed the subscription")
+	default:
+	}
 }
 
 func TestSessionServiceCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	s := newSessionService(t, fakeSessionRepository{})
+	s := newSessionService(t, fakeSessionRepository{}, nil)
 	if got, err := s.Create(ctx, 42); got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("Create = (%+v, %v), want (nil, context.Canceled)", got, err)
 	}

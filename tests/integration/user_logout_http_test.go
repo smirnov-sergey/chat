@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/events"
 	"chat/internal/handlers"
 	"chat/internal/migrate"
 	"chat/internal/model/session"
@@ -37,7 +38,7 @@ func TestUserLogoutHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	const lifetime = 7 * 24 * time.Hour
-	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), lifetime)
+	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), lifetime, &events.Subscriptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

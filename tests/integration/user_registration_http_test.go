@@ -39,7 +39,7 @@ func TestUserRegistrationHTTP(t *testing.T) {
 	}
 	hasher := password.Argon2id{}
 	const sessionLifetime = 7 * 24 * time.Hour
-	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime)
+	sessions, err := service.NewSessionService(repository.NewSessionRepository(db), sessionLifetime, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

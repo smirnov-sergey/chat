@@ -19,16 +19,25 @@ type SessionRepository interface {
 	DeleteByTokenHash(ctx context.Context, tokenHash []byte) error
 }
 
-type SessionService struct {
-	repository SessionRepository
-	lifetime   time.Duration
+type SessionSubscriptionRevoker interface {
+	RevokeSession(tokenHash []byte)
 }
 
-func NewSessionService(repository SessionRepository, lifetime time.Duration) (*SessionService, error) {
+type SessionService struct {
+	repository    SessionRepository
+	lifetime      time.Duration
+	subscriptions SessionSubscriptionRevoker
+}
+
+func NewSessionService(
+	repository SessionRepository,
+	lifetime time.Duration,
+	subscriptions SessionSubscriptionRevoker,
+) (*SessionService, error) {
 	if lifetime <= 0 {
 		return nil, errors.New("session lifetime must be positive")
 	}
-	return &SessionService{repository: repository, lifetime: lifetime}, nil
+	return &SessionService{repository: repository, lifetime: lifetime, subscriptions: subscriptions}, nil
 }
 
 func (s *SessionService) Create(ctx context.Context, userID int64) (*session.Token, error) {
@@ -81,7 +90,13 @@ func (s *SessionService) Logout(ctx context.Context, token string) error {
 		return nil
 	}
 
-	return s.repository.DeleteByTokenHash(ctx, hash)
+	if err := s.repository.DeleteByTokenHash(ctx, hash); err != nil {
+		return err
+	}
+
+	s.subscriptions.RevokeSession(hash)
+
+	return nil
 }
 
 func newSession(userID int64, now time.Time, lifetime time.Duration) (*session.Session, *session.Token) {
