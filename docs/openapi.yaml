@@ -1151,12 +1151,15 @@ paths:
       summary: Чтение истории сообщений
       operationId: listConversationMessages
       description: |
-        Возвращает до 50 сообщений переписки по ID в порядке убывания.
-        Без before_id возвращается последняя страница; с ним — сообщения с id < before_id.
-        Для следующей страницы передайте next_cursor из ответа как before_id.
-        Если более старых сообщений нет, next_cursor равен null.
-        Пустая история возвращается как messages: [] и next_cursor: null.
-        Размер страницы фиксирован; параметр limit не поддерживается.
+        Возвращает до 50 сообщений переписки.
+        Без курсора возвращаются самые новые сообщения по убыванию ID.
+        `before_id` выбирает сообщения с меньшим ID по убыванию.
+        `after_id` выбирает сообщения с большим ID по возрастанию. Значение `0`
+        начинает чтение с начала истории. Запрос может содержать один из двух курсоров.
+        Для продолжения чтения вперёд `next_cursor` передаётся как `after_id`,
+        для чтения назад — как `before_id`. Значение `null` означает, что на момент
+        запроса продолжения нет. Пустой результат содержит `messages: []`.
+        Размер страницы фиксирован.
         Курсор является границей диапазона и не обязан совпадать с существующим сообщением.
         Доступ разрешён только участнику, определённому по cookie chat_session.
         Чужая и отсутствующая переписки дают одинаковый 404.
@@ -1182,6 +1185,16 @@ paths:
             type: integer
             format: int64
             minimum: 1
+            maximum: 9223372036854775807
+          example: 150
+        - name: after_id
+          in: query
+          required: false
+          description: Исключительная нижняя граница ID. Значение 0 начинает чтение с начала истории. Допускается одно значение, без before_id.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
             maximum: 9223372036854775807
           example: 150
       responses:
@@ -1211,7 +1224,7 @@ paths:
                     messages: []
                     next_cursor: null
         '400':
-          description: Некорректный ID, курсор или кодирование query-параметров.
+          description: Некорректный ID, курсор, кодирование query-параметров либо совместная передача before_id и after_id.
           content:
             application/json:
               schema:
@@ -1223,6 +1236,12 @@ paths:
                 invalidCursor:
                   value:
                     error: message cursor must be a positive integer
+                invalidAfterCursor:
+                  value:
+                    error: message cursor must be a non-negative integer
+                conflictingCursors:
+                  value:
+                    error: before_id and after_id cannot be combined
         '401':
           $ref: '#/components/responses/ConversationUnauthorized'
         '404':
@@ -1331,6 +1350,66 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: Content-Type must be application/json
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
+  /conversations/{id}/events:
+    get:
+      summary: Подписка на события переписки
+      operationId: streamConversationEvents
+      description: |
+        Открывает SSE-поток после проверки сессии и участия в переписке.
+        Комментарий `: connected` означает, что поток открыт. Событие
+        `messages_changed` с данными `{}` сообщает о сохранённых сообщениях.
+        Несколько сообщений могут дать один сигнал. Комментарий `: heartbeat`
+        поддерживает активность соединения.
+        При открытии или переподключении сначала устанавливается поток, затем
+        клиент дочитывает историю через `after_id` от последнего полученного ID.
+        После каждого `messages_changed` клиент повторяет чтение с новым курсором.
+        При выходе или исключении из группы открытые подписки пользователя
+        на эту переписку закрываются. `HEAD` возвращает заголовки без подписки.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      responses:
+        '200':
+          description: Поток событий переписки.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              example: ": connected\n\nevent: messages_changed\ndata: {}\n\n"
+        '400':
+          description: Некорректный ID переписки.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid conversation ID
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          description: Переписка отсутствует либо пользователь не является её участником.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conversation not found
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
@@ -1483,7 +1562,7 @@ components:
         messages:
           type: array
           maxItems: 50
-          description: Сообщения по ID в порядке убывания; пустой результат — массив [], не null.
+          description: Сообщения по возрастанию ID при after_id и по убыванию при чтении назад. Пустой результат — массив [].
           items:
             $ref: '#/components/schemas/ConversationMessageResponse'
         next_cursor:
@@ -1491,7 +1570,7 @@ components:
           format: int64
           minimum: 1
           maximum: 9223372036854775807
-          description: ID последнего сообщения страницы, если есть более старые; иначе null. Передаётся в before_id следующего запроса.
+          description: ID последнего сообщения страницы, если в выбранном направлении есть продолжение. Иначе null.
           example: 100
     ConversationMessageRequest:
       type: object
