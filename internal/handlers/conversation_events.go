@@ -51,7 +51,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 	if r.Method != http.MethodHead {
 		// Регистрируем поток до проверки участия, чтобы отзыв мог его закрыть.
 		var unsubscribe func()
-		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentSession.UserID)
+		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentSession.UserID, currentSession.TokenHash)
 		defer unsubscribe()
 	}
 

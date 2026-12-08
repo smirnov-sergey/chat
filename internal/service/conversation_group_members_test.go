@@ -33,7 +33,7 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
 			var subscriptions events.Subscriptions
-			signals, unsubscribe := subscriptions.Subscribe(7, tt.memberID)
+			signals, unsubscribe := subscriptions.Subscribe(7, tt.memberID, []byte("member-session-hash"))
 			defer unsubscribe()
 			calls := 0
 			store := fakeConversationGroupStore{

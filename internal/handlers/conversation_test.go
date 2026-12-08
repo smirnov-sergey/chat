@@ -69,7 +69,7 @@ func (auth conversationSessionAuthenticator) Authenticate(_ context.Context, tok
 	if expiresAt.IsZero() {
 		expiresAt = time.Now().Add(time.Hour)
 	}
-	return &session.Session{UserID: 42, ExpiresAt: expiresAt}, nil
+	return &session.Session{TokenHash: []byte("session-token-hash"), UserID: 42, ExpiresAt: expiresAt}, nil
 }
 
 var (

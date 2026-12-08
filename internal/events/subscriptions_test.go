@@ -10,9 +10,9 @@ import (
 
 func TestSubscriptionsNotify(t *testing.T) {
 	var subscriptions events.Subscriptions
-	first, _ := subscriptions.Subscribe(7, 42)
-	second, _ := subscriptions.Subscribe(7, 43)
-	unrelated, _ := subscriptions.Subscribe(8, 42)
+	first, _ := subscriptions.Subscribe(7, 42, []byte("first-session-hash"))
+	second, _ := subscriptions.Subscribe(7, 43, []byte("second-session-hash"))
+	unrelated, _ := subscriptions.Subscribe(8, 42, []byte("first-session-hash"))
 
 	notified := make(chan struct{})
 	go func() {
@@ -50,9 +50,10 @@ func TestSubscriptionsNotify(t *testing.T) {
 
 func TestSubscriptionsUnsubscribe(t *testing.T) {
 	var subscriptions events.Subscriptions
-	signals, unsubscribe := subscriptions.Subscribe(7, 42)
+	tokenHash := []byte("session-hash")
+	signals, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
 	subscriptions.Notify(7)
-	remaining, _ := subscriptions.Subscribe(7, 42)
+	remaining, _ := subscriptions.Subscribe(7, 42, tokenHash)
 	unsubscribe()
 	unsubscribe()
 
@@ -77,11 +78,11 @@ func TestSubscriptionsUnsubscribe(t *testing.T) {
 
 func TestSubscriptionsRevoke(t *testing.T) {
 	var subscriptions events.Subscriptions
-	first, unsubscribe := subscriptions.Subscribe(7, 42)
-	second, _ := subscriptions.Subscribe(7, 42)
+	first, unsubscribe := subscriptions.Subscribe(7, 42, []byte("first-session-hash"))
+	second, _ := subscriptions.Subscribe(7, 42, []byte("second-session-hash"))
 	subscriptions.Notify(7)
-	otherUser, _ := subscriptions.Subscribe(7, 43)
-	otherConversation, _ := subscriptions.Subscribe(8, 42)
+	otherUser, _ := subscriptions.Subscribe(7, 43, []byte("other-user-session-hash"))
+	otherConversation, _ := subscriptions.Subscribe(8, 42, []byte("first-session-hash"))
 
 	subscriptions.Revoke(7, 42)
 	unsubscribe()
@@ -110,8 +111,43 @@ func TestSubscriptionsRevoke(t *testing.T) {
 	}
 }
 
+func TestSubscriptionsRevokeSession(t *testing.T) {
+	var subscriptions events.Subscriptions
+	tokenHash := []byte("first-session-hash")
+	first, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
+	second, _ := subscriptions.Subscribe(7, 42, tokenHash)
+	otherConversation, _ := subscriptions.Subscribe(8, 42, tokenHash)
+	subscriptions.Notify(7)
+	subscriptions.Notify(8)
+	otherSession, _ := subscriptions.Subscribe(7, 42, []byte("second-session-hash"))
+
+	subscriptions.RevokeSession([]byte("first-session-hash"))
+	unsubscribe()
+	for _, signals := range []<-chan struct{}{first, second, otherConversation} {
+		select {
+		case _, open := <-signals:
+			if open {
+				t.Fatal("a pending signal survived session revocation")
+			}
+		default:
+			t.Fatal("session revocation did not close a subscription")
+		}
+	}
+
+	subscriptions.Notify(7)
+	select {
+	case _, open := <-otherSession:
+		if !open {
+			t.Fatal("session revocation closed the other session's subscription")
+		}
+	default:
+		t.Fatal("the other session did not receive a signal")
+	}
+}
+
 func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 	var subscriptions events.Subscriptions
+	tokenHash := []byte("session-hash")
 	start := make(chan struct{})
 	var operations sync.WaitGroup
 	operations.Go(func() {
@@ -123,7 +159,7 @@ func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 	operations.Go(func() {
 		<-start
 		for range 100 {
-			_, unsubscribe := subscriptions.Subscribe(7, 42)
+			_, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
 			unsubscribe()
 		}
 	})
@@ -131,6 +167,7 @@ func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 		<-start
 		for range 100 {
 			subscriptions.Revoke(7, 42)
+			subscriptions.RevokeSession(tokenHash)
 		}
 	})
 	close(start)

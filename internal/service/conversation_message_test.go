@@ -45,7 +45,7 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var subscriptions events.Subscriptions
-	signals, unsubscribe := subscriptions.Subscribe(7, 43)
+	signals, unsubscribe := subscriptions.Subscribe(7, 43, []byte("recipient-session-hash"))
 	defer unsubscribe()
 	text := "  Привет 👋\n\tмир  "
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
@@ -99,7 +99,7 @@ func TestConversationMessageServiceCreateInvalidInput(t *testing.T) {
 
 func TestConversationMessageServiceCreateFailures(t *testing.T) {
 	var subscriptions events.Subscriptions
-	signals, unsubscribe := subscriptions.Subscribe(7, 43)
+	signals, unsubscribe := subscriptions.Subscribe(7, 43, []byte("recipient-session-hash"))
 	defer unsubscribe()
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
 		store := fakeConversationMessageStore(func(context.Context, int64, int64, string) (*conversation.Message, error) {
