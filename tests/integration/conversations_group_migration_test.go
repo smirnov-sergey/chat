@@ -3,7 +3,9 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io/fs"
 	"os"
@@ -48,6 +50,17 @@ func TestConversationsGroupMigration(t *testing.T) {
 	if _, err := migrate.Up(ctx, db, previous); err != nil {
 		t.Fatal(err)
 	}
+	applyMigration := func(name string) {
+		t.Helper()
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous[name] = &fstest.MapFile{Data: data}
+		if count, err := migrate.Up(ctx, db, previous); err != nil || count != 1 {
+			t.Fatalf("apply %s = (%d, %v), want (1, nil)", name, count, err)
+		}
+	}
 	now := time.Date(2026, 11, 24, 12, 0, 0, 123456000, time.UTC)
 	var userIDs [2]int64
 	for i, username := range []string{"ivan", "anna"} {
@@ -69,9 +82,7 @@ func TestConversationsGroupMigration(t *testing.T) {
 	if err := repository.NewConversationMessageRepository(db).Create(ctx, &message); err != nil {
 		t.Fatal(err)
 	}
-	if count, err := migrate.Up(ctx, db, files); err != nil || count == 0 {
-		t.Fatalf("apply migrations = (%d, %v), want new migrations", count, err)
-	}
+	applyMigration("00008_create_conversations_group.sql")
 	var groupCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_group").Scan(&groupCount); err != nil {
 		t.Fatal(err)
@@ -128,7 +139,8 @@ func TestConversationsGroupMigration(t *testing.T) {
 			}
 		})
 	}
-	if count, err := migrate.Up(ctx, db, files); err != nil || count != 0 {
+	applyMigration("00009_add_group_invite_token_hash.sql")
+	if count, err := migrate.Up(ctx, db, previous); err != nil || count != 0 {
 		t.Fatalf("repeat migrations = (%d, %v), want (0, nil)", count, err)
 	}
 	assertConversationDirect(t, ctx, db, direct, userIDs[0], userIDs[1])
@@ -150,14 +162,53 @@ func TestConversationsGroupMigration(t *testing.T) {
 		var name, kind string
 		var ownerID int64
 		var createdAt time.Time
+		var inviteHash []byte
 		if err := db.QueryRowContext(ctx, `
-			SELECT g.owner_user_id, g.name, c.type, c.created_at
+			SELECT g.owner_user_id, g.name, c.type, c.created_at, g.invite_token_hash
 			FROM conversations_group g JOIN conversations c ON c.id = g.conversation_id
-			WHERE g.conversation_id = $1`, id).Scan(&ownerID, &name, &kind, &createdAt); err != nil {
+			WHERE g.conversation_id = $1`, id).Scan(&ownerID, &name, &kind, &createdAt, &inviteHash); err != nil {
 			t.Fatal(err)
 		}
 		if name != "Семья" || ownerID != userIDs[0] || kind != "group" || !createdAt.Equal(now) {
-			t.Fatal("repeat migration must preserve group data")
+			t.Fatal("migration must preserve group data")
 		}
+		if inviteHash != nil {
+			t.Fatal("an existing group must have no invite hash after migration")
+		}
+	}
+
+	const updateInviteHash = "UPDATE conversations_group SET invite_token_hash = $2 WHERE conversation_id = $1"
+	inviteHash := sha256.Sum256([]byte("test-invite-token"))
+	if _, err := db.ExecContext(ctx, updateInviteHash, groupIDs[0], inviteHash[:]); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name       string
+		hash       []byte
+		code       string
+		constraint string
+	}{
+		{"duplicate hash", inviteHash[:], "23505", "conversations_group_invite_token_hash_key"},
+		{"short hash", make([]byte, sha256.Size-1), "23514", "conversations_group_invite_token_hash_length"},
+		{"long hash", make([]byte, sha256.Size+1), "23514", "conversations_group_invite_token_hash_length"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := db.ExecContext(ctx, updateInviteHash, groupIDs[1], tt.hash)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != tt.code || pgErr.ConstraintName != tt.constraint {
+				t.Fatalf("update error = %v, want PostgreSQL code %s, constraint %s", err, tt.code, tt.constraint)
+			}
+		})
+	}
+	var storedHash []byte
+	const readInviteHash = "SELECT invite_token_hash FROM conversations_group WHERE conversation_id = $1"
+	if err := db.QueryRowContext(ctx, readInviteHash, groupIDs[0]).Scan(&storedHash); err != nil || !bytes.Equal(storedHash, inviteHash[:]) {
+		t.Fatalf("stored hash = %x, error = %v, want %x", storedHash, err, inviteHash)
+	}
+	if _, err := db.ExecContext(ctx, updateInviteHash, groupIDs[0], nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRowContext(ctx, readInviteHash, groupIDs[0]).Scan(&storedHash); err != nil || storedHash != nil {
+		t.Fatalf("stored hash = %x, error = %v, want NULL", storedHash, err)
 	}
 }
