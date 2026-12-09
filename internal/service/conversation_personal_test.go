@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -53,11 +54,17 @@ func TestConversationServiceCreatePersonal(t *testing.T) {
 				calls = append(calls, "lookup")
 				return want, nil
 			}}
-			got, err := service.NewConversationService(nil, repo, nil, store, nil, nil).CreatePersonal(ctx, 42)
+			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
+				calls = append(calls, "notify")
+				if !slices.Equal(userIDs, []int64{42}) {
+					t.Fatalf("notified users = %v, want only the owner", userIDs)
+				}
+			})
+			got, err := service.NewConversationService(nil, repo, nil, store, nil, subscriptions).CreatePersonal(ctx, 42)
 			if err != nil || got != want {
 				t.Fatalf("result = (%+v, %v), want the stored personal conversation", got, err)
 			}
-			wantCalls := "create"
+			wantCalls := "create,notify"
 			if existing {
 				wantCalls = "create,lookup"
 				if !got.CreatedAt.Equal(before.Add(-time.Hour)) {

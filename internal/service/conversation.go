@@ -167,6 +167,7 @@ func (s *ConversationService) CreateDirect(ctx context.Context, currentUserID in
 		return nil, fmt.Errorf("create direct conversation: %w", err)
 	}
 
+	s.subscriptions.NotifyLists([]int64{currentUserID, recipient.ID})
 	return c, nil
 }
 
@@ -197,6 +198,7 @@ func (s *ConversationService) CreatePersonal(ctx context.Context, currentUserID 
 		return nil, fmt.Errorf("create personal conversation: %w", err)
 	}
 
+	s.subscriptions.NotifyLists([]int64{currentUserID})
 	return c, nil
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,16 @@ func (fake fakeConversationDirectStore) Create(ctx context.Context, firstUserID,
 	return fake(ctx, firstUserID, secondUserID, createdAt)
 }
 
+type fakeConversationSubscriptions func(userIDs []int64)
+
+func (fake fakeConversationSubscriptions) NotifyLists(userIDs []int64) {
+	fake(userIDs)
+}
+
+func (fakeConversationSubscriptions) Revoke(int64, int64) {
+	panic("unexpected subscription revocation")
+}
+
 var (
 	_ service.ConversationUsers       = fakeConversationUsers{}
 	_ service.ConversationUsers       = (*repository.UserRepository)(nil)
@@ -115,13 +126,19 @@ func TestConversationServiceCreateDirect(t *testing.T) {
 				calls = append(calls, "lookup")
 				return want, nil
 			}}
-			got, err := service.NewConversationService(users, repo, store, nil, nil, nil).CreateDirect(ctx, 10, tt.username)
+			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
+				calls = append(calls, "notify")
+				if !slices.Equal(userIDs, []int64{10, 20}) {
+					t.Fatalf("notified users = %v, want both participants", userIDs)
+				}
+			})
+			got, err := service.NewConversationService(users, repo, store, nil, nil, subscriptions).CreateDirect(ctx, 10, tt.username)
 			if err != nil || got != want {
 				t.Fatalf("CreateDirect = (%+v, %v), want the stored conversation", got, err)
 			}
-			wantCalls := "user,create"
+			wantCalls := "user,create,notify"
 			if tt.existing {
-				wantCalls += ",lookup"
+				wantCalls = "user,create,lookup"
 				if !got.CreatedAt.Equal(before.Add(-time.Hour)) {
 					t.Fatal("existing creation time must remain unchanged")
 				}
