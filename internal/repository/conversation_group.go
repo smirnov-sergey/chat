@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -125,6 +126,67 @@ func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conv
 	return nil
 }
 
+// RespondToInvitation возвращает признак нового участия в группе.
+func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return false, conversation.ErrInvitationNotFound
+	}
+
+	if response != conversation.InvitationStatusAccepted && response != conversation.InvitationStatusDeclined {
+		return false, conversation.ErrInvalidInvitationResponse
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("begin group invitation response transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
+		if errors.Is(err, conversation.ErrNotFound) {
+			return false, conversation.ErrInvitationNotFound
+		}
+		return false, err
+	}
+
+	updated, err := conversationRepository.updatePendingGroupInvitation(ctx, conversationID, currentUserID, response)
+	if err != nil {
+		return false, err
+	}
+
+	if !updated {
+		status, err := conversationRepository.getGroupInvitationStatus(ctx, conversationID, currentUserID)
+		if err != nil {
+			return false, err
+		}
+
+		if status != response {
+			return false, conversation.ErrInvitationAlreadyAnswered
+		}
+
+		return false, nil
+	}
+
+	var joined bool
+	if response == conversation.InvitationStatusAccepted {
+		joined, err = conversationRepository.addGroupMember(ctx, conversationID, currentUserID)
+		if err != nil {
+			return false, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit group invitation response: %w", err)
+	}
+
+	return joined, nil
+}
+
 func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -228,21 +290,9 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 		return nil, false, err
 	}
 
-	addedUserIDs, err := conversationRepository.addMembers(ctx, conversationID, []int64{currentUserID})
+	joined, err := conversationRepository.addGroupMember(ctx, conversationID, currentUserID)
 	if err != nil {
 		return nil, false, err
-	}
-
-	joined := len(addedUserIDs) > 0
-	if joined {
-		count, err := conversationRepository.countMembers(ctx, conversationID)
-		if err != nil {
-			return nil, false, err
-		}
-
-		if count > maxGroupMembers {
-			return nil, false, conversation.ErrMemberLimit
-		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -250,4 +300,23 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 	}
 
 	return group, joined, nil
+}
+
+// addGroupMember вызывается в транзакции под блокировкой переписки.
+func (repo *ConversationRepository) addGroupMember(ctx context.Context, conversationID, userID int64) (bool, error) {
+	addedUserIDs, err := repo.addMembers(ctx, conversationID, []int64{userID})
+	if err != nil || len(addedUserIDs) == 0 {
+		return false, err
+	}
+
+	count, err := repo.countMembers(ctx, conversationID)
+	if err != nil {
+		return false, err
+	}
+
+	if count > maxGroupMembers {
+		return false, conversation.ErrMemberLimit
+	}
+
+	return true, nil
 }

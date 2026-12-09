@@ -13,4 +13,8 @@ var (
 	ErrAlreadyExists            = errors.New("conversation already exists")
 	ErrInvalidParticipants      = errors.New("direct conversation requires two distinct positive user IDs")
 	ErrInvalidGroupParticipants = errors.New("group requires 1 to 49 distinct participants other than its owner")
+
+	ErrInvitationNotFound        = errors.New("group invitation not found")
+	ErrInvitationAlreadyAnswered = errors.New("group invitation has already been answered")
+	ErrInvalidInvitationResponse = errors.New("group invitation response must be accepted or declined")
 )

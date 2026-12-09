@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,8 +16,8 @@ func (repo *ConversationRepository) ListPendingGroupInvitations(ctx context.Cont
 		FROM conversations_group_invitations i
 			JOIN conversations_group g ON g.conversation_id = i.conversation_id
 		WHERE i.user_id = $1
-		  AND i.status = 'pending'
-		ORDER BY i.created_at DESC, i.conversation_id DESC`, currentUserID)
+		  AND i.status = $2
+		ORDER BY i.created_at DESC, i.conversation_id DESC`, currentUserID, conversation.InvitationStatusPending)
 	if err != nil {
 		return nil, fmt.Errorf("list pending group invitations: %w", err)
 	}
@@ -53,4 +55,43 @@ func (repo *ConversationRepository) createGroupInvitations(ctx context.Context, 
 	}
 
 	return nil
+}
+
+func (repo *ConversationRepository) updatePendingGroupInvitation(ctx context.Context, conversationID, currentUserID int64, status conversation.InvitationStatus) (bool, error) {
+	result, err := repo.db.ExecContext(ctx, `
+		UPDATE conversations_group_invitations
+		SET status = $3
+		WHERE conversation_id = $1
+		  AND user_id = $2
+		  AND status = $4`,
+		conversationID, currentUserID, status, conversation.InvitationStatusPending)
+	if err != nil {
+		return false, fmt.Errorf("update pending group invitation: %w", err)
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count updated group invitations: %w", err)
+	}
+
+	return count > 0, nil
+}
+
+func (repo *ConversationRepository) getGroupInvitationStatus(ctx context.Context, conversationID, currentUserID int64) (conversation.InvitationStatus, error) {
+	var status conversation.InvitationStatus
+
+	err := repo.db.QueryRowContext(ctx, `
+		SELECT status
+		FROM conversations_group_invitations
+		WHERE conversation_id = $1
+		  AND user_id = $2`, conversationID, currentUserID).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", conversation.ErrInvitationNotFound
+	}
+
+	if err != nil {
+		return "", fmt.Errorf("get group invitation status: %w", err)
+	}
+
+	return status, nil
 }

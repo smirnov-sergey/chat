@@ -4,7 +4,9 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -132,5 +134,140 @@ func TestConversationRepositoryListPendingGroupInvitations(t *testing.T) {
 	}
 	if got, err := repo.ListPendingGroupInvitations(ctx, ownerID); err != nil || got == nil || len(got) != 0 {
 		t.Fatalf("owner's incoming invitations = (%+v, %v), want an empty list", got, err)
+	}
+}
+
+func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	repo := repository.NewConversationRepository(db)
+	ownerID, firstID, secondID := ids[0], ids[1], ids[2]
+	now := time.Now().UTC()
+	group, err := store.Create(ctx, "Семья", ownerID, ids[:1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInvitations(ctx, group.ID, ownerID, ids[1:], now); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name             string
+		groupID, actorID int64
+		response         conversation.InvitationStatus
+		wantJoined       bool
+		wantErr          error
+	}{
+		{"missing group", group.ID + 1, firstID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationNotFound},
+		{"owner without invitation", group.ID, ownerID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationNotFound},
+		{"invalid response", group.ID, firstID, conversation.InvitationStatusPending, false, conversation.ErrInvalidInvitationResponse},
+		{"accept", group.ID, firstID, conversation.InvitationStatusAccepted, true, nil},
+		{"accept again", group.ID, firstID, conversation.InvitationStatusAccepted, false, nil},
+		{"decline after accepting", group.ID, firstID, conversation.InvitationStatusDeclined, false, conversation.ErrInvitationAlreadyAnswered},
+		{"decline", group.ID, secondID, conversation.InvitationStatusDeclined, false, nil},
+		{"decline again", group.ID, secondID, conversation.InvitationStatusDeclined, false, nil},
+		{"accept after declining", group.ID, secondID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationAlreadyAnswered},
+	} {
+		joined, err := store.RespondToInvitation(ctx, tt.groupID, tt.actorID, tt.response)
+		if joined != tt.wantJoined || !errors.Is(err, tt.wantErr) {
+			t.Fatalf("%s: response = (%t, %v), want (%t, %v)", tt.name, joined, err, tt.wantJoined, tt.wantErr)
+		}
+	}
+
+	assertGroupInvitationStatus(t, ctx, db, group.ID, firstID, conversation.InvitationStatusAccepted)
+	assertGroupInvitationStatus(t, ctx, db, group.ID, secondID, conversation.InvitationStatusDeclined)
+	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, firstID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, secondID); !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("declining user's group access error = %v, want ErrNotFound", err)
+	}
+	if err := store.RemoveMember(ctx, group.ID, firstID, firstID); err != nil {
+		t.Fatal(err)
+	}
+	if joined, err := store.RespondToInvitation(ctx, group.ID, firstID, conversation.InvitationStatusAccepted); err != nil || joined {
+		t.Fatalf("accept after leaving = (%t, %v), want (false, nil)", joined, err)
+	}
+	assertConversationCounts(t, ctx, db, 1, 0, 1)
+}
+
+func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	now := time.Now().UTC()
+	memberIDs := []int64{ids[0]}
+	for i := 1; i < 49; i++ {
+		var userID int64
+		if err := db.QueryRowContext(ctx, `
+			INSERT INTO users (username, name, created_at, updated_at)
+			VALUES ($1, $1, $2, $2) RETURNING id`, fmt.Sprintf("member_%d", i), now).Scan(&userID); err != nil {
+			t.Fatal(err)
+		}
+		memberIDs = append(memberIDs, userID)
+	}
+	group, err := store.Create(ctx, "Семья", ids[0], memberIDs, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInvitations(ctx, group.ID, ids[0], ids[1:], now); err != nil {
+		t.Fatal(err)
+	}
+
+	type result struct {
+		userID int64
+		joined bool
+		err    error
+	}
+	start := make(chan struct{})
+	results := make(chan result, 2)
+	for _, userID := range ids[1:] {
+		go func() {
+			<-start
+			joined, err := store.RespondToInvitation(ctx, group.ID, userID, conversation.InvitationStatusAccepted)
+			results <- result{userID: userID, joined: joined, err: err}
+		}()
+	}
+	close(start)
+
+	var acceptedID, pendingID int64
+	for range 2 {
+		select {
+		case got := <-results:
+			switch {
+			case got.err == nil && got.joined:
+				acceptedID = got.userID
+			case errors.Is(got.err, conversation.ErrMemberLimit) && !got.joined:
+				pendingID = got.userID
+			default:
+				t.Fatalf("unexpected result: %+v", got)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if acceptedID == 0 || pendingID == 0 {
+		t.Fatalf("accepted user = %d, pending user = %d, want one of each", acceptedID, pendingID)
+	}
+	assertGroupInvitationStatus(t, ctx, db, group.ID, acceptedID, conversation.InvitationStatusAccepted)
+	assertGroupInvitationStatus(t, ctx, db, group.ID, pendingID, conversation.InvitationStatusPending)
+	assertConversationCounts(t, ctx, db, 1, 0, 50)
+	repo := repository.NewConversationRepository(db)
+	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, pendingID); !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("pending user's group access error = %v, want ErrNotFound", err)
+	}
+}
+
+func assertGroupInvitationStatus(t *testing.T, ctx context.Context, db *sql.DB, conversationID, userID int64, want conversation.InvitationStatus) {
+	t.Helper()
+	var status conversation.InvitationStatus
+	err := db.QueryRowContext(ctx, `
+		SELECT status FROM conversations_group_invitations
+		WHERE conversation_id = $1 AND user_id = $2`, conversationID, userID).Scan(&status)
+	if err != nil || status != want {
+		t.Fatalf("invitation status for user %d = (%q, %v), want (%q, nil)", userID, status, err, want)
 	}
 }
