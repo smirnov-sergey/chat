@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
@@ -73,6 +75,22 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertEmptyGroupInList := func(groupID int64, wantPresent bool) {
+		t.Helper()
+		items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
+		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool {
+			return item.ID == groupID
+		})
+		if (index >= 0) != wantPresent {
+			t.Fatalf("list = %+v, want group %d present: %t", items, groupID, wantPresent)
+		}
+		if index >= 0 && items[index].LastMessage != nil {
+			t.Fatal("the empty group must have no last message")
+		}
+	}
+	listEventsURL := baseURL + "/conversations/events"
+	eventClient := &http.Client{Transport: client.Transport, Timeout: 5 * time.Second}
+	listStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
 	var created [2]dto.ConversationGroupResponse
 	for i := range created {
 		data := request("POST", "/conversations/group?owner_user_id=999", body, firstCookie, 201)
@@ -82,6 +100,11 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if created[i].ID <= 0 || created[i].Type != conversation.TypeGroup || created[i].OwnerUserID != owner.ID || created[i].Name != "Семья" || created[i].CreatedAt.IsZero() {
 			t.Fatalf("unexpected group: %+v", created[i])
 		}
+		assertEventFrame(t, listStream, conversationsChangedFrame)
+		assertEmptyGroupInList(created[i].ID, true)
+	}
+	if err := listStream.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if created[0].ID == created[1].ID || countGroups() != initialCount+2 {
 		t.Fatal("repeated creation must create distinct groups")
@@ -228,4 +251,19 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		request("POST", nonGroupMembersPath, `{"usernames":["anna"]}`, firstCookie, 404)
 		request("DELETE", nonGroupMembersPath+"/"+strconv.FormatInt(owner.ID, 10), "", firstCookie, 404)
 	}
+
+	emptyGroupID := created[1].ID
+	emptyGroupMembersPath := "/conversations/" + strconv.FormatInt(emptyGroupID, 10) + "/members"
+	emptyGroupMemberPath := emptyGroupMembersPath + "/" + strconv.FormatInt(member.ID, 10)
+	listStream = openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
+	assertEmptyGroupInList(emptyGroupID, true)
+	request("DELETE", emptyGroupMemberPath, "", secondCookie, 204)
+	assertEventFrame(t, listStream, conversationsChangedFrame)
+	assertEmptyGroupInList(emptyGroupID, false)
+	request("POST", emptyGroupMembersPath, `{"usernames":["anna"]}`, firstCookie, 204)
+	assertEventFrame(t, listStream, conversationsChangedFrame)
+	assertEmptyGroupInList(emptyGroupID, true)
+	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
+	assertEventFrame(t, listStream, conversationsChangedFrame)
+	assertEmptyGroupInList(emptyGroupID, false)
 }
