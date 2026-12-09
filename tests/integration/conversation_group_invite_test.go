@@ -82,8 +82,15 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	defer cancel()
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
-	group, err := store.Create(ctx, "Семья", ids[0], ids[:1], time.Now().UTC())
+	now := time.Now().UTC()
+	group, err := store.Create(ctx, "Семья", ids[0], ids[:1], now)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateInvitations(ctx, group.ID, ids[0], ids[1:], now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RespondToInvitation(ctx, group.ID, ids[2], conversation.InvitationStatusDeclined); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,6 +104,7 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	if got, joined, err := store.JoinByInvite(ctx, ids[1], firstHash[:]); got != nil || joined || !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("join by replaced invite = (%+v, %t, %v), want not found", got, joined, err)
 	}
+	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusPending)
 
 	for _, userID := range ids[1:] {
 		got, joined, err := store.JoinByInvite(ctx, userID, activeHash[:])
@@ -108,6 +116,8 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 			t.Fatalf("repeated join = (%+v, %t, %v), want the existing membership", got, joined, err)
 		}
 	}
+	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
+	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[2], conversation.InvitationStatusDeclined)
 	if err := store.SetInviteTokenHash(ctx, group.ID, ids[0], nil); err != nil {
 		t.Fatal(err)
 	}
@@ -189,12 +199,16 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := store.CreateInvitations(ctx, group.ID, userIDs[0], userIDs[49:], now); err != nil {
+		t.Fatal(err)
+	}
 	hash := sha256.Sum256([]byte("group invite at limit"))
 	if err := store.SetInviteTokenHash(ctx, group.ID, userIDs[0], hash[:]); err != nil {
 		t.Fatal(err)
 	}
 
 	type result struct {
+		userID int64
 		group  *conversation.Group
 		joined bool
 		err    error
@@ -205,7 +219,7 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 		go func() {
 			<-start
 			got, joined, err := store.JoinByInvite(ctx, userID, hash[:])
-			results <- result{group: got, joined: joined, err: err}
+			results <- result{userID: userID, group: got, joined: joined, err: err}
 		}()
 	}
 	close(start)
@@ -216,8 +230,10 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 			switch {
 			case got.err == nil && got.joined && got.group != nil && got.group.ID == group.ID:
 				succeeded++
+				assertGroupInvitationStatus(t, ctx, db, group.ID, got.userID, conversation.InvitationStatusAccepted)
 			case errors.Is(got.err, conversation.ErrMemberLimit) && !got.joined && got.group == nil:
 				limited++
+				assertGroupInvitationStatus(t, ctx, db, group.ID, got.userID, conversation.InvitationStatusPending)
 			default:
 				t.Fatalf("unexpected join result: %+v", got)
 			}

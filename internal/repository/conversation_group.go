@@ -295,6 +295,10 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 		return nil, false, err
 	}
 
+	if _, err := conversationRepository.updatePendingGroupInvitation(ctx, conversationID, currentUserID, conversation.InvitationStatusAccepted); err != nil {
+		return nil, false, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("commit group join: %w", err)
 	}
