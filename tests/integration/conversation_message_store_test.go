@@ -14,7 +14,7 @@ import (
 	"chat/internal/repository"
 )
 
-func waitForConversationMessageLock(t *testing.T, ctx context.Context, db *sql.DB, blockerPID int) {
+func waitForConversationLock(t *testing.T, ctx context.Context, db *sql.DB, blockerPID int) {
 	t.Helper()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
@@ -29,7 +29,7 @@ func waitForConversationMessageLock(t *testing.T, ctx context.Context, db *sql.D
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatal("message writer did not wait for the conversation lock")
+			t.Fatal("operation did not wait for the conversation lock")
 		case <-ticker.C:
 		}
 	}
@@ -136,7 +136,7 @@ func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 		message, _, err := store.Create(ctx, direct.ID, ids[1], "second")
 		done <- result{message, err}
 	}()
-	waitForConversationMessageLock(t, ctx, db, pid)
+	waitForConversationLock(t, ctx, db, pid)
 	// Ordinary reads and a different conversation must complete while this lock is held.
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelProbe()
@@ -212,7 +212,7 @@ func TestConversationMessageStoreChecksAccessAfterWaiting(t *testing.T) {
 		}
 		done <- err
 	}()
-	waitForConversationMessageLock(t, ctx, db, pid)
+	waitForConversationLock(t, ctx, db, pid)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}

@@ -146,16 +146,15 @@ func (repo *ConversationRepository) GetByIDForUser(ctx context.Context, conversa
 }
 
 func (repo *ConversationRepository) GetGroupByIDForUser(ctx context.Context, conversationID, currentUserID int64) (*conversation.Group, error) {
-	var group conversation.Group
-
-	err := repo.db.QueryRowContext(ctx, `
+	row := repo.db.QueryRowContext(ctx, `
 		SELECT c.id, c.type, c.created_at, g.owner_user_id, g.name
 		FROM conversations c
 			JOIN conversations_group g ON g.conversation_id = c.id
 			JOIN conversations_members m ON m.conversation_id = c.id
 		WHERE c.id = $1
-		  AND m.user_id = $2`, conversationID, currentUserID).
-		Scan(&group.ID, &group.Type, &group.CreatedAt, &group.OwnerUserID, &group.Name)
+		  AND m.user_id = $2`, conversationID, currentUserID)
+
+	group, err := scanGroup(row)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, conversation.ErrNotFound
@@ -165,7 +164,7 @@ func (repo *ConversationRepository) GetGroupByIDForUser(ctx context.Context, con
 		return nil, fmt.Errorf("get group conversation by ID for user: %w", err)
 	}
 
-	return &group, nil
+	return group, nil
 }
 
 func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
@@ -312,6 +311,46 @@ func (repo *ConversationRepository) setGroupInviteTokenHash(ctx context.Context,
 	return nil
 }
 
+func (repo *ConversationRepository) lockGroupByInvite(ctx context.Context, tokenHash []byte) (int64, error) {
+	var conversationID int64
+
+	err := repo.db.QueryRowContext(ctx, `
+		SELECT c.id
+		FROM conversations c
+			JOIN conversations_group g ON g.conversation_id = c.id
+		WHERE g.invite_token_hash = $1
+		FOR NO KEY UPDATE OF c`, tokenHash).Scan(&conversationID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, conversation.ErrNotFound
+	}
+
+	if err != nil {
+		return 0, fmt.Errorf("lock group by invite: %w", err)
+	}
+
+	return conversationID, nil
+}
+
+func (repo *ConversationRepository) getGroupByInvite(ctx context.Context, conversationID int64, tokenHash []byte) (*conversation.Group, error) {
+	row := repo.db.QueryRowContext(ctx, `
+		SELECT c.id, c.type, c.created_at, g.owner_user_id, g.name
+		FROM conversations c
+			JOIN conversations_group g ON g.conversation_id = c.id
+		WHERE c.id = $1
+		  AND g.invite_token_hash = $2`,
+		conversationID, tokenHash)
+
+	group, err := scanGroup(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, conversation.ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get group by invite: %w", err)
+	}
+
+	return group, nil
+}
+
 func (repo *ConversationRepository) createMembers(ctx context.Context, conversationID int64, userIDs []int64) error {
 	for _, userID := range userIDs {
 		_, err := repo.db.ExecContext(ctx, `
@@ -336,6 +375,14 @@ func scanConversation(row *sql.Row) (*conversation.Conversation, error) {
 	}
 
 	return &c, nil
+}
+
+func scanGroup(row *sql.Row) (*conversation.Group, error) {
+	var group conversation.Group
+	if err := row.Scan(&group.ID, &group.Type, &group.CreatedAt, &group.OwnerUserID, &group.Name); err != nil {
+		return nil, err
+	}
+	return &group, nil
 }
 
 func (repo *ConversationRepository) addMembers(ctx context.Context, conversationID int64, userIDs []int64) ([]int64, error) {

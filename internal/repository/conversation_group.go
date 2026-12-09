@@ -2,12 +2,15 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"time"
 
 	"chat/internal/model/conversation"
 )
+
+const maxGroupMembers = 50
 
 type ConversationGroupStore struct {
 	db *sql.DB
@@ -80,7 +83,7 @@ func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversatio
 		return nil, err
 	}
 
-	if count > 50 {
+	if count > maxGroupMembers {
 		return nil, conversation.ErrMemberLimit
 	}
 
@@ -164,4 +167,56 @@ func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, con
 	}
 
 	return nil
+}
+
+// JoinByInvite возвращает группу и признак нового участия.
+func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+
+	if currentUserID <= 0 || len(tokenHash) != sha256.Size {
+		return nil, false, conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, false, fmt.Errorf("begin group join transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	conversationID, err := conversationRepository.lockGroupByInvite(ctx, tokenHash)
+	if err != nil {
+		return nil, false, err
+	}
+
+	// Ссылка могла измениться, пока транзакция ждала блокировку переписки.
+	group, err := conversationRepository.getGroupByInvite(ctx, conversationID, tokenHash)
+	if err != nil {
+		return nil, false, err
+	}
+
+	addedUserIDs, err := conversationRepository.addMembers(ctx, conversationID, []int64{currentUserID})
+	if err != nil {
+		return nil, false, err
+	}
+
+	joined := len(addedUserIDs) > 0
+	if joined {
+		count, err := conversationRepository.countMembers(ctx, conversationID)
+		if err != nil {
+			return nil, false, err
+		}
+
+		if count > maxGroupMembers {
+			return nil, false, conversation.ErrMemberLimit
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, false, fmt.Errorf("commit group join: %w", err)
+	}
+
+	return group, joined, nil
 }
