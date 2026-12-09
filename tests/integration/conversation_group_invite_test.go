@@ -21,10 +21,7 @@ func TestConversationGroupStoreSetInviteTokenHash(t *testing.T) {
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
 	now := time.Now().UTC()
-	group, err := store.Create(ctx, "Семья", ids[0], ids[:2], now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
 	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[1], now)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +80,7 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
 	now := time.Now().UTC()
-	group, err := store.Create(ctx, "Семья", ids[0], ids[:1], now)
+	group, err := store.Create(ctx, "Семья", ids[0], nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +129,7 @@ func TestConversationGroupStoreJoinByInviteRechecksAfterWaiting(t *testing.T) {
 	defer cancel()
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
-	group, err := store.Create(ctx, "Семья", ids[0], ids[:1], time.Now().UTC())
+	group, err := store.Create(ctx, "Семья", ids[0], nil, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,10 +192,7 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 		userIDs = append(userIDs, userID)
 	}
 	store := repository.NewConversationGroupStore(db)
-	group, err := store.Create(ctx, "Семья", userIDs[0], userIDs[:49], now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:49], now)
 	if err := store.CreateInvitations(ctx, group.ID, userIDs[0], userIDs[49:], now); err != nil {
 		t.Fatal(err)
 	}

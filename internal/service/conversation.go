@@ -41,7 +41,7 @@ type ConversationPersonalStore interface {
 }
 
 type ConversationGroupStore interface {
-	Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error)
+	Create(ctx context.Context, name string, ownerUserID int64, inviteeIDs []int64, createdAt time.Time) (*conversation.Group, error)
 	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
@@ -227,7 +227,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	}
 
 	if len(usernames) < 1 || len(usernames) > 49 {
-		return nil, conversation.ErrInvalidGroupParticipants
+		return nil, conversation.ErrInvalidGroupInvitees
 	}
 
 	normalized := make([]string, len(usernames))
@@ -239,44 +239,36 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 		}
 
 		if _, exists := seenUsernames[username]; exists {
-			return nil, conversation.ErrInvalidGroupParticipants
+			return nil, conversation.ErrInvalidGroupInvitees
 		}
 
 		seenUsernames[username] = struct{}{}
 		normalized[i] = username
 	}
 
-	memberIDs, err := s.users.GetIDsByUsernames(ctx, normalized)
+	inviteeIDs, err := s.users.GetIDsByUsernames(ctx, normalized)
 	if err != nil {
-		return nil, fmt.Errorf("find group participants: %w", err)
+		return nil, fmt.Errorf("find group invitees: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	if len(memberIDs) != len(normalized) {
+	if len(inviteeIDs) != len(normalized) {
 		return nil, user.ErrNotFound
 	}
 
-	if slices.Contains(memberIDs, currentUserID) {
-		return nil, conversation.ErrInvalidGroupParticipants
+	if slices.Contains(inviteeIDs, currentUserID) {
+		return nil, conversation.ErrInvalidGroupInvitees
 	}
 
-	userIDs := make([]int64, 1, len(memberIDs)+1)
-	userIDs[0] = currentUserID
-	userIDs = append(userIDs, memberIDs...)
-
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	group, err := s.groupStore.Create(ctx, name, currentUserID, userIDs, time.Now().UTC())
+	group, err := s.groupStore.Create(ctx, name, currentUserID, inviteeIDs, time.Now().UTC())
 	if err != nil {
 		return nil, fmt.Errorf("create group conversation: %w", err)
 	}
 
-	s.subscriptions.NotifyLists(userIDs)
+	s.subscriptions.NotifyLists([]int64{currentUserID})
 	return group, nil
 }
 

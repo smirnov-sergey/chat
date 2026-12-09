@@ -88,9 +88,23 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 			t.Fatal("the empty group must have no last message")
 		}
 	}
+	assertPendingInvitations := func(cookie *http.Cookie, groupIDs ...int64) {
+		t.Helper()
+		var invitations []dto.ConversationGroupInvitationResponse
+		if err := json.Unmarshal(request("GET", "/conversations/invitations", "", cookie, 200), &invitations); err != nil {
+			t.Fatal(err)
+		}
+		if len(invitations) != len(groupIDs) {
+			t.Fatalf("invitations = %+v, want groups %v", invitations, groupIDs)
+		}
+		for _, groupID := range groupIDs {
+			if !slices.ContainsFunc(invitations, func(item dto.ConversationGroupInvitationResponse) bool { return item.ConversationID == groupID }) {
+				t.Fatalf("missing invitation to group %d", groupID)
+			}
+		}
+	}
 	listEventsURL := baseURL + "/conversations/events"
 	eventClient := &http.Client{Transport: client.Transport, Timeout: 5 * time.Second}
-	listStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
 	var created [2]dto.ConversationGroupResponse
 	for i := range created {
 		data := request("POST", "/conversations/group?owner_user_id=999", body, firstCookie, 201)
@@ -100,16 +114,26 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if created[i].ID <= 0 || created[i].Type != conversation.TypeGroup || created[i].OwnerUserID != owner.ID || created[i].Name != "Семья" || created[i].CreatedAt.IsZero() {
 			t.Fatalf("unexpected group: %+v", created[i])
 		}
-		assertEventFrame(t, listStream, conversationsChangedFrame)
-		assertEmptyGroupInList(created[i].ID, true)
-	}
-	if err := listStream.Close(); err != nil {
-		t.Fatal(err)
+		assertEmptyGroupInList(created[i].ID, false)
 	}
 	if created[0].ID == created[1].ID || countGroups() != initialCount+2 {
 		t.Fatal("repeated creation must create distinct groups")
 	}
 	path := "/conversations/" + strconv.FormatInt(created[0].ID, 10)
+	invitationPath := "/conversations/invitations/" + strconv.FormatInt(created[0].ID, 10)
+	assertPendingInvitations(firstCookie)
+	assertPendingInvitations(secondCookie, created[0].ID, created[1].ID)
+	request("GET", path, "", firstCookie, 200)
+	request("GET", path, "", secondCookie, 404)
+	request("GET", path+"/messages", "", secondCookie, 404)
+	listStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
+	request("PATCH", invitationPath, `{"status":"accepted"}`, secondCookie, 204)
+	assertEventFrame(t, listStream, conversationsChangedFrame)
+	assertEmptyGroupInList(created[0].ID, true)
+	if err := listStream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertPendingInvitations(secondCookie, created[1].ID)
 	for _, cookie := range []*http.Cookie{firstCookie, secondCookie} {
 		var read dto.ConversationResponse
 		if err := json.Unmarshal(request("GET", path, "", cookie, 200), &read); err != nil {
@@ -134,8 +158,12 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 				t.Fatalf("unexpected personal title: %q", c.Title)
 			}
 		}
-		if found != 2 {
-			t.Fatal("both groups must appear in each member's list")
+		wantGroups := 1
+		if cookie == firstCookie {
+			wantGroups = 2
+		}
+		if found != wantGroups {
+			t.Fatalf("group count in the list = %d, want %d", found, wantGroups)
 		}
 		request("POST", path+"/messages", `{"text":"Привет группе!"}`, cookie, 201)
 	}
@@ -205,14 +233,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("GET", path, "", secondCookie, 404)
 	assertEmptyGroupInList(created[0].ID, false)
-	var invitations []dto.ConversationGroupInvitationResponse
-	if err := json.Unmarshal(request("GET", "/conversations/invitations", "", secondCookie, 200), &invitations); err != nil {
-		t.Fatal(err)
-	}
-	if len(invitations) != 1 || invitations[0].ConversationID != created[0].ID {
-		t.Fatalf("invitations = %+v, want one invitation to group %d", invitations, created[0].ID)
-	}
-	request("PATCH", "/conversations/invitations/"+strconv.FormatInt(created[0].ID, 10), `{"status":"accepted"}`, secondCookie, 204)
+	assertPendingInvitations(secondCookie, created[1].ID)
+	testAppGroupInvite(t, ctx, client, baseURL, created[0], firstCookie, secondCookie)
 	var memberCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_members WHERE conversation_id = $1", created[0].ID).Scan(&memberCount); err != nil {
 		t.Fatal(err)
@@ -263,14 +285,11 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 
 	emptyGroupID := created[1].ID
-	emptyGroupMembersPath := "/conversations/" + strconv.FormatInt(emptyGroupID, 10) + "/members"
-	emptyGroupMemberPath := emptyGroupMembersPath + "/" + strconv.FormatInt(member.ID, 10)
+	emptyGroupPath := "/conversations/" + strconv.FormatInt(emptyGroupID, 10)
+	emptyGroupMemberPath := emptyGroupPath + "/members/" + strconv.FormatInt(member.ID, 10)
 	listStream = openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
-	assertEmptyGroupInList(emptyGroupID, true)
-	request("DELETE", emptyGroupMemberPath, "", secondCookie, 204)
-	assertEventFrame(t, listStream, conversationsChangedFrame)
-	assertEmptyGroupInList(emptyGroupID, false)
-	request("POST", "/conversations/"+strconv.FormatInt(emptyGroupID, 10)+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
+	request("POST", emptyGroupPath+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
+	assertPendingInvitations(secondCookie, emptyGroupID)
 	assertEmptyGroupInList(emptyGroupID, false)
 	request("PATCH", "/conversations/invitations/"+strconv.FormatInt(emptyGroupID, 10), `{"status":"accepted"}`, secondCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
@@ -278,8 +297,5 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, false)
-
-	t.Run("group invite", func(t *testing.T) {
-		testAppGroupInvite(t, ctx, client, baseURL, created[0], firstCookie, secondCookie)
-	})
+	assertPendingInvitations(secondCookie)
 }

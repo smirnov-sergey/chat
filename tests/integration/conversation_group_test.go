@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"testing"
@@ -15,6 +16,20 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+func createGroupWithMembers(t *testing.T, ctx context.Context, db *sql.DB, name string, ownerID int64, memberIDs []int64, createdAt time.Time) *conversation.Group {
+	t.Helper()
+	group, err := repository.NewConversationGroupStore(db).Create(ctx, name, ownerID, nil, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO conversations_members (conversation_id, user_id)
+		SELECT $1::bigint, members.user_id FROM unnest($2::bigint[]) AS members(user_id)`, group.ID, memberIDs); err != nil {
+		t.Fatal(err)
+	}
+	return group
+}
+
 func TestConversationGroupStoreCreate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -22,9 +37,9 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 	store := repository.NewConversationGroupStore(db)
 	repo := repository.NewConversationRepository(db)
 	now := time.Date(2026, 11, 24, 12, 0, 0, 123456000, time.UTC)
-	memberIDs := []int64{ids[1], ids[0]}
-	before := append([]int64(nil), memberIDs...)
-	first, err := store.Create(ctx, "Семья", ids[0], memberIDs, now)
+	inviteeIDs := []int64{ids[1]}
+	before := append([]int64(nil), inviteeIDs...)
+	first, err := store.Create(ctx, "Семья", ids[0], inviteeIDs, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,29 +47,24 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 		first.Name != "Семья" || first.OwnerUserID != ids[0] || !first.CreatedAt.Equal(now) {
 		t.Fatalf("unexpected group: %+v", first)
 	}
-	if !reflect.DeepEqual(memberIDs, before) {
-		t.Fatal("creation must not modify the supplied members")
+	if !reflect.DeepEqual(inviteeIDs, before) {
+		t.Fatal("creation must not modify the supplied invitees")
 	}
-	for _, userID := range memberIDs {
-		got, err := repo.GetGroupByIDForUser(ctx, first.ID, userID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.ID != first.ID || got.Type != first.Type || got.Name != first.Name ||
-			got.OwnerUserID != first.OwnerUserID || !got.CreatedAt.Equal(first.CreatedAt) {
-			t.Fatalf("group = %+v, want %+v", got, first)
-		}
-		common, err := repo.GetByIDForUser(ctx, first.ID, userID)
-		if err != nil || common == nil || common.ID != first.ID || common.Type != conversation.TypeGroup {
-			t.Fatalf("common lookup = (%+v, %v)", common, err)
-		}
-		list, err := repo.ListByUser(ctx, userID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertConversationList(t, list, &first.Conversation)
+	got, err := repo.GetGroupByIDForUser(ctx, first.ID, ids[0])
+	if err != nil || got == nil || got.ID != first.ID || got.Type != first.Type || got.Name != first.Name ||
+		got.OwnerUserID != first.OwnerUserID || !got.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatalf("group = (%+v, %v), want %+v", got, err, first)
 	}
-	for _, pair := range [][2]int64{{first.ID, ids[2]}, {-1, ids[0]}} {
+	common, err := repo.GetByIDForUser(ctx, first.ID, ids[0])
+	if err != nil || common == nil || common.ID != first.ID || common.Type != conversation.TypeGroup {
+		t.Fatalf("common lookup = (%+v, %v)", common, err)
+	}
+	ownerList, err := repo.ListByUser(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConversationList(t, ownerList, &first.Conversation)
+	for _, pair := range [][2]int64{{first.ID, ids[1]}, {first.ID, ids[2]}, {-1, ids[0]}} {
 		got, err := repo.GetGroupByIDForUser(ctx, pair[0], pair[1])
 		if got != nil || !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("lookup = (%+v, %v), want nil and not found", got, err)
@@ -64,11 +74,16 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("outsider list = (%+v, %v), want empty list", list, err)
 	}
-	second, err := store.Create(ctx, "Семья", ids[0], memberIDs, now)
+	invitations, err := repo.ListPendingGroupInvitations(ctx, ids[1])
+	if err != nil || len(invitations) != 1 || invitations[0].ConversationID != first.ID || invitations[0].GroupName != first.Name ||
+		!invitations[0].CreatedAt.Equal(first.CreatedAt) {
+		t.Fatalf("pending invitations = (%+v, %v), want invitation to the first group", invitations, err)
+	}
+	second, err := store.Create(ctx, "Семья", ids[0], inviteeIDs, now)
 	if err != nil || second == nil || second.ID == first.ID {
 		t.Fatalf("repeat creation = (%+v, %v), want a new group", second, err)
 	}
-	assertConversationCounts(t, ctx, db, 2, 0, 4)
+	assertConversationCounts(t, ctx, db, 2, 0, 2)
 	var groups int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_group").Scan(&groups); err != nil {
 		t.Fatal(err)
@@ -91,27 +106,27 @@ func TestConversationGroupStoreRollback(t *testing.T) {
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
 	for _, tt := range []struct {
-		name    string
-		members []int64
-		code    string
+		name       string
+		ownerID    int64
+		inviteeIDs []int64
 	}{
-		{"unknown member after owner", []int64{ids[0], -1}, "23503"},
-		{"duplicate member", []int64{ids[0], ids[1], ids[1]}, "23505"},
-		{"owner missing from members", []int64{ids[1], ids[2]}, "23503"},
+		{"unknown invitee", ids[0], []int64{ids[1], -1}},
+		{"unknown owner", -1, []int64{ids[1]}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := store.Create(ctx, "Семья", ids[0], tt.members, time.Now().UTC())
+			got, err := store.Create(ctx, "Семья", tt.ownerID, tt.inviteeIDs, time.Now().UTC())
 			var pgErr *pgconn.PgError
-			if got != nil || !errors.As(err, &pgErr) || pgErr.Code != tt.code {
-				t.Fatalf("creation = (%+v, %v), want PostgreSQL code %s", got, err, tt.code)
+			if got != nil || !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+				t.Fatalf("creation = (%+v, %v), want foreign key violation", got, err)
 			}
 			assertConversationCounts(t, ctx, db, 0, 0, 0)
-			var groups int
-			if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_group").Scan(&groups); err != nil {
+			var groups, invitations int
+			if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM conversations_group),
+				(SELECT count(*) FROM conversations_group_invitations)`).Scan(&groups, &invitations); err != nil {
 				t.Fatal(err)
 			}
-			if groups != 0 {
-				t.Fatal("failed creation must not leave group details")
+			if groups != 0 || invitations != 0 {
+				t.Fatalf("failed creation left %d groups and %d invitations", groups, invitations)
 			}
 		})
 	}
@@ -125,7 +140,7 @@ func TestConversationGroupErrors(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	got, err := store.Create(canceled, "Семья", ids[0], ids[:2], time.Now().UTC())
+	got, err := store.Create(canceled, "Семья", ids[0], ids[1:2], time.Now().UTC())
 	if got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("creation = (%+v, %v), want nil and context.Canceled", got, err)
 	}
@@ -141,7 +156,7 @@ func TestConversationGroupErrors(t *testing.T) {
 	if got != nil || err == nil || errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("lookup = (%+v, %v), want storage error", got, err)
 	}
-	got, err = store.Create(ctx, "Семья", ids[0], ids[:2], time.Now().UTC())
+	got, err = store.Create(ctx, "Семья", ids[0], ids[1:2], time.Now().UTC())
 	if got != nil || err == nil {
 		t.Fatalf("creation = (%+v, %v), want storage error", got, err)
 	}

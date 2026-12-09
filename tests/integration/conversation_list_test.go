@@ -136,10 +136,7 @@ func TestConversationRepositoryListTitles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	group, err := repository.NewConversationGroupStore(db).Create(ctx, "Семья", ids[0], ids[:2], now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
 	repo := repository.NewConversationRepository(db)
 	assertTitles := func(userID int64, want []conversation.ListItem) {
 		t.Helper()

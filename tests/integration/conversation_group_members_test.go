@@ -25,10 +25,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	messageStore := repository.NewConversationMessageStore(db)
 	history := service.NewConversationMessageService(repo, repository.NewConversationMessageRepository(db), messageStore, nil)
 
-	group, err := store.Create(ctx, "Team", ownerID, ids[:2], time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Team", ownerID, ids[1:2], time.Now().UTC())
 	message, userIDs, err := messageStore.Create(ctx, group.ID, memberID, "Before leaving")
 	if err != nil {
 		t.Fatal(err)

@@ -25,10 +25,7 @@ func TestConversationGroupStoreCreateInvitations(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	ownerID, memberID, recipientID := ids[0], ids[1], ids[2]
 	createdAt := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-	group, err := store.Create(ctx, "Семья", ownerID, ids[:2], createdAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, ids[1:2], createdAt)
 
 	for _, tt := range []struct {
 		name    string
@@ -46,7 +43,7 @@ func TestConversationGroupStoreCreateInvitations(t *testing.T) {
 		})
 	}
 
-	err = store.CreateInvitations(ctx, group.ID, ownerID, []int64{recipientID, -1}, createdAt.Add(-time.Hour))
+	err := store.CreateInvitations(ctx, group.ID, ownerID, []int64{recipientID, -1}, createdAt.Add(-time.Hour))
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
 		t.Fatalf("invalid recipient error = %v, want foreign key violation", err)
@@ -113,7 +110,7 @@ func TestConversationRepositoryListPendingGroupInvitations(t *testing.T) {
 		{"Спорт", recipientID, conversation.InvitationStatusDeclined, now},
 		{"Соседи", otherUserID, conversation.InvitationStatusPending, now},
 	} {
-		group, err := store.Create(ctx, invitation.name, ownerID, ids[:1], now.Add(-2*time.Hour))
+		group, err := store.Create(ctx, invitation.name, ownerID, nil, now.Add(-2*time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -145,7 +142,7 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	ownerID, firstID, secondID := ids[0], ids[1], ids[2]
 	now := time.Now().UTC()
-	group, err := store.Create(ctx, "Семья", ownerID, ids[:1], now)
+	group, err := store.Create(ctx, "Семья", ownerID, nil, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +196,7 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 	db, ids := conversationTestDB(t, ctx)
 	store := repository.NewConversationGroupStore(db)
 	now := time.Now().UTC()
-	memberIDs := []int64{ids[0]}
+	memberIDs := make([]int64, 0, 48)
 	for i := 1; i < 49; i++ {
 		var userID int64
 		if err := db.QueryRowContext(ctx, `
@@ -209,10 +206,7 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 		}
 		memberIDs = append(memberIDs, userID)
 	}
-	group, err := store.Create(ctx, "Семья", ids[0], memberIDs, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], memberIDs, now)
 	if err := store.CreateInvitations(ctx, group.ID, ids[0], ids[1:], now); err != nil {
 		t.Fatal(err)
 	}

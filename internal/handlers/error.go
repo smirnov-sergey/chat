@@ -71,8 +71,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errConflictingMessageCursors)
 	case errors.Is(err, conversation.ErrInvalidParticipants):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidParticipants)
-	case errors.Is(err, conversation.ErrInvalidGroupParticipants):
-		writeError(w, http.StatusBadRequest, conversation.ErrInvalidGroupParticipants)
+	case errors.Is(err, conversation.ErrInvalidGroupInvitees):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidGroupInvitees)
 	case errors.Is(err, validation.ErrInvalidConversationGroupName):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidConversationGroupName)
 	case errors.Is(err, user.ErrPhotoNotFound):

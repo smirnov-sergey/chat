@@ -21,7 +21,7 @@ func NewConversationGroupStore(db *sql.DB) *ConversationGroupStore {
 	return &ConversationGroupStore{db: db}
 }
 
-func (store *ConversationGroupStore) Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error) {
+func (store *ConversationGroupStore) Create(ctx context.Context, name string, ownerUserID int64, inviteeIDs []int64, createdAt time.Time) (*conversation.Group, error) {
 	tx, err := store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin conversation group transaction: %w", err)
@@ -39,11 +39,15 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 		return nil, err
 	}
 
-	if err := conversationRepository.createMembers(ctx, group.ID, userIDs); err != nil {
+	if err := conversationRepository.createMembers(ctx, group.ID, []int64{ownerUserID}); err != nil {
 		return nil, err
 	}
 
 	if err := conversationRepository.createGroup(ctx, &group); err != nil {
+		return nil, err
+	}
+
+	if err := conversationRepository.createGroupInvitations(ctx, group.ID, inviteeIDs, group.CreatedAt); err != nil {
 		return nil, err
 	}
 

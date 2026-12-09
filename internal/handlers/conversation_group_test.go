@@ -103,7 +103,7 @@ func TestConversationHandlerCreateGroupErrors(t *testing.T) {
 		message string
 	}{
 		{validation.ErrInvalidConversationGroupName, 400, validation.ErrInvalidConversationGroupName.Error()},
-		{conversation.ErrInvalidGroupParticipants, 400, conversation.ErrInvalidGroupParticipants.Error()},
+		{conversation.ErrInvalidGroupInvitees, 400, conversation.ErrInvalidGroupInvitees.Error()},
 		{validation.ErrInvalidUsername, 400, validation.ErrInvalidUsername.Error()},
 		{user.ErrNotFound, 404, user.ErrNotFound.Error()},
 		{errors.New("private database details"), 500, "internal server error"},

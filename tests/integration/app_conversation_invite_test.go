@@ -76,6 +76,7 @@ func testAppGroupInvite(t *testing.T, ctx context.Context, client *http.Client, 
 
 	eventClient := &http.Client{Transport: client.Transport, Timeout: 5 * time.Second}
 	stream := openConversationEventStream(t, ctx, eventClient, baseURL+"/conversations/events", inviteeCookie)
+	defer stream.Close()
 	assertJoined(activeToken)
 	assertEventFrame(t, stream, conversationsChangedFrame)
 	list := readAppConversationList(t, ctx, client, baseURL, inviteeCookie)
