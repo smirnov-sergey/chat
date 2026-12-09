@@ -309,9 +309,9 @@ func scanConversation(row *sql.Row) (*conversation.Conversation, error) {
 	return &c, nil
 }
 
-func (repo *ConversationRepository) addMembers(ctx context.Context, conversationID int64, userIDs []int64) error {
+func (repo *ConversationRepository) addMembers(ctx context.Context, conversationID int64, userIDs []int64) ([]int64, error) {
 	if len(userIDs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	values := make([]string, len(userIDs))
@@ -322,14 +322,20 @@ func (repo *ConversationRepository) addMembers(ctx context.Context, conversation
 		args = append(args, userID)
 	}
 
-	_, err := repo.db.ExecContext(ctx, `
+	rows, err := repo.db.QueryContext(ctx, `
 		INSERT INTO conversations_members (conversation_id, user_id) VALUES `+strings.Join(values, ", ")+`
-		ON CONFLICT (conversation_id, user_id) DO NOTHING`, args...)
+		ON CONFLICT (conversation_id, user_id) DO NOTHING
+		RETURNING user_id`, args...)
 	if err != nil {
-		return fmt.Errorf("add conversation members: %w", err)
+		return nil, fmt.Errorf("add conversation members: %w", err)
 	}
 
-	return nil
+	addedUserIDs, err := scanMemberIDs(rows)
+	if err != nil {
+		return nil, fmt.Errorf("add conversation members: %w", err)
+	}
+
+	return addedUserIDs, nil
 }
 
 func (repo *ConversationRepository) removeMember(ctx context.Context, conversationID, userID int64) error {
@@ -371,6 +377,16 @@ func (repo *ConversationRepository) listMemberIDs(ctx context.Context, conversat
 	if err != nil {
 		return nil, fmt.Errorf("list conversation members: %w", err)
 	}
+
+	userIDs, err := scanMemberIDs(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list conversation members: %w", err)
+	}
+
+	return userIDs, nil
+}
+
+func scanMemberIDs(rows *sql.Rows) ([]int64, error) {
 	defer rows.Close()
 
 	var userIDs []int64
@@ -383,7 +399,7 @@ func (repo *ConversationRepository) listMemberIDs(ctx context.Context, conversat
 	}
 
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read conversation members: %w", err)
+		return nil, err
 	}
 
 	return userIDs, nil

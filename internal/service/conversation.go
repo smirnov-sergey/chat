@@ -35,7 +35,7 @@ type ConversationPersonalStore interface {
 
 type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error)
-	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) error
+	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) ([]int64, error)
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 }
 
@@ -317,8 +317,12 @@ func (s *ConversationService) AddMembers(ctx context.Context, conversationID, cu
 		return user.ErrNotFound
 	}
 
-	if err := s.groupStore.AddMembers(ctx, conversationID, currentUserID, userIDs); err != nil {
+	addedUserIDs, err := s.groupStore.AddMembers(ctx, conversationID, currentUserID, userIDs)
+	if err != nil {
 		return fmt.Errorf("add group members: %w", err)
+	}
+	if len(addedUserIDs) > 0 {
+		s.subscriptions.NotifyLists(addedUserIDs)
 	}
 
 	return nil

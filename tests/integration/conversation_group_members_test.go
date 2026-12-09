@@ -41,27 +41,28 @@ func TestConversationGroupStoreAddMembers(t *testing.T) {
 		{"invalid actor", group.ID, 0, conversation.ErrNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := store.AddMembers(ctx, tt.id, tt.actor, []int64{ids[2]}); !errors.Is(err, tt.want) {
-				t.Fatalf("error = %v, want %v", err, tt.want)
+			if added, err := store.AddMembers(ctx, tt.id, tt.actor, []int64{ids[2]}); len(added) != 0 || !errors.Is(err, tt.want) {
+				t.Fatalf("added = %v, error = %v, want no additions and %v", added, err, tt.want)
 			}
 		})
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 2)
-	err = store.AddMembers(ctx, group.ID, ids[0], []int64{ids[2], -1})
+	added, err := store.AddMembers(ctx, group.ID, ids[0], []int64{ids[2], -1})
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Fatalf("error = %v, want foreign key violation", err)
+	if len(added) != 0 || !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("added = %v, error = %v, want no additions and a foreign key violation", added, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 2)
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if err := store.AddMembers(canceled, group.ID, ids[0], []int64{ids[2]}); !errors.Is(err, context.Canceled) {
+	if _, err := store.AddMembers(canceled, group.ID, ids[0], []int64{ids[2]}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 2)
-	for range 2 {
-		if err := store.AddMembers(ctx, group.ID, ids[0], []int64{ids[0], ids[1], ids[2], ids[2]}); err != nil {
-			t.Fatal(err)
+	for _, want := range [][]int64{{ids[2]}, nil} {
+		added, err := store.AddMembers(ctx, group.ID, ids[0], []int64{ids[0], ids[1], ids[2], ids[2]})
+		if err != nil || !slices.Equal(added, want) {
+			t.Fatalf("added = %v, error = %v, want %v", added, err, want)
 		}
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 3)
@@ -84,7 +85,7 @@ func TestConversationGroupStoreAddMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{personal.ID, direct.ID} {
-		if err := store.AddMembers(ctx, id, ids[0], []int64{ids[2]}); !errors.Is(err, conversation.ErrNotFound) {
+		if _, err := store.AddMembers(ctx, id, ids[0], []int64{ids[2]}); !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("non-group error = %v", err)
 		}
 	}
@@ -155,7 +156,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 		t.Fatalf("owner history after member left: got %+v, want message %d", page.Messages, message.ID)
 	}
 
-	if err := store.AddMembers(ctx, group.ID, ownerID, []int64{memberID}); err != nil {
+	if _, err := store.AddMembers(ctx, group.ID, ownerID, []int64{memberID}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil {
@@ -195,8 +196,8 @@ func TestConversationGroupStoreConcurrentMemberLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An oversized batch must roll back every new membership.
-	if err := store.AddMembers(ctx, group.ID, ids[0], ids[49:]); !errors.Is(err, conversation.ErrMemberLimit) {
-		t.Fatalf("error = %v, want member limit", err)
+	if added, err := store.AddMembers(ctx, group.ID, ids[0], ids[49:]); len(added) != 0 || !errors.Is(err, conversation.ErrMemberLimit) {
+		t.Fatalf("added = %v, error = %v, want no additions and a member limit error", added, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 49)
 	start := make(chan struct{})
@@ -204,7 +205,8 @@ func TestConversationGroupStoreConcurrentMemberLimit(t *testing.T) {
 	for _, id := range ids[49:] {
 		go func(userID int64) {
 			<-start
-			results <- store.AddMembers(ctx, group.ID, ids[0], []int64{userID})
+			_, err := store.AddMembers(ctx, group.ID, ids[0], []int64{userID})
+			results <- err
 		}(id)
 	}
 	close(start)
@@ -227,8 +229,8 @@ func TestConversationGroupStoreConcurrentMemberLimit(t *testing.T) {
 		t.Fatalf("success/limit = %d/%d, want 1/1", succeeded, limited)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 50)
-	if err := store.AddMembers(ctx, group.ID, ids[0], ids[:49]); err != nil {
-		t.Fatalf("existing members at capacity: %v", err)
+	if added, err := store.AddMembers(ctx, group.ID, ids[0], ids[:49]); err != nil || len(added) != 0 {
+		t.Fatalf("existing members at capacity: added = %v, error = %v", added, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 50)
 }

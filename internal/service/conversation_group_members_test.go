@@ -139,14 +139,14 @@ func TestConversationServiceAddMembers(t *testing.T) {
 				}
 				return result, nil
 			}}
-			store := fakeConversationGroupStore{addMembers: func(gotCtx context.Context, id, actor int64, got []int64) error {
+			store := fakeConversationGroupStore{addMembers: func(gotCtx context.Context, id, actor int64, got []int64) ([]int64, error) {
 				sortedIDs := slices.Clone(got)
 				slices.Sort(sortedIDs)
 				if gotCtx != ctx || id != 7 || actor != 10 || !reflect.DeepEqual(sortedIDs, ids) {
 					t.Fatal("incorrect store arguments")
 				}
 				calls = append(calls, "store")
-				return nil
+				return nil, nil
 			}}
 			for range 2 {
 				if err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(ctx, 7, 10, names); err != nil {
@@ -160,27 +160,55 @@ func TestConversationServiceAddMembers(t *testing.T) {
 	}
 }
 
-func TestConversationServiceAddMembersDuplicates(t *testing.T) {
+func TestConversationServiceAddMembersNotifiesNewMembers(t *testing.T) {
 	repo := fakeConversationRepository{getGroupByIDForUser: func(context.Context, int64, int64) (*conversation.Group, error) {
 		return &conversation.Group{OwnerUserID: 10}, nil
 	}}
 	users := fakeConversationUsers{getIDsByUsernames: func(_ context.Context, names []string) ([]int64, error) {
-		if !reflect.DeepEqual(names, []string{"anna"}) {
+		if !reflect.DeepEqual(names, []string{"anna", "boris"}) {
 			t.Fatalf("lookup names = %v", names)
 		}
-		return []int64{20}, nil
+		return []int64{20, 30}, nil
 	}}
-	called := false
-	store := fakeConversationGroupStore{addMembers: func(_ context.Context, _, _ int64, ids []int64) error {
-		called = true
-		if !reflect.DeepEqual(ids, []int64{20}) {
+	var subscriptions events.Subscriptions
+	existingSignals, _ := subscriptions.SubscribeList(20, []byte("existing-session-hash"))
+	newSignals, _ := subscriptions.SubscribeList(30, []byte("new-session-hash"))
+	addedUserIDs := []int64{30}
+	store := fakeConversationGroupStore{addMembers: func(_ context.Context, _, _ int64, ids []int64) ([]int64, error) {
+		if !slices.Equal(ids, []int64{20, 30}) {
 			t.Fatalf("IDs = %v", ids)
 		}
-		return nil
+		select {
+		case <-newSignals:
+			t.Fatal("notification arrived before the store returned")
+		default:
+		}
+		return addedUserIDs, nil
 	}}
-	err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(t.Context(), 7, 10, []string{"anna", "\u2003 ANNA \n"})
-	if err != nil || !called {
-		t.Fatalf("error = %v, called = %v", err, called)
+	s := service.NewConversationService(users, repo, nil, nil, store, &subscriptions)
+	names := []string{"anna", "\u2003 ANNA \n", "boris"}
+	if err := s.AddMembers(t.Context(), 7, 10, names); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, open := <-newSignals:
+		if !open {
+			t.Fatal("adding a member closed the list subscription")
+		}
+	default:
+		t.Fatal("new member did not receive a list notification")
+	}
+
+	addedUserIDs = nil
+	if err := s.AddMembers(t.Context(), 7, 10, names); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-newSignals:
+		t.Fatal("repeated addition sent a list notification")
+	case <-existingSignals:
+		t.Fatal("an existing member received a list notification")
+	default:
 	}
 }
 
@@ -239,13 +267,20 @@ func TestConversationServiceAddMembersFailures(t *testing.T) {
 				}
 				return []int64{20}, nil
 			}}
-			store := fakeConversationGroupStore{addMembers: func(context.Context, int64, int64, []int64) error {
+			store := fakeConversationGroupStore{addMembers: func(context.Context, int64, int64, []int64) ([]int64, error) {
 				calls = append(calls, "store")
-				return fmt.Errorf("store: %w", tt.storeError)
+				return []int64{20}, fmt.Errorf("store: %w", tt.storeError)
 			}}
-			err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(ctx, tt.id, tt.actor, tt.names)
+			var subscriptions events.Subscriptions
+			signals, _ := subscriptions.SubscribeList(20, []byte("session-hash"))
+			err := service.NewConversationService(users, repo, nil, nil, store, &subscriptions).AddMembers(ctx, tt.id, tt.actor, tt.names)
 			if !errors.Is(err, tt.want) || !reflect.DeepEqual(calls, tt.calls) {
 				t.Fatalf("error=%v, calls=%v; want %v, %v", err, calls, tt.want, tt.calls)
+			}
+			select {
+			case <-signals:
+				t.Fatal("failed addition sent a list notification")
+			default:
 			}
 		})
 	}
