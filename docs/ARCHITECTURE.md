@@ -302,6 +302,12 @@ service получает существующую переписку отдел�
 Повтор того же ответа успешен. Попытка изменить ответ возвращает
 `ErrInvitationAlreadyAnswered`.
 
+`GET /conversations/invitations` показывает входящие, а
+`PATCH /conversations/invitations/{id}` сохраняет ответ на приглашение в группу
+с указанным ID. Обе операции определяют получателя по сессии. После нового
+участия `ConversationService.RespondToInvitation` вызывает `NotifyLists`
+для вступившего пользователя.
+
 `GetByIDForUser` и `ListByUser` ограничивают выборку через `conversations_members`
 в самом SQL-запросе. Отсутствующая и недоступная переписки дают `ErrNotFound`.
 Список возвращается целиком, без лимита и курсора. `LEFT JOIN LATERAL` берёт

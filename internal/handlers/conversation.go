@@ -25,6 +25,8 @@ type ConversationService interface {
 	CreateGroupInvite(ctx context.Context, conversationID, currentUserID int64) (string, error)
 	RevokeGroupInvite(ctx context.Context, conversationID, currentUserID int64) error
 	JoinByInvite(ctx context.Context, currentUserID int64, token string) (*conversation.Group, error)
+	ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error)
+	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) error
 }
 
 type ConversationHandler struct {

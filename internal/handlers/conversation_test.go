@@ -44,6 +44,14 @@ func (fake fakeConversationService) JoinByInvite(ctx context.Context, userID int
 	return fake.joinByInvite(ctx, userID, token)
 }
 
+func (fakeConversationService) ListPendingGroupInvitations(context.Context, int64) ([]conversation.GroupInvitation, error) {
+	panic("unexpected invitation list request")
+}
+
+func (fakeConversationService) RespondToInvitation(context.Context, int64, int64, conversation.InvitationStatus) error {
+	panic("unexpected invitation response")
+}
+
 func (fake fakeConversationService) AddMembers(ctx context.Context, id, actor int64, usernames []string) error {
 	return fake.addMembers(ctx, id, actor, usernames)
 }

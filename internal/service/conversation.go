@@ -25,6 +25,7 @@ type ConversationUsers interface {
 
 type ConversationRepository interface {
 	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
+	ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error)
 	GetByIDForUser(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
 	GetDirectByUsers(ctx context.Context, firstUserID, secondUserID int64) (*conversation.Conversation, error)
 	GetPersonalByUser(ctx context.Context, userID int64) (*conversation.Conversation, error)
@@ -45,6 +46,7 @@ type ConversationGroupStore interface {
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
 	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, bool, error)
+	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) (bool, error)
 }
 
 type ConversationSubscriptions interface {
@@ -404,4 +406,34 @@ func (s *ConversationService) JoinByInvite(ctx context.Context, currentUserID in
 	}
 
 	return group, nil
+}
+
+func (s *ConversationService) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if currentUserID <= 0 {
+		return nil, user.ErrNotFound
+	}
+
+	invitations, err := s.repository.ListPendingGroupInvitations(ctx, currentUserID)
+	if err != nil {
+		return nil, fmt.Errorf("list pending group invitations: %w", err)
+	}
+
+	return invitations, nil
+}
+
+func (s *ConversationService) RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) error {
+	joined, err := s.groupStore.RespondToInvitation(ctx, conversationID, currentUserID, response)
+	if err != nil {
+		return fmt.Errorf("respond to group invitation: %w", err)
+	}
+
+	if joined {
+		s.subscriptions.NotifyLists([]int64{currentUserID})
+	}
+
+	return nil
 }

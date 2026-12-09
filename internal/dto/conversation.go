@@ -27,6 +27,24 @@ type ConversationJoinRequest struct {
 	Token string `json:"token"`
 }
 
+type ConversationGroupInvitationUpdateRequest struct {
+	Status conversation.InvitationStatus `json:"status"`
+}
+
+type ConversationGroupInvitationResponse struct {
+	ConversationID int64     `json:"conversation_id"`
+	GroupName      string    `json:"group_name"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+func ToConversationGroupInvitationResponse(invitation conversation.GroupInvitation) ConversationGroupInvitationResponse {
+	return ConversationGroupInvitationResponse{
+		ConversationID: invitation.ConversationID,
+		GroupName:      invitation.GroupName,
+		CreatedAt:      invitation.CreatedAt.UTC(),
+	}
+}
+
 type ConversationGroupResponse struct {
 	ConversationResponse
 	OwnerUserID int64  `json:"owner_user_id"`

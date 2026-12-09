@@ -1292,6 +1292,111 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/invitations:
+    get:
+      summary: Входящие персональные приглашения в группы
+      operationId: listPendingGroupInvitations
+      description: |
+        Возвращает ожидающие приглашения текущего пользователя, от новых к
+        старым. При одинаковой дате первыми идут группы с большим ID.
+        Если приглашений нет, возвращается пустой массив.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Входящие приглашения.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationGroupInvitationResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
+  /conversations/invitations/{id}:
+    patch:
+      summary: Ответ на персональное приглашение
+      operationId: respondToGroupInvitation
+      description: |
+        Получатель из текущей сессии принимает или отклоняет приглашение.
+        Повтор того же ответа возвращает 204. Если группа заполнена,
+        приглашение остаётся ожидающим. При новом участии сервер отправляет
+        `conversations_changed` вступившему пользователю.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID групповой переписки.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationGroupInvitationUpdateRequest'
+      responses:
+        '204':
+          description: Ответ сохранён. Тело ответа отсутствует.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          description: Некорректный ID переписки, тело запроса или статус.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Персональное приглашение текущего пользователя не найдено.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Группа заполнена или пользователь пытается изменить ранее сохранённый ответ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Тело запроса превышает 4 КиБ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Требуется Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
@@ -1835,6 +1940,36 @@ components:
       properties:
         token:
           $ref: '#/components/schemas/GroupInviteToken'
+    ConversationGroupInvitationUpdateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [accepted, declined]
+    ConversationGroupInvitationResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - conversation_id
+        - group_name
+        - created_at
+      properties:
+        conversation_id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 7
+        group_name:
+          type: string
+          example: Семья
+        created_at:
+          type: string
+          format: date-time
+          description: Дата создания приглашения в UTC.
+          example: '2026-12-09T12:00:00Z'
     ConversationMessagePageResponse:
       type: object
       additionalProperties: false

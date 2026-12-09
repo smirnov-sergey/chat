@@ -30,11 +30,17 @@ func (fake fakeConversationUsers) GetByUsername(ctx context.Context, username st
 }
 
 type fakeConversationRepository struct {
+	listPendingGroupInvitations func(context.Context, int64) ([]conversation.GroupInvitation, error)
+
 	getGroupByIDForUser func(context.Context, int64, int64) (*conversation.Group, error)
 	getPersonalByUser   func(context.Context, int64) (*conversation.Conversation, error)
 	listByUser          func(context.Context, int64) ([]conversation.ListItem, error)
 	getDirectByUsers    func(context.Context, int64, int64) (*conversation.Conversation, error)
 	getByIDForUser      func(context.Context, int64, int64) (*conversation.Conversation, error)
+}
+
+func (fake fakeConversationRepository) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
+	return fake.listPendingGroupInvitations(ctx, currentUserID)
 }
 
 func (fake fakeConversationRepository) GetGroupByIDForUser(ctx context.Context, id, userID int64) (*conversation.Group, error) {

@@ -14,6 +14,9 @@ import (
 )
 
 type fakeConversationService struct {
+	listPendingGroupInvitations func(context.Context, int64) ([]conversation.GroupInvitation, error)
+	respondToInvitation         func(context.Context, int64, int64, conversation.InvitationStatus) error
+
 	createGroupInvite func(context.Context, int64, int64) (string, error)
 	revokeGroupInvite func(context.Context, int64, int64) error
 	joinByInvite      func(context.Context, int64, string) (*conversation.Group, error)
@@ -24,6 +27,14 @@ type fakeConversationService struct {
 	listByUser        func(context.Context, int64) ([]conversation.ListItem, error)
 	createDirect      func(context.Context, int64, string) (*conversation.Conversation, error)
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
+}
+
+func (fake fakeConversationService) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
+	return fake.listPendingGroupInvitations(ctx, currentUserID)
+}
+
+func (fake fakeConversationService) RespondToInvitation(ctx context.Context, id, actorID int64, response conversation.InvitationStatus) error {
+	return fake.respondToInvitation(ctx, id, actorID, response)
 }
 
 func (fake fakeConversationService) CreateGroupInvite(ctx context.Context, id, actorID int64) (string, error) {

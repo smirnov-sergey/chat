@@ -49,6 +49,12 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, conversation.ErrOwnerCannotLeave)
 	case errors.Is(err, conversation.ErrMemberLimit):
 		writeError(w, http.StatusConflict, conversation.ErrMemberLimit)
+	case errors.Is(err, conversation.ErrInvitationAlreadyAnswered):
+		writeError(w, http.StatusConflict, conversation.ErrInvitationAlreadyAnswered)
+	case errors.Is(err, conversation.ErrInvalidInvitationResponse):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidInvitationResponse)
+	case errors.Is(err, conversation.ErrInvitationNotFound):
+		writeError(w, http.StatusNotFound, conversation.ErrInvitationNotFound)
 	case errors.Is(err, conversation.ErrInvalidMemberList):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidMemberList)
 	case errors.Is(err, errTooManyRequests):
