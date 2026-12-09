@@ -287,15 +287,47 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	emptyGroupID := created[1].ID
 	emptyGroupPath := "/conversations/" + strconv.FormatInt(emptyGroupID, 10)
 	emptyGroupMemberPath := emptyGroupPath + "/members/" + strconv.FormatInt(member.ID, 10)
+	emptyGroupInvitationPath := "/conversations/invitations/" + strconv.FormatInt(emptyGroupID, 10)
 	listStream = openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
 	request("POST", emptyGroupPath+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
+	request("PATCH", emptyGroupInvitationPath, `{"status":"accepted"}`, firstCookie, 404)
 	assertPendingInvitations(secondCookie, emptyGroupID)
 	assertEmptyGroupInList(emptyGroupID, false)
-	request("PATCH", "/conversations/invitations/"+strconv.FormatInt(emptyGroupID, 10), `{"status":"accepted"}`, secondCookie, 204)
+	var link dto.ConversationGroupInviteResponse
+	if err := json.Unmarshal(request("POST", emptyGroupPath+"/invite", "", firstCookie, 200), &link); err != nil || link.Token == "" {
+		t.Fatalf("issue must return a token, decode error = %v", err)
+	}
+	joinBody, err := json.Marshal(dto.ConversationJoinRequest{Token: link.Token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request("POST", "/conversations/join", string(joinBody), secondCookie, 200)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, true)
+	assertPendingInvitations(secondCookie)
+	request("PATCH", emptyGroupInvitationPath, `{"status":"accepted"}`, secondCookie, 204)
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, false)
+	if err := listStream.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var declinedGroup dto.ConversationGroupResponse
+	if err := json.Unmarshal(request("POST", "/conversations/group", `{"name":"Друзья","usernames":["anna"]}`, firstCookie, 201), &declinedGroup); err != nil {
+		t.Fatal(err)
+	}
+	declinedGroupID := strconv.FormatInt(declinedGroup.ID, 10)
+	declinedGroupPath := "/conversations/" + declinedGroupID
+	declinedInvitationPath := "/conversations/invitations/" + declinedGroupID
+	assertPendingInvitations(secondCookie, declinedGroup.ID)
+	for range 2 {
+		request("PATCH", declinedInvitationPath, `{"status":"declined"}`, secondCookie, 204)
+	}
+	request("PATCH", declinedInvitationPath, `{"status":"accepted"}`, secondCookie, 409)
+	request("POST", declinedGroupPath+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
 	assertPendingInvitations(secondCookie)
+	request("GET", declinedGroupPath, "", secondCookie, 404)
+	request("GET", declinedGroupPath+"/messages", "", secondCookie, 404)
+	assertEmptyGroupInList(declinedGroup.ID, false)
 }
