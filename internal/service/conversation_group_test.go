@@ -18,9 +18,10 @@ import (
 )
 
 type fakeConversationGroupStore struct {
-	create       func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
-	addMembers   func(context.Context, int64, int64, []int64) ([]int64, error)
-	removeMember func(context.Context, int64, int64, int64) error
+	create             func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
+	addMembers         func(context.Context, int64, int64, []int64) ([]int64, error)
+	removeMember       func(context.Context, int64, int64, int64) error
+	setInviteTokenHash func(context.Context, int64, int64, []byte) error
 }
 
 func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
@@ -33,6 +34,10 @@ func (fake fakeConversationGroupStore) AddMembers(ctx context.Context, id, userI
 
 func (fake fakeConversationGroupStore) RemoveMember(ctx context.Context, id, actorID, memberID int64) error {
 	return fake.removeMember(ctx, id, actorID, memberID)
+}
+
+func (fake fakeConversationGroupStore) SetInviteTokenHash(ctx context.Context, id, actorID int64, tokenHash []byte) error {
+	return fake.setInviteTokenHash(ctx, id, actorID, tokenHash)
 }
 
 var (

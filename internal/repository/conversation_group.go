@@ -66,17 +66,8 @@ func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversatio
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
-	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
+	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
 		return nil, err
-	}
-
-	group, err := conversationRepository.GetGroupByIDForUser(ctx, conversationID, currentUserID)
-	if err != nil {
-		return nil, err
-	}
-
-	if group.OwnerUserID != currentUserID {
-		return nil, conversation.ErrOwnerRequired
 	}
 
 	addedUserIDs, err := conversationRepository.addMembers(ctx, conversationID, userIDs)
@@ -139,6 +130,37 @@ func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversat
 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit group member removal: %w", err)
+	}
+
+	return nil
+}
+
+func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin group invite transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
+		return err
+	}
+
+	if err := conversationRepository.setGroupInviteTokenHash(ctx, conversationID, tokenHash); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit group invite: %w", err)
 	}
 
 	return nil

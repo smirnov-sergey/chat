@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,6 +15,8 @@ import (
 	"chat/internal/model/user"
 	"chat/internal/validation"
 )
+
+const groupInviteTokenLength = 32
 
 type ConversationUsers interface {
 	GetByUsername(ctx context.Context, username string) (*user.User, error)
@@ -38,6 +43,7 @@ type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error)
 	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) ([]int64, error)
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
+	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
 }
 
 type ConversationSubscriptions interface {
@@ -345,6 +351,29 @@ func (s *ConversationService) RemoveMember(ctx context.Context, conversationID, 
 
 	s.subscriptions.Revoke(conversationID, memberUserID)
 	s.subscriptions.NotifyLists([]int64{memberUserID})
+
+	return nil
+}
+
+func (s *ConversationService) CreateGroupInvite(ctx context.Context, conversationID, currentUserID int64) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+
+	var rawToken [groupInviteTokenLength]byte
+	rand.Read(rawToken[:])
+	hash := sha256.Sum256(rawToken[:])
+	if err := s.groupStore.SetInviteTokenHash(ctx, conversationID, currentUserID, hash[:]); err != nil {
+		return "", fmt.Errorf("create group invite: %w", err)
+	}
+
+	return base64.RawURLEncoding.EncodeToString(rawToken[:]), nil
+}
+
+func (s *ConversationService) RevokeGroupInvite(ctx context.Context, conversationID, currentUserID int64) error {
+	if err := s.groupStore.SetInviteTokenHash(ctx, conversationID, currentUserID, nil); err != nil {
+		return fmt.Errorf("revoke group invite: %w", err)
+	}
 
 	return nil
 }

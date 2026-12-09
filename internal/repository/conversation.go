@@ -40,6 +40,23 @@ func (repo *ConversationRepository) lockByID(ctx context.Context, conversationID
 	return nil
 }
 
+func (repo *ConversationRepository) lockGroupForOwner(ctx context.Context, conversationID, currentUserID int64) error {
+	if err := repo.lockByID(ctx, conversationID); err != nil {
+		return err
+	}
+
+	group, err := repo.GetGroupByIDForUser(ctx, conversationID, currentUserID)
+	if err != nil {
+		return err
+	}
+
+	if group.OwnerUserID != currentUserID {
+		return conversation.ErrOwnerRequired
+	}
+
+	return nil
+}
+
 func (repo *ConversationRepository) Create(ctx context.Context, c *conversation.Conversation) error {
 	var id int64
 	var createdAt time.Time
@@ -278,6 +295,18 @@ func (repo *ConversationRepository) createGroup(ctx context.Context, group *conv
 
 	if err != nil {
 		return fmt.Errorf("create group conversation details: %w", err)
+	}
+
+	return nil
+}
+
+func (repo *ConversationRepository) setGroupInviteTokenHash(ctx context.Context, conversationID int64, tokenHash []byte) error {
+	_, err := repo.db.ExecContext(ctx, `
+		UPDATE conversations_group SET invite_token_hash = $2 WHERE conversation_id = $1`,
+		conversationID, tokenHash,
+	)
+	if err != nil {
+		return fmt.Errorf("set group invite token hash: %w", err)
 	}
 
 	return nil
