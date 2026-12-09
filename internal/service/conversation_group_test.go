@@ -50,7 +50,7 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				wantIDs = append(wantIDs, int64(20+i))
 			}
 			original := append([]string(nil), usernames...)
-			lookups, creations := 0, 0
+			lookups, creations, notifications := 0, 0, 0
 			users := fakeConversationUsers{getIDsByUsernames: func(gotCtx context.Context, names []string) ([]int64, error) {
 				if gotCtx != ctx || len(names) != count {
 					t.Fatal("unexpected lookup context or normalized username")
@@ -78,11 +78,25 @@ func TestConversationServiceCreateGroup(t *testing.T) {
 				creations++
 				return &conversation.Group{Conversation: conversation.Conversation{ID: int64(creations), Type: conversation.TypeGroup, CreatedAt: createdAt}, OwnerUserID: ownerID, Name: name}, nil
 			}}
-			s := service.NewConversationService(users, nil, nil, nil, store, nil)
+			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
+				notifications++
+				if notifications != creations {
+					t.Fatal("notification must follow successful group creation")
+				}
+				sortedIDs := slices.Clone(userIDs)
+				slices.Sort(sortedIDs)
+				if !slices.Equal(sortedIDs, wantIDs) {
+					t.Fatalf("notified users = %v, want %v", sortedIDs, wantIDs)
+				}
+			})
+			s := service.NewConversationService(users, nil, nil, nil, store, subscriptions)
 			for i := 1; i <= 2; i++ {
 				got, err := s.CreateGroup(ctx, 10, "\u2003 Семья \n", usernames)
 				if err != nil || got == nil || got.ID != int64(i) || got.Name != "Семья" || got.OwnerUserID != 10 {
 					t.Fatalf("creation = (%+v, %v), want new stored group", got, err)
+				}
+				if notifications != i {
+					t.Fatalf("notifications = %d, want %d", notifications, i)
 				}
 			}
 			if !reflect.DeepEqual(usernames, original) || lookups != 2 || creations != 2 {
@@ -173,7 +187,10 @@ func TestConversationServiceGroupFailures(t *testing.T) {
 				creates++
 				return &conversation.Group{}, fmt.Errorf("store: %w", tt.storeError)
 			}}
-			got, err := service.NewConversationService(users, nil, nil, nil, store, nil).CreateGroup(ctx, 10, "Семья", []string{"anna"})
+			subscriptions := fakeConversationSubscriptions(func([]int64) {
+				t.Fatal("failed group creation sent a list notification")
+			})
+			got, err := service.NewConversationService(users, nil, nil, nil, store, subscriptions).CreateGroup(ctx, 10, "Семья", []string{"anna"})
 			if got != nil || !errors.Is(err, tt.want) || lookups != tt.wantLookups || creates != tt.wantCreates {
 				t.Fatalf("result = (%+v, %v), lookups/creates=%d/%d; want %v, %d/%d", got, err, lookups, creates, tt.want, tt.wantLookups, tt.wantCreates)
 			}

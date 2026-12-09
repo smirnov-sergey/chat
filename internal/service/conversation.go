@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -249,10 +250,8 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 		return nil, user.ErrNotFound
 	}
 
-	for _, id := range memberIDs {
-		if id == currentUserID {
-			return nil, conversation.ErrInvalidGroupParticipants
-		}
+	if slices.Contains(memberIDs, currentUserID) {
+		return nil, conversation.ErrInvalidGroupParticipants
 	}
 
 	userIDs := make([]int64, 1, len(memberIDs)+1)
@@ -268,6 +267,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 		return nil, fmt.Errorf("create group conversation: %w", err)
 	}
 
+	s.subscriptions.NotifyLists(userIDs)
 	return group, nil
 }
 
