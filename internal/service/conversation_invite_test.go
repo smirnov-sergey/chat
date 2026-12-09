@@ -6,8 +6,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"slices"
 	"testing"
 
+	"chat/internal/events"
 	"chat/internal/model/conversation"
 	"chat/internal/service"
 )
@@ -79,47 +81,57 @@ func TestConversationServiceJoinByInvite(t *testing.T) {
 	token := base64.RawURLEncoding.EncodeToString(rawToken)
 	hash := sha256.Sum256(rawToken)
 	for _, tt := range []struct {
-		name        string
-		joined      bool
-		storeError  error
-		wantSignals int
+		name       string
+		members    []int64
+		storeError error
 	}{
-		{"new member", true, nil, 1},
-		{"existing member", false, nil, 0},
-		{"revoked invite", false, conversation.ErrNotFound, 0},
-		{"group full", false, conversation.ErrMemberLimit, 0},
-		{"store failure", true, errors.New("database unavailable"), 0},
+		{"new member", []int64{10, 42}, nil},
+		{"existing member", nil, nil},
+		{"revoked invite", nil, conversation.ErrNotFound},
+		{"group full", nil, conversation.ErrMemberLimit},
+		{"store failure", []int64{10, 42}, errors.New("database unavailable")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7}}
-			storeCalls, signals := 0, 0
-			store := fakeConversationGroupStore{joinByInvite: func(gotCtx context.Context, userID int64, gotHash []byte) (*conversation.Group, bool, error) {
+			var subscriptions events.Subscriptions
+			messages, unsubscribe := subscriptions.Subscribe(group.ID, 10, []byte("owner-session"))
+			defer unsubscribe()
+			lists := make(map[int64]<-chan struct{})
+			for _, userID := range []int64{10, 42, 99} {
+				list, unsubscribe := subscriptions.SubscribeList(userID, []byte("list-session"))
+				defer unsubscribe()
+				lists[userID] = list
+			}
+			storeCalls := 0
+			store := fakeConversationGroupStore{joinByInvite: func(gotCtx context.Context, userID int64, gotHash []byte) (*conversation.Group, []int64, error) {
 				if gotCtx != ctx || userID != 42 || !bytes.Equal(gotHash, hash[:]) {
 					t.Fatal("join store must receive the caller's context, user ID and token hash")
 				}
-				if signals != 0 {
-					t.Fatal("notification arrived before the store returned")
+				if len(messages) != 0 || len(lists[10]) != 0 || len(lists[42]) != 0 || len(lists[99]) != 0 {
+					t.Fatal("notification queued before the store returned")
 				}
 				storeCalls++
 				cancel()
-				return group, tt.joined, tt.storeError
+				return group, tt.members, tt.storeError
 			}}
-			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
-				signals++
-				if len(userIDs) != 1 || userIDs[0] != 42 {
-					t.Fatalf("notified users = %v, want the joining user", userIDs)
-				}
-			})
-			s := service.NewConversationService(nil, nil, nil, nil, store, subscriptions)
+			s := service.NewConversationService(nil, nil, nil, nil, store, &subscriptions)
 			got, err := s.JoinByInvite(ctx, 42, token)
 			wantGroup := group
 			if tt.storeError != nil {
 				wantGroup = nil
 			}
-			if got != wantGroup || !errors.Is(err, tt.storeError) || storeCalls != 1 || signals != tt.wantSignals {
-				t.Fatalf("join = (%+v, %v), store calls = %d, signals = %d", got, err, storeCalls, signals)
+			if got != wantGroup || !errors.Is(err, tt.storeError) || storeCalls != 1 {
+				t.Fatalf("join = (%+v, %v), store calls = %d", got, err, storeCalls)
+			}
+			if got, want := len(messages) > 0, tt.storeError == nil && len(tt.members) > 0; got != want {
+				t.Fatalf("message notification = %t, want %t", got, want)
+			}
+			for userID, list := range lists {
+				if got, want := len(list) > 0, tt.storeError == nil && slices.Contains(tt.members, userID); got != want {
+					t.Fatalf("list notification for user %d = %t, want %t", userID, got, want)
+				}
 			}
 		})
 	}

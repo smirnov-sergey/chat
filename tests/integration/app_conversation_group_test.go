@@ -248,13 +248,13 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &restoredHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(restoredHistory.Messages) != len(history.Messages) {
-		t.Fatal("joining must grant access to existing history")
+	if len(restoredHistory.Messages) != len(history.Messages)+1 || !slices.Equal(restoredHistory.Messages[1:], history.Messages) {
+		t.Fatalf("history after joining = %+v, want the join record followed by existing messages", restoredHistory)
 	}
-	for i := range history.Messages {
-		if restoredHistory.Messages[i].ID != history.Messages[i].ID {
-			t.Fatal("existing history must remain unchanged")
-		}
+	joinRecord := restoredHistory.Messages[0]
+	if joinRecord.Kind != conversation.MessageKindJoinedByLink || joinRecord.SenderUserID != member.ID ||
+		joinRecord.Text != "anna вступил(а) в группу по ссылке-приглашению" {
+		t.Fatalf("unexpected join record: %+v", joinRecord)
 	}
 	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
 	stream = openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
@@ -267,7 +267,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerHistory.Messages) != 3 || ownerHistory.Messages[0].SenderUserID != member.ID || ownerHistory.Messages[0].Text != "Снова в группе" {
+	if len(ownerHistory.Messages) != 4 || ownerHistory.Messages[0].SenderUserID != member.ID ||
+		ownerHistory.Messages[0].Text != "Снова в группе" || ownerHistory.Messages[1] != joinRecord {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
 	}
 	personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, owner.ID)
@@ -303,7 +304,11 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("POST", "/conversations/join", string(joinBody), secondCookie, 200)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
-	assertEmptyGroupInList(emptyGroupID, true)
+	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
+	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == emptyGroupID })
+	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != conversation.MessageKindJoinedByLink {
+		t.Fatalf("list = %+v, want the joined group with a join record", items)
+	}
 	assertPendingInvitations(secondCookie)
 	request("PATCH", emptyGroupInvitationPath, `{"status":"accepted"}`, secondCookie, 204)
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
@@ -331,29 +336,14 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("GET", declinedGroupPath+"/messages", "", secondCookie, 404)
 	assertEmptyGroupInList(declinedGroup.ID, false)
 
-	// Seed a system record to exercise the read paths independently of joining by link.
-	previous := ownerHistory.Messages[0]
-	record := dto.ConversationMessageResponse{
-		ConversationID: created[0].ID,
-		SenderUserID:   member.ID,
-		Kind:           conversation.MessageKindJoinedByLink,
-		Text:           "anna вступил(а) в группу по ссылке-приглашению",
-		CreatedAt:      time.Now().UTC().Truncate(time.Microsecond),
-	}
-	if err := db.QueryRowContext(ctx, `
-			INSERT INTO conversations_messages (conversation_id, sender_user_id, kind, text, created_at)
-			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-		record.ConversationID, record.SenderUserID, record.Kind, record.Text, record.CreatedAt).Scan(&record.ID); err != nil {
-		t.Fatal(err)
-	}
-
+	previous := history.Messages[0]
 	for _, tt := range []struct {
 		query string
 		want  []dto.ConversationMessageResponse
 	}{
-		{"", append([]dto.ConversationMessageResponse{record}, ownerHistory.Messages...)},
-		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{record}},
-		{"?before_id=" + strconv.FormatInt(record.ID, 10), ownerHistory.Messages},
+		{"", ownerHistory.Messages},
+		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{joinRecord, ownerHistory.Messages[0]}},
+		{"?before_id=" + strconv.FormatInt(joinRecord.ID, 10), history.Messages},
 	} {
 		var page dto.ConversationMessagePageResponse
 		if err := json.Unmarshal(request("GET", path+"/messages"+tt.query, "", firstCookie, 200), &page); err != nil {
@@ -362,11 +352,5 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if page.NextCursor != nil || !slices.Equal(page.Messages, tt.want) {
 			t.Fatalf("history %q = %+v, want %+v", tt.query, page, tt.want)
 		}
-	}
-
-	items := readAppConversationList(t, ctx, client, baseURL, firstCookie)
-	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == record.ConversationID })
-	if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != record {
-		t.Fatalf("list = %+v, want last_message %+v", items, record)
 	}
 }

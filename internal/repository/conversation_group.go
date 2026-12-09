@@ -225,48 +225,75 @@ func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, con
 	return nil
 }
 
-// JoinByInvite возвращает группу и признак нового участия.
-func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, bool, error) {
+// JoinByInvite возвращает группу и ID участников для уведомления о новом вступлении.
+// При повторном переходе список ID пуст.
+func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, []int64, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 
 	if currentUserID <= 0 || len(tokenHash) != sha256.Size {
-		return nil, false, conversation.ErrNotFound
+		return nil, nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, false, fmt.Errorf("begin group join transaction: %w", err)
+		return nil, nil, fmt.Errorf("begin group join transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	conversationID, err := conversationRepository.lockGroupByInvite(ctx, tokenHash)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 
 	// Ссылка могла измениться, пока транзакция ждала блокировку переписки.
 	group, err := conversationRepository.getGroupByInvite(ctx, conversationID, tokenHash)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 
 	joined, err := conversationRepository.addGroupMember(ctx, conversationID, currentUserID)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, err
 	}
 
 	if _, err := conversationRepository.updatePendingGroupInvitation(ctx, conversationID, currentUserID, conversation.InvitationStatusAccepted); err != nil {
-		return nil, false, err
+		return nil, nil, err
+	}
+
+	var memberIDs []int64
+	if joined {
+		var username string
+
+		if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1", currentUserID).Scan(&username); err != nil {
+			return nil, nil, fmt.Errorf("read joining user's username: %w", err)
+		}
+
+		message := &conversation.Message{
+			ConversationID: conversationID,
+			SenderUserID:   currentUserID,
+			Kind:           conversation.MessageKindJoinedByLink,
+			Text:           username + " вступил(а) в группу по ссылке-приглашению",
+			CreatedAt:      time.Now().UTC(),
+		}
+
+		if err := NewConversationMessageRepository(tx).Create(ctx, message); err != nil {
+			return nil, nil, err
+		}
+
+		memberIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, false, fmt.Errorf("commit group join: %w", err)
+		return nil, nil, fmt.Errorf("commit group join: %w", err)
 	}
 
-	return group, joined, nil
+	return group, memberIDs, nil
 }
 
 // addGroupMember вызывается в транзакции под блокировкой переписки.

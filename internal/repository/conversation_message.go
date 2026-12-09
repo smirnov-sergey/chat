@@ -75,18 +75,22 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 
 func (repo *ConversationMessageRepository) Create(ctx context.Context, message *conversation.Message) error {
 	var id int64
-	var kind conversation.MessageKind
 	var createdAt time.Time
+	kind := message.Kind
+	if kind == "" {
+		kind = conversation.MessageKindSent
+	}
 
 	err := repo.db.QueryRowContext(ctx, `
-		INSERT INTO conversations_messages (conversation_id, sender_user_id, text, created_at)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, kind, created_at`,
+		INSERT INTO conversations_messages (conversation_id, sender_user_id, kind, text, created_at)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, created_at`,
 		message.ConversationID,
 		message.SenderUserID,
+		kind,
 		message.Text,
 		message.CreatedAt,
-	).Scan(&id, &kind, &createdAt)
+	).Scan(&id, &createdAt)
 	if err != nil {
 		return fmt.Errorf("create conversation message: %w", err)
 	}

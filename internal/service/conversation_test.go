@@ -75,6 +75,10 @@ func (fake fakeConversationSubscriptions) NotifyLists(userIDs []int64) {
 	fake(userIDs)
 }
 
+func (fakeConversationSubscriptions) Notify(int64) {
+	panic("unexpected conversation notification")
+}
+
 func (fakeConversationSubscriptions) Revoke(int64, int64) {
 	panic("unexpected subscription revocation")
 }
