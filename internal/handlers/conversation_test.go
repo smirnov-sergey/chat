@@ -20,13 +20,23 @@ import (
 )
 
 type fakeConversationService struct {
-	addMembers     func(context.Context, int64, int64, []string) error
-	removeMember   func(context.Context, int64, int64, int64) error
-	createGroup    func(context.Context, int64, string, []string) (*conversation.Group, error)
-	createPersonal func(context.Context, int64) (*conversation.Conversation, error)
-	listByUser     func(context.Context, int64) ([]conversation.ListItem, error)
-	createDirect   func(context.Context, int64, string) (*conversation.Conversation, error)
-	getByID        func(context.Context, int64, int64) (*conversation.Conversation, error)
+	createGroupInvite func(context.Context, int64, int64) (string, error)
+	revokeGroupInvite func(context.Context, int64, int64) error
+	addMembers        func(context.Context, int64, int64, []string) error
+	removeMember      func(context.Context, int64, int64, int64) error
+	createGroup       func(context.Context, int64, string, []string) (*conversation.Group, error)
+	createPersonal    func(context.Context, int64) (*conversation.Conversation, error)
+	listByUser        func(context.Context, int64) ([]conversation.ListItem, error)
+	createDirect      func(context.Context, int64, string) (*conversation.Conversation, error)
+	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
+}
+
+func (fake fakeConversationService) CreateGroupInvite(ctx context.Context, id, actorID int64) (string, error) {
+	return fake.createGroupInvite(ctx, id, actorID)
+}
+
+func (fake fakeConversationService) RevokeGroupInvite(ctx context.Context, id, actorID int64) error {
+	return fake.revokeGroupInvite(ctx, id, actorID)
 }
 
 func (fake fakeConversationService) AddMembers(ctx context.Context, id, actor int64, usernames []string) error {

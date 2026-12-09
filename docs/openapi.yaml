@@ -1140,6 +1140,74 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/invite:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID групповой переписки.
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+    post:
+      summary: Выпуск приглашения в группу
+      operationId: createGroupInvite
+      description: |
+        Владелец группы выпускает новый токен приглашения. Новый выпуск
+        заменяет действующий токен. Запрос отправляется без тела.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Новый токен приглашения.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationGroupInviteResponse'
+        '400':
+          $ref: '#/components/responses/GroupInviteInvalidID'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          $ref: '#/components/responses/GroupInviteForbidden'
+        '404':
+          $ref: '#/components/responses/GroupInviteNotFound'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+    delete:
+      summary: Отзыв приглашения в группу
+      operationId: revokeGroupInvite
+      description: |
+        Владелец группы отзывает действующий токен. Повторный отзыв также
+        возвращает 204. Запрос отправляется без тела.
+      security:
+        - sessionCookie: []
+      responses:
+        '204':
+          description: Приглашение отозвано. Тело ответа отсутствует.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          $ref: '#/components/responses/GroupInviteInvalidID'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          $ref: '#/components/responses/GroupInviteForbidden'
+        '404':
+          $ref: '#/components/responses/GroupInviteNotFound'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
@@ -1546,6 +1614,35 @@ paths:
 
 components:
   responses:
+    GroupInviteInvalidID:
+      description: Некорректный ID переписки.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: invalid conversation ID
+    GroupInviteForbidden:
+      description: Операцию выполняет участник без прав владельца либо запрос пришёл с чужого сайта.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          examples:
+            ownerRequired:
+              value:
+                error: only the group owner can manage participants
+            crossOrigin:
+              value:
+                error: cross-origin request blocked
+    GroupInviteNotFound:
+      description: Группа отсутствует, переписка другого типа либо пользователь не является её участником.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: conversation not found
     UserProfile:
       description: Профиль пользователя из действующей сессии.
       headers:
@@ -1631,6 +1728,18 @@ components:
         Сессионная cookie устанавливается сервером при регистрации или входе.
         Сессия действует 7 дней без продления по активности.
   schemas:
+    ConversationGroupInviteResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          description: Токен приглашения в формате base64url без заполнения.
+          minLength: 43
+          maxLength: 43
+          pattern: '^[A-Za-z0-9_-]+$'
     ConversationMessagePageResponse:
       type: object
       additionalProperties: false

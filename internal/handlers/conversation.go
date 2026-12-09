@@ -21,6 +21,8 @@ type ConversationService interface {
 	CreateDirect(ctx context.Context, currentUserID int64, recipientUsername string) (*conversation.Conversation, error)
 	CreatePersonal(ctx context.Context, currentUserID int64) (*conversation.Conversation, error)
 	CreateGroup(ctx context.Context, currentUserID int64, name string, usernames []string) (*conversation.Group, error)
+	CreateGroupInvite(ctx context.Context, conversationID, currentUserID int64) (string, error)
+	RevokeGroupInvite(ctx context.Context, conversationID, currentUserID int64) error
 }
 
 type ConversationHandler struct {
@@ -210,6 +212,53 @@ func (h *ConversationHandler) RemoveMember(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.conversationService.RemoveMember(r.Context(), conversationID, currentUserID, memberUserID); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *ConversationHandler) CreateGroupInvite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	currentUserID, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	token, err := h.conversationService.CreateGroupInvite(r.Context(), conversationID, currentUserID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ConversationGroupInviteResponse{Token: token})
+}
+
+func (h *ConversationHandler) RevokeGroupInvite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	currentUserID, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	if err := h.conversationService.RevokeGroupInvite(r.Context(), conversationID, currentUserID); err != nil {
 		handleError(w, err)
 		return
 	}

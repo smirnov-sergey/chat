@@ -19,6 +19,10 @@ type ConversationMembersRequest struct {
 	Usernames []string `json:"usernames"`
 }
 
+type ConversationGroupInviteResponse struct {
+	Token string `json:"token"`
+}
+
 type ConversationGroupResponse struct {
 	ConversationResponse
 	OwnerUserID int64  `json:"owner_user_id"`
