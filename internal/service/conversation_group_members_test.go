@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"chat/internal/events"
 	"chat/internal/model/conversation"
@@ -107,7 +108,7 @@ func TestConversationServiceRemoveMemberRejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestConversationServiceAddMembers(t *testing.T) {
+func TestConversationServiceCreateInvitations(t *testing.T) {
 	for _, count := range []int{1, 50} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			ctx := t.Context()
@@ -139,17 +140,17 @@ func TestConversationServiceAddMembers(t *testing.T) {
 				}
 				return result, nil
 			}}
-			store := fakeConversationGroupStore{addMembers: func(gotCtx context.Context, id, actor int64, got []int64) ([]int64, error) {
+			store := fakeConversationGroupStore{createInvitations: func(gotCtx context.Context, id, actor int64, got []int64, createdAt time.Time) error {
 				sortedIDs := slices.Clone(got)
 				slices.Sort(sortedIDs)
-				if gotCtx != ctx || id != 7 || actor != 10 || !reflect.DeepEqual(sortedIDs, ids) {
+				if gotCtx != ctx || id != 7 || actor != 10 || !reflect.DeepEqual(sortedIDs, ids) || createdAt.IsZero() || createdAt.Location() != time.UTC {
 					t.Fatal("incorrect store arguments")
 				}
 				calls = append(calls, "store")
-				return nil, nil
+				return nil
 			}}
 			for range 2 {
-				if err := service.NewConversationService(users, repo, nil, nil, store, nil).AddMembers(ctx, 7, 10, names); err != nil {
+				if err := service.NewConversationService(users, repo, nil, nil, store, nil).CreateInvitations(ctx, 7, 10, names); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -160,7 +161,7 @@ func TestConversationServiceAddMembers(t *testing.T) {
 	}
 }
 
-func TestConversationServiceAddMembersNotifiesNewMembers(t *testing.T) {
+func TestConversationServiceCreateInvitationsDoesNotNotifyLists(t *testing.T) {
 	repo := fakeConversationRepository{getGroupByIDForUser: func(context.Context, int64, int64) (*conversation.Group, error) {
 		return &conversation.Group{OwnerUserID: 10}, nil
 	}}
@@ -171,48 +172,33 @@ func TestConversationServiceAddMembersNotifiesNewMembers(t *testing.T) {
 		return []int64{20, 30}, nil
 	}}
 	var subscriptions events.Subscriptions
-	existingSignals, _ := subscriptions.SubscribeList(20, []byte("existing-session-hash"))
-	newSignals, _ := subscriptions.SubscribeList(30, []byte("new-session-hash"))
-	addedUserIDs := []int64{30}
-	store := fakeConversationGroupStore{addMembers: func(_ context.Context, _, _ int64, ids []int64) ([]int64, error) {
+	firstSignals, unsubscribeFirst := subscriptions.SubscribeList(20, []byte("first-session-hash"))
+	defer unsubscribeFirst()
+	secondSignals, unsubscribeSecond := subscriptions.SubscribeList(30, []byte("second-session-hash"))
+	defer unsubscribeSecond()
+	store := fakeConversationGroupStore{createInvitations: func(_ context.Context, _, _ int64, ids []int64, _ time.Time) error {
 		if !slices.Equal(ids, []int64{20, 30}) {
 			t.Fatalf("IDs = %v", ids)
 		}
-		select {
-		case <-newSignals:
-			t.Fatal("notification arrived before the store returned")
-		default:
-		}
-		return addedUserIDs, nil
+		return nil
 	}}
 	s := service.NewConversationService(users, repo, nil, nil, store, &subscriptions)
 	names := []string{"anna", "\u2003 ANNA \n", "boris"}
-	if err := s.AddMembers(t.Context(), 7, 10, names); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case _, open := <-newSignals:
-		if !open {
-			t.Fatal("adding a member closed the list subscription")
+	for range 2 {
+		if err := s.CreateInvitations(t.Context(), 7, 10, names); err != nil {
+			t.Fatal(err)
 		}
-	default:
-		t.Fatal("new member did not receive a list notification")
-	}
-
-	addedUserIDs = nil
-	if err := s.AddMembers(t.Context(), 7, 10, names); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-newSignals:
-		t.Fatal("repeated addition sent a list notification")
-	case <-existingSignals:
-		t.Fatal("an existing member received a list notification")
-	default:
+		select {
+		case <-firstSignals:
+			t.Fatal("invitation sent a list notification to the first recipient")
+		case <-secondSignals:
+			t.Fatal("invitation sent a list notification to the second recipient")
+		default:
+		}
 	}
 }
 
-func TestConversationServiceAddMembersFailures(t *testing.T) {
+func TestConversationServiceCreateInvitationsFailures(t *testing.T) {
 	dbError := errors.New("database unavailable")
 	for _, tt := range []struct {
 		name                                 string
@@ -229,14 +215,13 @@ func TestConversationServiceAddMembersFailures(t *testing.T) {
 		{name: "outsider", id: 7, actor: 10, accessError: conversation.ErrNotFound, want: conversation.ErrNotFound, calls: []string{"access"}},
 		{name: "access failure", id: 7, actor: 10, accessError: dbError, want: dbError, calls: []string{"access"}},
 		{name: "not owner", id: 7, actor: 10, owner: 20, want: conversation.ErrOwnerRequired, calls: []string{"access"}},
-		{name: "empty list", id: 7, actor: 10, owner: 10, want: conversation.ErrInvalidMemberList, calls: []string{"access"}},
-		{name: "oversized list", id: 7, actor: 10, owner: 10, names: make([]string, 51), want: conversation.ErrInvalidMemberList, calls: []string{"access"}},
+		{name: "empty list", id: 7, actor: 10, owner: 10, want: conversation.ErrInvalidInviteeList, calls: []string{"access"}},
+		{name: "oversized list", id: 7, actor: 10, owner: 10, names: make([]string, 51), want: conversation.ErrInvalidInviteeList, calls: []string{"access"}},
 		{name: "invalid username", id: 7, actor: 10, owner: 10, names: []string{"anna", "!"}, want: validation.ErrInvalidUsername, calls: []string{"access"}},
 		{name: "cancel after access", id: 7, actor: 10, owner: 10, cancelAt: "access", want: context.Canceled, calls: []string{"access"}},
 		{name: "lookup failure", id: 7, actor: 10, owner: 10, names: []string{"anna"}, lookupError: dbError, want: dbError, calls: []string{"access", "lookup"}},
 		{name: "missing user", id: 7, actor: 10, owner: 10, names: []string{"anna", "missing"}, want: user.ErrNotFound, calls: []string{"access", "lookup"}},
 		{name: "cancel after lookup", id: 7, actor: 10, owner: 10, names: []string{"anna"}, cancelAt: "lookup", want: context.Canceled, calls: []string{"access", "lookup"}},
-		{name: "limit", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: conversation.ErrMemberLimit, want: conversation.ErrMemberLimit, calls: []string{"access", "lookup", "store"}},
 		{name: "owner changed", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: conversation.ErrOwnerRequired, want: conversation.ErrOwnerRequired, calls: []string{"access", "lookup", "store"}},
 		{name: "store failure", id: 7, actor: 10, owner: 10, names: []string{"anna"}, storeError: dbError, want: dbError, calls: []string{"access", "lookup", "store"}},
 	} {
@@ -267,19 +252,19 @@ func TestConversationServiceAddMembersFailures(t *testing.T) {
 				}
 				return []int64{20}, nil
 			}}
-			store := fakeConversationGroupStore{addMembers: func(context.Context, int64, int64, []int64) ([]int64, error) {
+			store := fakeConversationGroupStore{createInvitations: func(context.Context, int64, int64, []int64, time.Time) error {
 				calls = append(calls, "store")
-				return []int64{20}, fmt.Errorf("store: %w", tt.storeError)
+				return fmt.Errorf("store: %w", tt.storeError)
 			}}
 			var subscriptions events.Subscriptions
 			signals, _ := subscriptions.SubscribeList(20, []byte("session-hash"))
-			err := service.NewConversationService(users, repo, nil, nil, store, &subscriptions).AddMembers(ctx, tt.id, tt.actor, tt.names)
+			err := service.NewConversationService(users, repo, nil, nil, store, &subscriptions).CreateInvitations(ctx, tt.id, tt.actor, tt.names)
 			if !errors.Is(err, tt.want) || !reflect.DeepEqual(calls, tt.calls) {
 				t.Fatalf("error=%v, calls=%v; want %v, %v", err, calls, tt.want, tt.calls)
 			}
 			select {
 			case <-signals:
-				t.Fatal("failed addition sent a list notification")
+				t.Fatal("failed invitation sent a list notification")
 			default:
 			}
 		})

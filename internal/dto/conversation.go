@@ -15,7 +15,7 @@ type ConversationGroupRequest struct {
 	Usernames []string `json:"usernames"`
 }
 
-type ConversationMembersRequest struct {
+type ConversationGroupInvitationCreateRequest struct {
 	Usernames []string `json:"usernames"`
 }
 

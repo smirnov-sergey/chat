@@ -12,7 +12,7 @@ import (
 	"chat/internal/router"
 )
 
-func TestConversationMembersRoute(t *testing.T) {
+func TestConversationGroupMembershipRoutes(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
 		method      string
@@ -22,12 +22,12 @@ func TestConversationMembersRoute(t *testing.T) {
 		status      int
 		calls       int
 	}{
-		{"add members", "POST", "/conversations/7/members", "valid", false, 204, 1},
-		{"missing session", "POST", "/conversations/7/members", "", false, 401, 0},
-		{"invalid session", "POST", "/conversations/7/members", "invalid", false, 401, 0},
-		{"cross origin", "POST", "/conversations/7/members", "valid", true, 403, 0},
-		{"GET does not add members", "GET", "/conversations/7/members", "valid", false, 405, 0},
-		{"wrong method", "DELETE", "/conversations/7/members", "valid", false, 405, 0},
+		{"create invitations", "POST", "/conversations/7/invitations", "valid", false, 204, 1},
+		{"missing session", "POST", "/conversations/7/invitations", "", false, 401, 0},
+		{"invalid session", "POST", "/conversations/7/invitations", "invalid", false, 401, 0},
+		{"cross origin", "POST", "/conversations/7/invitations", "valid", true, 403, 0},
+		{"wrong method", "GET", "/conversations/7/invitations", "valid", false, 405, 0},
+		{"direct additions removed", "POST", "/conversations/7/members", "valid", false, 404, 0},
 		{"POST does not remove a member", "POST", "/conversations/7/members/20", "valid", false, 405, 0},
 		{"remove member", "DELETE", "/conversations/7/members/20", "valid", false, 204, 1},
 		{"remove member without session", "DELETE", "/conversations/7/members/20", "", false, 401, 0},
@@ -38,10 +38,10 @@ func TestConversationMembersRoute(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
 			conversations := fakeConversationService{
-				addMembers: func(_ context.Context, conversationID, currentUserID int64, usernames []string) error {
+				createInvitations: func(_ context.Context, conversationID, currentUserID int64, usernames []string) error {
 					calls++
 					if tt.method != http.MethodPost || currentUserID != 42 || conversationID != 7 || len(usernames) != 1 || usernames[0] != "anna" {
-						t.Fatal("add route must use the verified user ID")
+						t.Fatal("invitation route must use the verified user ID")
 					}
 					return nil
 				},

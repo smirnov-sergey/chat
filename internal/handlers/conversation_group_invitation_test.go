@@ -17,8 +17,8 @@ import (
 	"chat/internal/validation"
 )
 
-func conversationMembersRequest(id, body string) *http.Request {
-	req := httptest.NewRequest(http.MethodPost, "/conversations/"+id+"/members?user_id=999", strings.NewReader(body))
+func createInvitationsRequest(id, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/conversations/"+id+"/invitations?user_id=999", strings.NewReader(body))
 	req.SetPathValue("id", id)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-User-ID", "999")
@@ -26,24 +26,24 @@ func conversationMembersRequest(id, body string) *http.Request {
 	return req
 }
 
-func conversationMembersHandler(s handlers.ConversationService) http.Handler {
-	return handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(s).AddMembers))
+func createInvitationsHandler(s handlers.ConversationService) http.Handler {
+	return handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(s).CreateInvitations))
 }
 
-func TestConversationHandlerAddMembers(t *testing.T) {
+func TestConversationHandlerCreateInvitations(t *testing.T) {
 	type traceKey struct{}
-	ctx := context.WithValue(t.Context(), traceKey{}, "members")
+	ctx := context.WithValue(t.Context(), traceKey{}, "invitations")
 	calls := 0
-	s := fakeConversationService{addMembers: func(gotCtx context.Context, id, actor int64, names []string) error {
+	s := fakeConversationService{createInvitations: func(gotCtx context.Context, id, actor int64, names []string) error {
 		calls++
-		if gotCtx.Value(traceKey{}) != "members" || id != 7 || actor != 42 || !reflect.DeepEqual(names, []string{" ANNA ", "anna"}) {
+		if gotCtx.Value(traceKey{}) != "invitations" || id != 7 || actor != 42 || !reflect.DeepEqual(names, []string{" ANNA ", "anna"}) {
 			t.Fatal("incorrect service arguments")
 		}
 		return nil
 	}}
 	for range 2 {
 		rec := httptest.NewRecorder()
-		conversationMembersHandler(s).ServeHTTP(rec, conversationMembersRequest("7", `{"usernames":[" ANNA ","anna"]}`).WithContext(ctx))
+		createInvitationsHandler(s).ServeHTTP(rec, createInvitationsRequest("7", `{"usernames":[" ANNA ","anna"]}`).WithContext(ctx))
 		if rec.Code != 204 || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
 			t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body.String())
 		}
@@ -53,34 +53,34 @@ func TestConversationHandlerAddMembers(t *testing.T) {
 	}
 }
 
-func TestConversationHandlerAddMembersInvalidRequest(t *testing.T) {
+func TestConversationHandlerCreateInvitationsInvalidRequest(t *testing.T) {
 	for _, id := range []string{"0", "-1", "abc", "9223372036854775808"} {
 		rec := httptest.NewRecorder()
-		conversationMembersHandler(nil).ServeHTTP(rec, conversationMembersRequest(id, "{"))
+		createInvitationsHandler(nil).ServeHTTP(rec, createInvitationsRequest(id, "{"))
 		assertConversationError(t, rec, 400, "invalid conversation ID")
 	}
 	for _, body := range []string{"", "null", "{", "[]", `{} {}`, `{"usernames":42}`, `{"usernames":[1]}`, `{"owner_user_id":999}`, string([]byte{0xff})} {
 		rec := httptest.NewRecorder()
-		conversationMembersHandler(nil).ServeHTTP(rec, conversationMembersRequest("7", body))
+		createInvitationsHandler(nil).ServeHTTP(rec, createInvitationsRequest("7", body))
 		assertConversationError(t, rec, 400, "invalid request body")
 	}
 	rec := httptest.NewRecorder()
-	conversationMembersHandler(nil).ServeHTTP(rec, conversationMembersRequest("7", strings.Repeat(" ", (16<<10)+1)))
+	createInvitationsHandler(nil).ServeHTTP(rec, createInvitationsRequest("7", strings.Repeat(" ", (16<<10)+1)))
 	assertConversationError(t, rec, 413, "request body too large")
-	req := conversationMembersRequest("7", `{}`)
+	req := createInvitationsRequest("7", `{}`)
 	req.Header.Set("Content-Type", "text/plain")
 	rec = httptest.NewRecorder()
-	conversationMembersHandler(nil).ServeHTTP(rec, req)
+	createInvitationsHandler(nil).ServeHTTP(rec, req)
 	assertConversationError(t, rec, 415, "Content-Type must be application/json")
 }
 
-func TestConversationHandlerAddMembersRequiresIdentity(t *testing.T) {
+func TestConversationHandlerCreateInvitationsRequiresIdentity(t *testing.T) {
 	for _, middleware := range []bool{false, true} {
-		var handler http.Handler = http.HandlerFunc(handlers.NewConversationHandler(nil).AddMembers)
+		var handler http.Handler = http.HandlerFunc(handlers.NewConversationHandler(nil).CreateInvitations)
 		if middleware {
-			handler = conversationMembersHandler(nil)
+			handler = createInvitationsHandler(nil)
 		}
-		req := conversationMembersRequest("invalid", "{")
+		req := createInvitationsRequest("invalid", "{")
 		req.Header.Del("Cookie")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -88,15 +88,14 @@ func TestConversationHandlerAddMembersRequiresIdentity(t *testing.T) {
 	}
 }
 
-func TestConversationHandlerAddMembersErrors(t *testing.T) {
+func TestConversationHandlerCreateInvitationsErrors(t *testing.T) {
 	for _, tt := range []struct {
 		err     error
 		status  int
 		message string
 	}{
 		{conversation.ErrOwnerRequired, 403, conversation.ErrOwnerRequired.Error()},
-		{conversation.ErrMemberLimit, 409, conversation.ErrMemberLimit.Error()},
-		{conversation.ErrInvalidMemberList, 400, conversation.ErrInvalidMemberList.Error()},
+		{conversation.ErrInvalidInviteeList, 400, conversation.ErrInvalidInviteeList.Error()},
 		{validation.ErrInvalidUsername, 400, validation.ErrInvalidUsername.Error()},
 		{conversation.ErrNotFound, 404, conversation.ErrNotFound.Error()},
 		{user.ErrNotFound, 404, user.ErrNotFound.Error()},
@@ -104,12 +103,12 @@ func TestConversationHandlerAddMembersErrors(t *testing.T) {
 	} {
 		t.Run(tt.message, func(t *testing.T) {
 			called := false
-			s := fakeConversationService{addMembers: func(context.Context, int64, int64, []string) error {
+			s := fakeConversationService{createInvitations: func(context.Context, int64, int64, []string) error {
 				called = true
 				return fmt.Errorf("service: %w", tt.err)
 			}}
 			rec := httptest.NewRecorder()
-			conversationMembersHandler(s).ServeHTTP(rec, conversationMembersRequest("7", `{}`))
+			createInvitationsHandler(s).ServeHTTP(rec, createInvitationsRequest("7", `{}`))
 			assertConversationError(t, rec, tt.status, tt.message)
 			if !called {
 				t.Fatal("service must validate missing usernames")

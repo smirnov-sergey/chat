@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"chat/internal/model/conversation"
@@ -383,35 +382,6 @@ func scanGroup(row *sql.Row) (*conversation.Group, error) {
 		return nil, err
 	}
 	return &group, nil
-}
-
-func (repo *ConversationRepository) addMembers(ctx context.Context, conversationID int64, userIDs []int64) ([]int64, error) {
-	if len(userIDs) == 0 {
-		return nil, nil
-	}
-
-	values := make([]string, len(userIDs))
-	args := make([]any, 1, len(userIDs)+1)
-	args[0] = conversationID
-	for i, userID := range userIDs {
-		values[i] = fmt.Sprintf("($1, $%d)", i+2)
-		args = append(args, userID)
-	}
-
-	rows, err := repo.db.QueryContext(ctx, `
-		INSERT INTO conversations_members (conversation_id, user_id) VALUES `+strings.Join(values, ", ")+`
-		ON CONFLICT (conversation_id, user_id) DO NOTHING
-		RETURNING user_id`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("add conversation members: %w", err)
-	}
-
-	addedUserIDs, err := scanMemberIDs(rows)
-	if err != nil {
-		return nil, fmt.Errorf("add conversation members: %w", err)
-	}
-
-	return addedUserIDs, nil
 }
 
 func (repo *ConversationRepository) removeMember(ctx context.Context, conversationID, userID int64) error {

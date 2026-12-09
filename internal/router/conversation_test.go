@@ -20,7 +20,7 @@ type fakeConversationService struct {
 	createGroupInvite func(context.Context, int64, int64) (string, error)
 	revokeGroupInvite func(context.Context, int64, int64) error
 	joinByInvite      func(context.Context, int64, string) (*conversation.Group, error)
-	addMembers        func(context.Context, int64, int64, []string) error
+	createInvitations func(context.Context, int64, int64, []string) error
 	removeMember      func(context.Context, int64, int64, int64) error
 	createGroup       func(context.Context, int64, string, []string) (*conversation.Group, error)
 	createPersonal    func(context.Context, int64) (*conversation.Conversation, error)
@@ -49,8 +49,8 @@ func (fake fakeConversationService) JoinByInvite(ctx context.Context, userID int
 	return fake.joinByInvite(ctx, userID, token)
 }
 
-func (fake fakeConversationService) AddMembers(ctx context.Context, id, actor int64, usernames []string) error {
-	return fake.addMembers(ctx, id, actor, usernames)
+func (fake fakeConversationService) CreateInvitations(ctx context.Context, id, actor int64, usernames []string) error {
+	return fake.createInvitations(ctx, id, actor, usernames)
 }
 
 func (fake fakeConversationService) RemoveMember(ctx context.Context, id, actorID, memberID int64) error {

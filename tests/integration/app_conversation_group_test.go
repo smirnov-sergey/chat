@@ -194,15 +194,25 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	assertMemberAccessRevoked()
 	request("GET", path, "", firstCookie, 200)
 
-	membersPath := path + "/members?user_id=999"
-	request("POST", membersPath, `{"usernames":["anna"]}`, nil, 401)
-	request("POST", membersPath, `{"usernames":["anna"]}`, secondCookie, 404)
-	request("POST", membersPath, `{"usernames":[]}`, firstCookie, 400)
-	request("POST", membersPath, `{"usernames":["anna","missing"]}`, firstCookie, 404)
+	invitationsPath := path + "/invitations?user_id=999"
+	request("POST", invitationsPath, `{"usernames":["anna"]}`, nil, 401)
+	request("POST", invitationsPath, `{"usernames":["anna"]}`, secondCookie, 404)
+	request("POST", invitationsPath, `{"usernames":[]}`, firstCookie, 400)
+	request("POST", invitationsPath, `{"usernames":["anna","missing"]}`, firstCookie, 404)
 	request("GET", path, "", secondCookie, 404)
 	for range 2 {
-		request("POST", membersPath, `{"usernames":[" ANNA ","anna","ivan"]}`, firstCookie, 204)
+		request("POST", invitationsPath, `{"usernames":[" ANNA ","anna","ivan"]}`, firstCookie, 204)
 	}
+	request("GET", path, "", secondCookie, 404)
+	assertEmptyGroupInList(created[0].ID, false)
+	var invitations []dto.ConversationGroupInvitationResponse
+	if err := json.Unmarshal(request("GET", "/conversations/invitations", "", secondCookie, 200), &invitations); err != nil {
+		t.Fatal(err)
+	}
+	if len(invitations) != 1 || invitations[0].ConversationID != created[0].ID {
+		t.Fatalf("invitations = %+v, want one invitation to group %d", invitations, created[0].ID)
+	}
+	request("PATCH", "/conversations/invitations/"+strconv.FormatInt(created[0].ID, 10), `{"status":"accepted"}`, secondCookie, 204)
 	var memberCount int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_members WHERE conversation_id = $1", created[0].ID).Scan(&memberCount); err != nil {
 		t.Fatal(err)
@@ -210,7 +220,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if memberCount != 2 {
 		t.Fatalf("member count = %d, want 2", memberCount)
 	}
-	request("POST", membersPath, `{"usernames":["ivan"]}`, secondCookie, 403)
+	request("POST", invitationsPath, `{"usernames":["ivan"]}`, secondCookie, 403)
 	request("GET", path, "", secondCookie, 200)
 	var restoredHistory dto.ConversationMessagePageResponse
 	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &restoredHistory); err != nil {
@@ -247,9 +257,9 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		t.Fatal(err)
 	}
 	for _, id := range []int64{personal.ID, direct.ID, 9223372036854775807} {
-		nonGroupMembersPath := "/conversations/" + strconv.FormatInt(id, 10) + "/members"
-		request("POST", nonGroupMembersPath, `{"usernames":["anna"]}`, firstCookie, 404)
-		request("DELETE", nonGroupMembersPath+"/"+strconv.FormatInt(owner.ID, 10), "", firstCookie, 404)
+		nonGroupPath := "/conversations/" + strconv.FormatInt(id, 10)
+		request("POST", nonGroupPath+"/invitations", `{"usernames":["anna"]}`, firstCookie, 404)
+		request("DELETE", nonGroupPath+"/members/"+strconv.FormatInt(owner.ID, 10), "", firstCookie, 404)
 	}
 
 	emptyGroupID := created[1].ID
@@ -260,7 +270,9 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("DELETE", emptyGroupMemberPath, "", secondCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, false)
-	request("POST", emptyGroupMembersPath, `{"usernames":["anna"]}`, firstCookie, 204)
+	request("POST", "/conversations/"+strconv.FormatInt(emptyGroupID, 10)+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
+	assertEmptyGroupInList(emptyGroupID, false)
+	request("PATCH", "/conversations/invitations/"+strconv.FormatInt(emptyGroupID, 10), `{"status":"accepted"}`, secondCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, true)
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)

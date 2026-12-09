@@ -926,21 +926,19 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
-  /conversations/{id}/members:
+  /conversations/{id}/invitations:
     post:
-      summary: Добавление участников группы
-      operationId: addConversationMembers
+      summary: Отправка персональных приглашений в группу
+      operationId: createGroupInvitations
       description: |
-        Только владелец группы может добавлять участников. Текущий пользователь
-        определяется по cookie chat_session. Новые участники сразу получают
-        доступ ко всей истории сообщений; подтверждение вступления не требуется.
+        Владелец группы отправляет персональные приглашения по username.
+        Владелец определяется по cookie chat_session. Получатель видит
+        приглашение во входящих и получает доступ к группе после принятия.
 
-        В usernames передаются 1–50 имён до удаления повторов. Имена нормализуются;
-        повторы и уже состоящие в группе пользователи, включая владельца,
-        пропускаются. Повторный запрос возвращает 204 без дублирования участников.
-        Общее количество участников, включая владельца, не должно превышать 50.
-        Если хотя бы один пользователь не найден или превышен лимит группы,
-        никто из запроса не добавляется. Изменения сохраняются одной транзакцией.
+        В usernames передаются 1–50 имён до удаления повторов. Имена нормализуются.
+        Повторы и текущие участники группы пропускаются. Существующее приглашение
+        сохраняет свою дату и статус. Если хотя бы один пользователь не найден,
+        приглашения не создаются. Лимит участников проверяется при вступлении.
 
         Сессия проверяется до разбора ID и тела. Межсайтовые запросы браузера
         запрещены; UI и API должны иметь один origin. CLI без Origin
@@ -964,10 +962,10 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ConversationMembersRequest'
+              $ref: '#/components/schemas/ConversationGroupInvitationCreateRequest'
       responses:
         '204':
-          description: Участники добавлены или уже состояли в группе. Тело ответа отсутствует.
+          description: Запрос на отправку приглашений обработан. Тело ответа отсутствует.
           headers:
             Cache-Control:
               schema:
@@ -986,9 +984,9 @@ paths:
                 invalidBody:
                   value:
                     error: invalid request body
-                invalidMembers:
+                invalidInvitees:
                   value:
-                    error: member list must contain 1 to 50 usernames
+                    error: invitee list must contain 1 to 50 usernames
                 invalidUsername:
                   value:
                     error: username must contain 3 to 32 lowercase ASCII letters, digits or underscores
@@ -1020,14 +1018,6 @@ paths:
                 userNotFound:
                   value:
                     error: user not found
-        '409':
-          description: После добавления в группе было бы больше 50 участников; состав не изменён.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: group cannot contain more than 50 participants
         '413':
           description: Тело запроса превышает 16384 байта.
           content:
@@ -2081,7 +2071,7 @@ components:
             minLength: 3
             description: После нормализации — 3–32 символа a–z, 0–9 и _.
           example: [anna, oleg]
-    ConversationMembersRequest:
+    ConversationGroupInvitationCreateRequest:
       type: object
       additionalProperties: false
       required:
@@ -2092,7 +2082,7 @@ components:
           minItems: 1
           maxItems: 50
           description: |
-            Точные usernames участников. Внешние пробелы удаляются, буквы
+            Точные usernames получателей. Внешние пробелы удаляются, буквы
             приводятся к нижнему регистру. Повторы после нормализации
             и уже состоящие в группе пользователи пропускаются.
           items:

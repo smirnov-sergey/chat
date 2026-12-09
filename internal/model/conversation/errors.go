@@ -3,7 +3,6 @@ package conversation
 import "errors"
 
 var (
-	ErrInvalidMemberList        = errors.New("member list must contain 1 to 50 usernames")
 	ErrOwnerRequired            = errors.New("only the group owner can manage participants")
 	ErrOwnerCannotLeave         = errors.New("group owner cannot leave")
 	ErrMemberLimit              = errors.New("group cannot contain more than 50 participants")
@@ -15,6 +14,7 @@ var (
 	ErrInvalidGroupParticipants = errors.New("group requires 1 to 49 distinct participants other than its owner")
 
 	ErrInvitationNotFound        = errors.New("group invitation not found")
+	ErrInvalidInviteeList        = errors.New("invitee list must contain 1 to 50 usernames")
 	ErrInvitationAlreadyAnswered = errors.New("group invitation has already been answered")
 	ErrInvalidInvitationResponse = errors.New("group invitation response must be accepted or declined")
 )

@@ -42,7 +42,7 @@ type ConversationPersonalStore interface {
 
 type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, userIDs []int64, createdAt time.Time) (*conversation.Group, error)
-	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) ([]int64, error)
+	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
 	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, bool, error)
@@ -280,7 +280,7 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	return group, nil
 }
 
-func (s *ConversationService) AddMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
+func (s *ConversationService) CreateInvitations(ctx context.Context, conversationID, currentUserID int64, usernames []string) error {
 	group, err := s.GetGroupByID(ctx, conversationID, currentUserID)
 	if err != nil {
 		return err
@@ -295,7 +295,7 @@ func (s *ConversationService) AddMembers(ctx context.Context, conversationID, cu
 	}
 
 	if len(usernames) < 1 || len(usernames) > 50 {
-		return conversation.ErrInvalidMemberList
+		return conversation.ErrInvalidInviteeList
 	}
 
 	normalized := make([]string, 0, len(usernames))
@@ -317,7 +317,7 @@ func (s *ConversationService) AddMembers(ctx context.Context, conversationID, cu
 
 	userIDs, err := s.users.GetIDsByUsernames(ctx, normalized)
 	if err != nil {
-		return fmt.Errorf("find group members: %w", err)
+		return fmt.Errorf("find group invitees: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -328,12 +328,8 @@ func (s *ConversationService) AddMembers(ctx context.Context, conversationID, cu
 		return user.ErrNotFound
 	}
 
-	addedUserIDs, err := s.groupStore.AddMembers(ctx, conversationID, currentUserID, userIDs)
-	if err != nil {
-		return fmt.Errorf("add group members: %w", err)
-	}
-	if len(addedUserIDs) > 0 {
-		s.subscriptions.NotifyLists(addedUserIDs)
+	if err := s.groupStore.CreateInvitations(ctx, conversationID, currentUserID, userIDs, time.Now().UTC()); err != nil {
+		return fmt.Errorf("create group invitations: %w", err)
 	}
 
 	return nil

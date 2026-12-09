@@ -54,47 +54,6 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 	return &group, nil
 }
 
-func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) ([]int64, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	if conversationID <= 0 || currentUserID <= 0 {
-		return nil, conversation.ErrNotFound
-	}
-
-	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
-	if err != nil {
-		return nil, fmt.Errorf("begin group members transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	conversationRepository := NewConversationRepository(tx)
-	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
-		return nil, err
-	}
-
-	addedUserIDs, err := conversationRepository.addMembers(ctx, conversationID, userIDs)
-	if err != nil {
-		return nil, err
-	}
-
-	count, err := conversationRepository.countMembers(ctx, conversationID)
-	if err != nil {
-		return nil, err
-	}
-
-	if count > maxGroupMembers {
-		return nil, conversation.ErrMemberLimit
-	}
-
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit group members: %w", err)
-	}
-
-	return addedUserIDs, nil
-}
-
 func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -308,9 +267,21 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 
 // addGroupMember вызывается в транзакции под блокировкой переписки.
 func (repo *ConversationRepository) addGroupMember(ctx context.Context, conversationID, userID int64) (bool, error) {
-	addedUserIDs, err := repo.addMembers(ctx, conversationID, []int64{userID})
-	if err != nil || len(addedUserIDs) == 0 {
-		return false, err
+	result, err := repo.db.ExecContext(ctx, `
+		INSERT INTO conversations_members (conversation_id, user_id)
+		VALUES ($1, $2)
+		ON CONFLICT (conversation_id, user_id) DO NOTHING`, conversationID, userID)
+	if err != nil {
+		return false, fmt.Errorf("add group member: %w", err)
+	}
+
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count inserted group members: %w", err)
+	}
+
+	if inserted == 0 {
+		return false, nil
 	}
 
 	count, err := repo.countMembers(ctx, conversationID)

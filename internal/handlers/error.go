@@ -55,8 +55,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidInvitationResponse)
 	case errors.Is(err, conversation.ErrInvitationNotFound):
 		writeError(w, http.StatusNotFound, conversation.ErrInvitationNotFound)
-	case errors.Is(err, conversation.ErrInvalidMemberList):
-		writeError(w, http.StatusBadRequest, conversation.ErrInvalidMemberList)
+	case errors.Is(err, conversation.ErrInvalidInviteeList):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidInviteeList)
 	case errors.Is(err, errTooManyRequests):
 		writeError(w, http.StatusTooManyRequests, errTooManyRequests)
 	case errors.Is(err, user.ErrNotFound):
