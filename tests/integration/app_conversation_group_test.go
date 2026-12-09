@@ -266,4 +266,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
 	assertEmptyGroupInList(emptyGroupID, false)
+
+	t.Run("group invite", func(t *testing.T) {
+		testAppGroupInvite(t, ctx, client, baseURL, created[0], firstCookie, secondCookie)
+	})
 }
