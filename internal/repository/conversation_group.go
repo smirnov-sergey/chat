@@ -94,6 +94,37 @@ func (store *ConversationGroupStore) AddMembers(ctx context.Context, conversatio
 	return addedUserIDs, nil
 }
 
+func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin group invitations transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
+		return err
+	}
+
+	if err := conversationRepository.createGroupInvitations(ctx, conversationID, userIDs, createdAt); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit group invitations: %w", err)
+	}
+
+	return nil
+}
+
 func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error {
 	if err := ctx.Err(); err != nil {
 		return err
