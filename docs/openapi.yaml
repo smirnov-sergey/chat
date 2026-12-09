@@ -1140,6 +1140,89 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/join:
+    post:
+      summary: Вступление в группу по приглашению
+      operationId: joinGroupByInvite
+      description: |
+        Авторизованный пользователь вступает в группу по действующему токену
+        приглашения при наличии места. Текущий участник получает ту же группу
+        при повторном запросе, в том числе если группа заполнена.
+        После нового вступления сервер отправляет участнику `conversations_changed`.
+        Токен передаётся в JSON. Максимальный размер тела запроса — 4 КиБ.
+      security:
+        - sessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationJoinRequest'
+      responses:
+        '200':
+          description: Группа пользователя.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationGroupResponse'
+        '400':
+          description: Некорректное тело запроса или отсутствует токен.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid request body
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: cross-origin request blocked
+        '404':
+          description: Токен некорректен, не найден или отозван.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conversation not found
+        '409':
+          description: Группа заполнена.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: group cannot contain more than 50 participants
+        '413':
+          description: Тело запроса превышает 4 КиБ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: request body too large
+        '415':
+          description: Требуется Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Content-Type must be application/json
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/invite:
     parameters:
       - name: id
@@ -1424,7 +1507,8 @@ paths:
         Комментарий `: connected` означает, что поток открыт.
         Сервер отправляет `conversations_changed` с данными `{}` после фиксации
         изменения. При новом сообщении или создании переписки сигнал получают
-        её участники. При добавлении в группу сигнал получают новые участники.
+        её участники. При добавлении или вступлении по ссылке сигнал получают
+        новые участники.
         При выходе или исключении сигнал получает бывший участник.
         Несколько изменений могут дать один сигнал. Комментарий `: heartbeat`
         поддерживает активность соединения.
@@ -1728,6 +1812,20 @@ components:
         Сессионная cookie устанавливается сервером при регистрации или входе.
         Сессия действует 7 дней без продления по активности.
   schemas:
+    GroupInviteToken:
+      type: string
+      description: Токен приглашения в формате base64url без заполнения.
+      minLength: 43
+      maxLength: 43
+      pattern: '^[A-Za-z0-9_-]+$'
+    ConversationJoinRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - token
+      properties:
+        token:
+          $ref: '#/components/schemas/GroupInviteToken'
     ConversationGroupInviteResponse:
       type: object
       additionalProperties: false
@@ -1735,11 +1833,7 @@ components:
         - token
       properties:
         token:
-          type: string
-          description: Токен приглашения в формате base64url без заполнения.
-          minLength: 43
-          maxLength: 43
-          pattern: '^[A-Za-z0-9_-]+$'
+          $ref: '#/components/schemas/GroupInviteToken'
     ConversationMessagePageResponse:
       type: object
       additionalProperties: false

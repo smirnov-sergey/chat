@@ -12,6 +12,7 @@ import (
 const maxConversationDirectBodyBytes = 4 << 10
 const maxConversationGroupBodyBytes = 16 << 10
 const maxConversationMembersBodyBytes = 16 << 10
+const maxConversationJoinBodyBytes = 4 << 10
 
 type ConversationService interface {
 	AddMembers(ctx context.Context, conversationID, currentUserID int64, usernames []string) error
@@ -23,6 +24,7 @@ type ConversationService interface {
 	CreateGroup(ctx context.Context, currentUserID int64, name string, usernames []string) (*conversation.Group, error)
 	CreateGroupInvite(ctx context.Context, conversationID, currentUserID int64) (string, error)
 	RevokeGroupInvite(ctx context.Context, conversationID, currentUserID int64) error
+	JoinByInvite(ctx context.Context, currentUserID int64, token string) (*conversation.Group, error)
 }
 
 type ConversationHandler struct {
@@ -264,4 +266,33 @@ func (h *ConversationHandler) RevokeGroupInvite(w http.ResponseWriter, r *http.R
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *ConversationHandler) JoinByInvite(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	currentUserID, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	var request *dto.ConversationJoinRequest
+	if err := decodeJSONRequest(w, r, maxConversationJoinBodyBytes, &request); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if request == nil || request.Token == "" {
+		handleError(w, errInvalidRequestBody)
+		return
+	}
+
+	group, err := h.conversationService.JoinByInvite(r.Context(), currentUserID, request.Token)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToConversationGroupResponse(group))
 }

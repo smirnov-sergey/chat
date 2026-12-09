@@ -23,6 +23,10 @@ type ConversationGroupInviteResponse struct {
 	Token string `json:"token"`
 }
 
+type ConversationJoinRequest struct {
+	Token string `json:"token"`
+}
+
 type ConversationGroupResponse struct {
 	ConversationResponse
 	OwnerUserID int64  `json:"owner_user_id"`

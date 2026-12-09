@@ -44,6 +44,7 @@ type ConversationGroupStore interface {
 	AddMembers(ctx context.Context, conversationID, currentUserID int64, userIDs []int64) ([]int64, error)
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
+	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, bool, error)
 }
 
 type ConversationSubscriptions interface {
@@ -376,4 +377,31 @@ func (s *ConversationService) RevokeGroupInvite(ctx context.Context, conversatio
 	}
 
 	return nil
+}
+
+func (s *ConversationService) JoinByInvite(ctx context.Context, currentUserID int64, token string) (*conversation.Group, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if currentUserID <= 0 || len(token) != base64.RawURLEncoding.EncodedLen(groupInviteTokenLength) {
+		return nil, conversation.ErrNotFound
+	}
+
+	rawToken, err := base64.RawURLEncoding.Strict().DecodeString(token)
+	if err != nil || len(rawToken) != groupInviteTokenLength {
+		return nil, conversation.ErrNotFound
+	}
+
+	hash := sha256.Sum256(rawToken)
+	group, joined, err := s.groupStore.JoinByInvite(ctx, currentUserID, hash[:])
+	if err != nil {
+		return nil, fmt.Errorf("join group by invite: %w", err)
+	}
+
+	if joined {
+		s.subscriptions.NotifyLists([]int64{currentUserID})
+	}
+
+	return group, nil
 }

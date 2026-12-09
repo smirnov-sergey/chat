@@ -16,6 +16,7 @@ import (
 type fakeConversationService struct {
 	createGroupInvite func(context.Context, int64, int64) (string, error)
 	revokeGroupInvite func(context.Context, int64, int64) error
+	joinByInvite      func(context.Context, int64, string) (*conversation.Group, error)
 	addMembers        func(context.Context, int64, int64, []string) error
 	removeMember      func(context.Context, int64, int64, int64) error
 	createGroup       func(context.Context, int64, string, []string) (*conversation.Group, error)
@@ -31,6 +32,10 @@ func (fake fakeConversationService) CreateGroupInvite(ctx context.Context, id, a
 
 func (fake fakeConversationService) RevokeGroupInvite(ctx context.Context, id, actorID int64) error {
 	return fake.revokeGroupInvite(ctx, id, actorID)
+}
+
+func (fake fakeConversationService) JoinByInvite(ctx context.Context, userID int64, token string) (*conversation.Group, error) {
+	return fake.joinByInvite(ctx, userID, token)
 }
 
 func (fake fakeConversationService) AddMembers(ctx context.Context, id, actor int64, usernames []string) error {

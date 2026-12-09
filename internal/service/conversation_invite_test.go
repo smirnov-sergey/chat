@@ -73,3 +73,72 @@ func TestConversationServiceGroupInviteFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationServiceJoinByInvite(t *testing.T) {
+	rawToken := bytes.Repeat([]byte{1}, 32)
+	token := base64.RawURLEncoding.EncodeToString(rawToken)
+	hash := sha256.Sum256(rawToken)
+	for _, tt := range []struct {
+		name        string
+		joined      bool
+		storeError  error
+		wantSignals int
+	}{
+		{"new member", true, nil, 1},
+		{"existing member", false, nil, 0},
+		{"revoked invite", false, conversation.ErrNotFound, 0},
+		{"group full", false, conversation.ErrMemberLimit, 0},
+		{"store failure", true, errors.New("database unavailable"), 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7}}
+			storeCalls, signals := 0, 0
+			store := fakeConversationGroupStore{joinByInvite: func(gotCtx context.Context, userID int64, gotHash []byte) (*conversation.Group, bool, error) {
+				if gotCtx != ctx || userID != 42 || !bytes.Equal(gotHash, hash[:]) {
+					t.Fatal("join store must receive the caller's context, user ID and token hash")
+				}
+				if signals != 0 {
+					t.Fatal("notification arrived before the store returned")
+				}
+				storeCalls++
+				cancel()
+				return group, tt.joined, tt.storeError
+			}}
+			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
+				signals++
+				if len(userIDs) != 1 || userIDs[0] != 42 {
+					t.Fatalf("notified users = %v, want the joining user", userIDs)
+				}
+			})
+			s := service.NewConversationService(nil, nil, nil, nil, store, subscriptions)
+			got, err := s.JoinByInvite(ctx, 42, token)
+			wantGroup := group
+			if tt.storeError != nil {
+				wantGroup = nil
+			}
+			if got != wantGroup || !errors.Is(err, tt.storeError) || storeCalls != 1 || signals != tt.wantSignals {
+				t.Fatalf("join = (%+v, %v), store calls = %d, signals = %d", got, err, storeCalls, signals)
+			}
+		})
+	}
+}
+
+func TestConversationServiceJoinByInviteRejectsInvalidInput(t *testing.T) {
+	s := service.NewConversationService(nil, nil, nil, nil, nil, nil)
+	valid := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for _, token := range []string{"", "short", valid + "=", "!" + valid[1:], valid[:len(valid)-1] + "B"} {
+		if got, err := s.JoinByInvite(t.Context(), 42, token); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("invalid token returned (%+v, %v), want not found", got, err)
+		}
+	}
+	if got, err := s.JoinByInvite(t.Context(), 0, valid); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("invalid user ID returned (%+v, %v), want not found", got, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := s.JoinByInvite(ctx, 42, valid); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled join returned (%+v, %v), want context cancellation", got, err)
+	}
+}

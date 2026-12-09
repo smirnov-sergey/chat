@@ -48,6 +48,7 @@ func routesConversations(mux *http.ServeMux, conversationHandler *handlers.Conve
 	mux.HandleFunc("DELETE /conversations/{id}/members/{user_id}", conversationHandler.RemoveMember)
 	mux.HandleFunc("POST /conversations/{id}/invite", conversationHandler.CreateGroupInvite)
 	mux.HandleFunc("DELETE /conversations/{id}/invite", conversationHandler.RevokeGroupInvite)
+	mux.HandleFunc("POST /conversations/join", conversationHandler.JoinByInvite)
 }
 
 func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *handlers.ConversationMessageHandler) {
