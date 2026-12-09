@@ -224,6 +224,7 @@ HTTP-контракт — в `openapi.yaml`.
 | `conversations_direct` | `conversation_id` — PK и FK на переписку; `low_user_id`, `high_user_id` — FK на пользователей; CHECK `low_user_id < high_user_id`; UNIQUE `(low_user_id, high_user_id)` |
 | `conversations_personal` | `conversation_id` — PK и FK на переписку; `user_id` — NOT NULL, UNIQUE и FK на владельца |
 | `conversations_group` | `conversation_id` — PK и FK на переписку; `name` и `owner_user_id` — NOT NULL; составной FK `(conversation_id, owner_user_id)` на участие владельца; `invite_token_hash` — необязательный уникальный SHA-256-хеш |
+| `conversations_group_invitations` | `conversation_id` — FK на группу; `user_id` — FK на получателя; составной PK `(conversation_id, user_id)`; `status` — состояние приглашения; `created_at` — время создания |
 
 Для поиска переписок пользователя нужен дополнительный индекс
 `conversations_members (user_id, conversation_id)`. Первичный ключ этой
