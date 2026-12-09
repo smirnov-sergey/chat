@@ -2,10 +2,18 @@ package conversation
 
 import "time"
 
+type MessageKind string
+
+const (
+	MessageKindSent         MessageKind = "sent"
+	MessageKindJoinedByLink MessageKind = "joined_by_link"
+)
+
 type Message struct {
 	ID             int64
 	ConversationID int64
 	SenderUserID   int64
+	Kind           MessageKind
 	Text           string
 	CreatedAt      time.Time
 }

@@ -330,4 +330,43 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("GET", declinedGroupPath, "", secondCookie, 404)
 	request("GET", declinedGroupPath+"/messages", "", secondCookie, 404)
 	assertEmptyGroupInList(declinedGroup.ID, false)
+
+	// Seed a system record to exercise the read paths independently of joining by link.
+	previous := ownerHistory.Messages[0]
+	record := dto.ConversationMessageResponse{
+		ConversationID: created[0].ID,
+		SenderUserID:   member.ID,
+		Kind:           conversation.MessageKindJoinedByLink,
+		Text:           "anna вступил(а) в группу по ссылке-приглашению",
+		CreatedAt:      time.Now().UTC().Truncate(time.Microsecond),
+	}
+	if err := db.QueryRowContext(ctx, `
+			INSERT INTO conversations_messages (conversation_id, sender_user_id, kind, text, created_at)
+			VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+		record.ConversationID, record.SenderUserID, record.Kind, record.Text, record.CreatedAt).Scan(&record.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		query string
+		want  []dto.ConversationMessageResponse
+	}{
+		{"", append([]dto.ConversationMessageResponse{record}, ownerHistory.Messages...)},
+		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{record}},
+		{"?before_id=" + strconv.FormatInt(record.ID, 10), ownerHistory.Messages},
+	} {
+		var page dto.ConversationMessagePageResponse
+		if err := json.Unmarshal(request("GET", path+"/messages"+tt.query, "", firstCookie, 200), &page); err != nil {
+			t.Fatal(err)
+		}
+		if page.NextCursor != nil || !slices.Equal(page.Messages, tt.want) {
+			t.Fatalf("history %q = %+v, want %+v", tt.query, page, tt.want)
+		}
+	}
+
+	items := readAppConversationList(t, ctx, client, baseURL, firstCookie)
+	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == record.ConversationID })
+	if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != record {
+		t.Fatalf("list = %+v, want last_message %+v", items, record)
+	}
 }

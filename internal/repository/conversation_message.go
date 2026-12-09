@@ -12,7 +12,7 @@ import (
 const conversationMessagePageSize = 50
 
 const conversationMessagesQuery = `
-	SELECT id, conversation_id, sender_user_id, text, created_at
+	SELECT id, conversation_id, sender_user_id, kind, text, created_at
 	FROM conversations_messages
 	WHERE conversation_id = $1`
 
@@ -54,7 +54,7 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 	page := &conversation.MessagePage{Messages: make([]conversation.Message, 0, conversationMessagePageSize+1)}
 	for rows.Next() {
 		var message conversation.Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.SenderUserID, &message.Text, &message.CreatedAt); err != nil {
+		if err := rows.Scan(&message.ID, &message.ConversationID, &message.SenderUserID, &message.Kind, &message.Text, &message.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
 		}
 		page.Messages = append(page.Messages, message)
@@ -75,22 +75,24 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 
 func (repo *ConversationMessageRepository) Create(ctx context.Context, message *conversation.Message) error {
 	var id int64
+	var kind conversation.MessageKind
 	var createdAt time.Time
 
 	err := repo.db.QueryRowContext(ctx, `
 		INSERT INTO conversations_messages (conversation_id, sender_user_id, text, created_at)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, created_at`,
+		RETURNING id, kind, created_at`,
 		message.ConversationID,
 		message.SenderUserID,
 		message.Text,
 		message.CreatedAt,
-	).Scan(&id, &createdAt)
+	).Scan(&id, &kind, &createdAt)
 	if err != nil {
 		return fmt.Errorf("create conversation message: %w", err)
 	}
 
 	message.ID = id
+	message.Kind = kind
 	message.CreatedAt = createdAt
 
 	return nil

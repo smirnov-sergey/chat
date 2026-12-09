@@ -334,13 +334,14 @@ integration-тесты; отдельных операций изменения �
 # Сообщения и история
 
 `conversations_messages` хранит отдельную строку на сообщение: `id` (identity,
-PK), `conversation_id` (FK), `sender_user_id` (FK на пользователя), `text`
-и `created_at`. Все поля обязательны. Автор не связан внешним ключом со строкой
-участия, поэтому её удаление не требует удаления сообщений. Индекс
+PK), `conversation_id` (FK), `sender_user_id` (FK на пользователя), `kind`,
+`text` и `created_at`. Все поля обязательны. `sender_user_id` ссылается на
+пользователя, поэтому удаление строки участия сохраняет сообщения. Индекс
 `(conversation_id, id)` обслуживает историю. Ограничения текста проверяет service.
 
-`ConversationMessageRepository.Create` выполняет INSERT и возвращает ID и дату
-из БД. `ConversationMessageStore.Create` управляет транзакцией READ COMMITTED:
+`ConversationMessageRepository.Create` сохраняет обычное сообщение и получает
+из БД ID, вид `sent` по умолчанию и дату. `ConversationMessageStore.Create`
+управляет транзакцией READ COMMITTED:
 
 1. Блокирует строку переписки через `ConversationRepository.lockByID`
    (`SELECT ... FOR NO KEY UPDATE`).

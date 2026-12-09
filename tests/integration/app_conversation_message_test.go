@@ -85,7 +85,8 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 		if err := json.Unmarshal(data, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.ID <= 0 || got.ConversationID != tt.conversationID || got.SenderUserID != tt.senderID || got.Text != tt.text || got.CreatedAt.Before(before) || got.CreatedAt.After(time.Now().UTC()) {
+		if got.ID <= 0 || got.ConversationID != tt.conversationID || got.SenderUserID != tt.senderID ||
+			got.Kind != conversation.MessageKindSent || got.Text != tt.text || got.CreatedAt.Before(before) || got.CreatedAt.After(time.Now().UTC()) {
 			t.Fatalf("unexpected message: %+v", got)
 		}
 		assertConversationMessage(t, ctx, db, conversation.Message{ID: got.ID, ConversationID: got.ConversationID, SenderUserID: got.SenderUserID, Text: got.Text, CreatedAt: got.CreatedAt})

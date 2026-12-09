@@ -178,6 +178,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				   END AS title,
 			   last_message.id,
 			   last_message.sender_user_id,
+			   last_message.kind,
 			   last_message.text,
 			   last_message.created_at
 		FROM conversations c
@@ -189,7 +190,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			END
 			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
 			LEFT JOIN LATERAL (
-				SELECT cm.id, cm.sender_user_id, cm.text, cm.created_at
+				SELECT cm.id, cm.sender_user_id, cm.kind, cm.text, cm.created_at
 				FROM conversations_messages cm
 				WHERE cm.conversation_id = c.id
 				ORDER BY cm.id DESC
@@ -208,12 +209,12 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 	for rows.Next() {
 		var c conversation.ListItem
 		var messageID, senderUserID sql.NullInt64
-		var messageText sql.NullString
+		var messageKind, messageText sql.NullString
 		var messageCreatedAt sql.NullTime
 
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
-			&messageID, &senderUserID, &messageText, &messageCreatedAt,
+			&messageID, &senderUserID, &messageKind, &messageText, &messageCreatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
 		}
@@ -223,6 +224,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				ID:             messageID.Int64,
 				ConversationID: c.ID,
 				SenderUserID:   senderUserID.Int64,
+				Kind:           conversation.MessageKind(messageKind.String),
 				Text:           messageText.String,
 				CreatedAt:      messageCreatedAt.Time,
 			}

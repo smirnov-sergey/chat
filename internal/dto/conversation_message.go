@@ -24,11 +24,12 @@ func ToConversationMessagePageResponse(page *conversation.MessagePage) Conversat
 }
 
 type ConversationMessageResponse struct {
-	ID             int64     `json:"id"`
-	ConversationID int64     `json:"conversation_id"`
-	SenderUserID   int64     `json:"sender_user_id"`
-	Text           string    `json:"text"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID             int64                    `json:"id"`
+	ConversationID int64                    `json:"conversation_id"`
+	SenderUserID   int64                    `json:"sender_user_id"`
+	Kind           conversation.MessageKind `json:"kind"`
+	Text           string                   `json:"text"`
+	CreatedAt      time.Time                `json:"created_at"`
 }
 
 func ToConversationMessageResponse(message *conversation.Message) ConversationMessageResponse {
@@ -36,6 +37,7 @@ func ToConversationMessageResponse(message *conversation.Message) ConversationMe
 		ID:             message.ID,
 		ConversationID: message.ConversationID,
 		SenderUserID:   message.SenderUserID,
+		Kind:           message.Kind,
 		Text:           message.Text,
 		CreatedAt:      message.CreatedAt.UTC(),
 	}

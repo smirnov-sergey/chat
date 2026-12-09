@@ -11,7 +11,7 @@ import (
 
 func TestToConversationMessageResponse(t *testing.T) {
 	message := conversation.Message{
-		ID: 9, ConversationID: 7, SenderUserID: 42, Text: " Привет\n",
+		ID: 9, ConversationID: 7, SenderUserID: 42, Kind: conversation.MessageKindSent, Text: " Привет\n",
 		CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60)),
 	}
 	original := message
@@ -28,7 +28,7 @@ func TestToConversationMessageResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"id": "9", "conversation_id": "7", "sender_user_id": "42",
+		"id": "9", "conversation_id": "7", "sender_user_id": "42", "kind": `"sent"`,
 		"text": `" Привет\n"`, "created_at": `"2026-11-23T12:00:00.123456Z"`,
 	}
 	if len(fields) != len(want) {

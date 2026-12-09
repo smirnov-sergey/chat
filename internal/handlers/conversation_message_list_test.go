@@ -52,7 +52,10 @@ func TestConversationMessageHandlerList(t *testing.T) {
 						t.Fatal("incorrect cursor")
 					}
 				}
-				return &conversation.MessagePage{Messages: []conversation.Message{{ID: 100, ConversationID: 7, SenderUserID: 42, Text: "Привет", CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800))}}, NextCursor: &next}, nil
+				return &conversation.MessagePage{Messages: []conversation.Message{{
+					ID: 100, ConversationID: 7, SenderUserID: 42, Kind: conversation.MessageKindSent, Text: "Привет",
+					CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800)),
+				}}, NextCursor: &next}, nil
 			}}
 			req := conversationMessageListRequest(query + "&user_id=999").WithContext(ctx)
 			req.Header.Set("X-User-ID", "999")
@@ -72,7 +75,8 @@ func TestConversationMessageHandlerList(t *testing.T) {
 				t.Fatalf("unexpected page: %s", rec.Body.String())
 			}
 			message := body.Messages[0]
-			if len(message) != 5 || message["id"] != float64(100) || message["conversation_id"] != float64(7) || message["sender_user_id"] != float64(42) || message["text"] != "Привет" || message["created_at"] != "2026-11-23T12:00:00Z" {
+			if len(message) != 6 || message["id"] != float64(100) || message["conversation_id"] != float64(7) || message["sender_user_id"] != float64(42) ||
+				message["kind"] != "sent" || message["text"] != "Привет" || message["created_at"] != "2026-11-23T12:00:00Z" {
 				t.Fatalf("unexpected message: %v", message)
 			}
 		})

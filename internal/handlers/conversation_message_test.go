@@ -57,7 +57,7 @@ func TestConversationMessageHandlerCreate(t *testing.T) {
 		if gotCtx.Value(traceKey{}) != "trace" || conversationID != 7 || userID != 42 || gotText != text {
 			t.Fatal("service must receive request context, path ID, session user and unchanged text")
 		}
-		return &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 42, Text: text,
+		return &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 42, Kind: conversation.MessageKindSent, Text: text,
 			CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))}, nil
 	}}
 	req := conversationMessageRequest(string(body)).WithContext(ctx)
@@ -71,7 +71,8 @@ func TestConversationMessageHandlerCreate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 5 || got["id"] != float64(9) || got["conversation_id"] != float64(7) || got["sender_user_id"] != float64(42) || got["text"] != text || got["created_at"] != "2026-11-23T12:00:00Z" {
+	if len(got) != 6 || got["id"] != float64(9) || got["conversation_id"] != float64(7) || got["sender_user_id"] != float64(42) ||
+		got["kind"] != "sent" || got["text"] != text || got["created_at"] != "2026-11-23T12:00:00Z" {
 		t.Fatalf("unexpected response: %s", rec.Body.String())
 	}
 }
@@ -95,6 +96,7 @@ func TestConversationMessageHandlerInvalidRequests(t *testing.T) {
 		{"array", "7", "application/json", "[]", 400, "invalid request body"},
 		{"wrong text type", "7", "application/json", `{"text":42}`, 400, "invalid request body"},
 		{"forged sender", "7", "application/json", `{"text":"hi","sender_user_id":99}`, 400, "invalid request body"},
+		{"forged kind", "7", "application/json", `{"text":"hi","kind":"joined_by_link"}`, 400, "invalid request body"},
 		{"forged conversation", "7", "application/json", `{"text":"hi","conversation_id":99}`, 400, "invalid request body"},
 		{"multiple values", "7", "application/json", `{"text":"hi"}{}`, 400, "invalid request body"},
 		{"trailing garbage", "7", "application/json", `{"text":"hi"}x`, 400, "invalid request body"},
