@@ -180,7 +180,15 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.sender_user_id,
 			   last_message.kind,
 			   last_message.text,
-			   last_message.created_at
+			   last_message.created_at,
+			   c.type <> 'personal' AND EXISTS (
+				   SELECT 1
+				   FROM conversations_messages unread
+				   WHERE unread.conversation_id = c.id
+					 AND unread.id > COALESCE(m.last_read_message_id, 0)
+					 AND unread.sender_user_id <> m.user_id
+					 AND unread.kind = 'sent'
+			   ) AS has_unread
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
 			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
@@ -215,6 +223,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
 			&messageID, &senderUserID, &messageKind, &messageText, &messageCreatedAt,
+			&c.HasUnread,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
 		}

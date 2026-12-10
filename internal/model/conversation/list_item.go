@@ -9,4 +9,5 @@ type ListItem struct {
 	Title       string
 	CreatedAt   time.Time
 	LastMessage *Message
+	HasUnread   bool
 }

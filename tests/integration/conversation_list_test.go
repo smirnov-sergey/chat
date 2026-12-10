@@ -118,6 +118,81 @@ func TestConversationRepositoryListByUserErrors(t *testing.T) {
 	}
 }
 
+func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	readerID, otherID := ids[0], ids[1]
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, readerID, otherID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, readerID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", readerID, ids[1:], now)
+
+	repo := repository.NewConversationRepository(db)
+	messages := repository.NewConversationMessageRepository(db)
+	addMessage := func(conversationID, senderID int64, kind conversation.MessageKind) int64 {
+		t.Helper()
+		message := conversation.Message{
+			ConversationID: conversationID,
+			SenderUserID:   senderID,
+			Kind:           kind,
+			Text:           "Запись в истории",
+			CreatedAt:      now,
+		}
+		if err := messages.Create(ctx, &message); err != nil {
+			t.Fatal(err)
+		}
+		return message.ID
+	}
+	assertUnread := func(userID, conversationID int64, want bool) {
+		t.Helper()
+		list, err := repo.ListByUser(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range list {
+			if item.ID == conversationID {
+				if item.HasUnread != want {
+					t.Fatalf("user %d, chat %d: has_unread = %t, want %t", userID, conversationID, item.HasUnread, want)
+				}
+				return
+			}
+		}
+		t.Fatalf("chat %d missing from user %d's list", conversationID, userID)
+	}
+
+	assertUnread(readerID, direct.ID, false)
+	incomingID := addMessage(direct.ID, otherID, conversation.MessageKindSent)
+	assertUnread(readerID, direct.ID, true)
+	assertUnread(otherID, direct.ID, false)
+	addMessage(direct.ID, readerID, conversation.MessageKindSent)
+	assertUnread(readerID, direct.ID, true)
+
+	if _, err := db.ExecContext(ctx, `
+		UPDATE conversations_members SET last_read_message_id = $3 WHERE conversation_id = $1 AND user_id = $2`,
+		direct.ID, readerID, incomingID); err != nil {
+		t.Fatal(err)
+	}
+	assertUnread(readerID, direct.ID, false)
+	assertUnread(otherID, direct.ID, true)
+	addMessage(direct.ID, otherID, conversation.MessageKindSent)
+	assertUnread(readerID, direct.ID, true)
+
+	addMessage(group.ID, otherID, conversation.MessageKindJoinedByLink)
+	assertUnread(readerID, group.ID, false)
+	addMessage(group.ID, otherID, conversation.MessageKindSent)
+	addMessage(group.ID, ids[2], conversation.MessageKindJoinedByLink)
+	assertUnread(readerID, group.ID, true)
+	addMessage(personal.ID, readerID, conversation.MessageKindSent)
+	assertUnread(readerID, personal.ID, false)
+}
+
 func TestConversationRepositoryListTitles(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
