@@ -79,7 +79,10 @@ func TestConversationsGroupMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := conversation.Message{ConversationID: direct.ID, SenderUserID: userIDs[0], Text: "Привет!", CreatedAt: now}
-	if err := repository.NewConversationMessageRepository(db).Create(ctx, &message); err != nil {
+	if err := db.QueryRowContext(ctx, `
+		INSERT INTO conversations_messages (conversation_id, sender_user_id, text, created_at)
+		VALUES ($1, $2, $3, $4) RETURNING id`,
+		message.ConversationID, message.SenderUserID, message.Text, message.CreatedAt).Scan(&message.ID); err != nil {
 		t.Fatal(err)
 	}
 	applyMigration("00008_create_conversations_group.sql")
@@ -145,14 +148,18 @@ func TestConversationsGroupMigration(t *testing.T) {
 	}
 	assertConversationDirect(t, ctx, db, direct, userIDs[0], userIDs[1])
 	assertConversationPersonal(t, ctx, db, personal, userIDs[0])
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, direct.ID, nil)
-	if err != nil {
+	var storedMessage conversation.Message
+	var messageCount int
+	if err := db.QueryRowContext(ctx, `
+		SELECT id, conversation_id, sender_user_id, text, created_at, count(*) OVER ()
+		FROM conversations_messages WHERE conversation_id = $1`, direct.ID).
+		Scan(&storedMessage.ID, &storedMessage.ConversationID, &storedMessage.SenderUserID,
+			&storedMessage.Text, &storedMessage.CreatedAt, &messageCount); err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Messages) != 1 {
-		t.Fatalf("messages = %+v, want preserved message %+v", page.Messages, message)
+	if messageCount != 1 {
+		t.Fatalf("message count = %d, want 1", messageCount)
 	}
-	storedMessage := page.Messages[0]
 	if storedMessage.ID != message.ID || storedMessage.ConversationID != message.ConversationID ||
 		storedMessage.SenderUserID != message.SenderUserID || storedMessage.Text != message.Text ||
 		!storedMessage.CreatedAt.Equal(message.CreatedAt) {
