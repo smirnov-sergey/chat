@@ -1834,7 +1834,7 @@ paths:
       operationId: listUserConversations
       description: |
         Возвращает все переписки текущего пользователя, определённого по сессии.
-        Каждый элемент содержит id, type, title, created_at и last_message.
+        Каждый элемент содержит id, type, title, created_at, last_message и has_unread.
         title — «Избранное» для personal, текущее имя собеседника для direct
         и текущее название группы для group. Владелец и состав группы не включаются.
         last_message содержит последнее сообщение в том же формате, что и история,
@@ -2248,6 +2248,7 @@ components:
         - title
         - created_at
         - last_message
+        - has_unread
       properties:
         id:
           type: integer
@@ -2271,6 +2272,14 @@ components:
           oneOf:
             - $ref: '#/components/schemas/ConversationMessageResponse'
             - type: 'null'
+        has_unread:
+          type: boolean
+          description: >-
+            true, если после отметки прочтения текущего пользователя есть хотя бы одно
+            сообщение вида sent от другого участника. До первого подтверждения учитывается
+            вся история. Свои сообщения и системные записи не учитываются. Для personal
+            значение всегда false.
+          example: true
     UserRegistrationRequest:
       type: object
       additionalProperties: false
