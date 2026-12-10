@@ -4,9 +4,11 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"chat/internal/model/conversation"
 	"chat/internal/repository"
 )
 
@@ -27,6 +29,15 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID); err != nil || !advanced {
+		t.Fatalf("first advance = (%t, %v), want (true, nil)", advanced, err)
+	}
+	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID); err != nil || advanced {
+		t.Fatalf("repeated advance = (%t, %v), want (false, nil)", advanced, err)
+	}
+	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[2], newer.ID); advanced || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("advance for nonmember = (%t, %v), want (false, not found)", advanced, err)
+	}
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -40,18 +51,23 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 		direct.ID, ids[1], newer.ID).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
+	type result struct {
+		advanced bool
+		err      error
+	}
+	done := make(chan result, 1)
 	go func() {
-		done <- store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID)
+		advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID)
+		done <- result{advanced: advanced, err: err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	case got := <-done:
+		if got.advanced || got.err != nil {
+			t.Fatalf("delayed advance = (%t, %v), want (false, nil)", got.advanced, got.err)
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())

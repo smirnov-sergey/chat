@@ -66,9 +66,15 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 }
 
 func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error {
+	_, err := store.AdvanceReadMarkerWithResult(ctx, conversationID, currentUserID, messageID)
+	return err
+}
+
+// AdvanceReadMarkerWithResult сообщает, продвинулась ли отметка после фиксации транзакции.
+func (store *ConversationMessageStore) AdvanceReadMarkerWithResult(ctx context.Context, conversationID, currentUserID, messageID int64) (bool, error) {
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return fmt.Errorf("begin read marker transaction: %w", err)
+		return false, fmt.Errorf("begin read marker transaction: %w", err)
 	}
 	defer tx.Rollback()
 
@@ -84,15 +90,15 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 			FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return conversation.ErrNotFound
+		return false, conversation.ErrNotFound
 	}
 
 	if err != nil {
-		return fmt.Errorf("lock conversation read marker: %w", err)
+		return false, fmt.Errorf("lock conversation read marker: %w", err)
 	}
 
 	if lastReadID.Valid && lastReadID.Int64 >= messageID {
-		return nil
+		return false, nil
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -100,12 +106,12 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 		SET last_read_message_id = $3
 		WHERE conversation_id = $1
 		  AND user_id = $2`, conversationID, currentUserID, messageID); err != nil {
-		return fmt.Errorf("advance conversation read marker: %w", err)
+		return false, fmt.Errorf("advance conversation read marker: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit read marker: %w", err)
+		return false, fmt.Errorf("commit read marker: %w", err)
 	}
 
-	return nil
+	return true, nil
 }
