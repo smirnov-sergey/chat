@@ -220,7 +220,7 @@ HTTP-контракт — в `openapi.yaml`.
 | Таблица | Поля и ограничения |
 | --- | --- |
 | `conversations` | `id` — PK; `type` — тип переписки; `created_at` — дата создания |
-| `conversations_members` | `conversation_id` — FK на переписку; `user_id` — FK на пользователя; составной PK `(conversation_id, user_id)` |
+| `conversations_members` | `conversation_id` — FK на переписку; `user_id` — FK на пользователя; составной PK `(conversation_id, user_id)`; `last_read_message_id` — необязательная отметка чтения, связанная с записью этой переписки составным FK |
 | `conversations_direct` | `conversation_id` — PK и FK на переписку; `low_user_id`, `high_user_id` — FK на пользователей; CHECK `low_user_id < high_user_id`; UNIQUE `(low_user_id, high_user_id)` |
 | `conversations_personal` | `conversation_id` — PK и FK на переписку; `user_id` — NOT NULL, UNIQUE и FK на владельца |
 | `conversations_group` | `conversation_id` — PK и FK на переписку; `name` и `owner_user_id` — NOT NULL; составной FK `(conversation_id, owner_user_id)` на участие владельца; `invite_token_hash` — необязательный уникальный SHA-256-хеш |
@@ -314,6 +314,8 @@ service получает существующую переписку отдел�
 в самом SQL-запросе. Отсутствующая и недоступная переписки дают `ErrNotFound`.
 Список возвращается целиком, без лимита и курсора. `LEFT JOIN LATERAL` берёт
 последнее сообщение каждой переписки по индексу `(conversation_id, id)`.
+Для `has_unread` отдельный `EXISTS` ищет входящее после отметки текущего
+участника. Для этой проверки доступен тот же индекс.
 Сортировка использует время этого сообщения, для пустой переписки — её дату создания.
 При одинаковом времени используется ID переписки по убыванию.
 Для групп поле `title` содержит название из `conversations_group`.
@@ -392,6 +394,9 @@ ID последнего возвращённого сообщения.
 
 После фиксации сообщения `ConversationMessageService.Create` вызывает `Notify`
 для подписчиков переписки и `NotifyLists` для подписчиков списков её участников.
+После продвижения отметки `ConversationMessageService.AdvanceReadMarker`
+вызывает `NotifyLists` с ID текущего пользователя. Повторные и запоздавшие
+подтверждения возвращаются без сигнала.
 
 `ConversationService` вызывает `NotifyLists` после фиксации изменения состава
 списка. При создании переписки получатели — все её участники. При принятии
