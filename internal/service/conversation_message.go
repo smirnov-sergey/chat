@@ -19,6 +19,7 @@ type ConversationMessageRepository interface {
 
 type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, []int64, error)
+	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error
 }
 
 type ConversationMessageNotifier interface {
@@ -114,4 +115,20 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 	s.notifier.NotifyLists(userIDs)
 
 	return message, nil
+}
+
+func (s *ConversationMessageService) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || messageID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	if err := s.store.AdvanceReadMarker(ctx, conversationID, currentUserID, messageID); err != nil {
+		return fmt.Errorf("mark conversation read: %w", err)
+	}
+
+	return nil
 }

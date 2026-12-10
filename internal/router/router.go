@@ -56,6 +56,7 @@ func routesConversations(mux *http.ServeMux, conversationHandler *handlers.Conve
 func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *handlers.ConversationMessageHandler) {
 	mux.HandleFunc("POST /conversations/{id}/messages", conversationMessageHandler.Create)
 	mux.HandleFunc("GET /conversations/{id}/messages", conversationMessageHandler.List)
+	mux.HandleFunc("PUT /conversations/{id}/messages/read-marker", conversationMessageHandler.AdvanceReadMarker)
 }
 
 func routesConversationEvents(mux *http.ServeMux, conversationEventsHandler *handlers.ConversationEventsHandler) {

@@ -1392,6 +1392,75 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/messages/read-marker:
+    put:
+      summary: Отметка чтения переписки
+      operationId: advanceConversationReadMarker
+      description: |
+        Подтверждает чтение истории по указанную запись включительно. Участник
+        определяется по сессии, запись должна принадлежать этой переписке.
+        Отметка может двигаться только вперёд. Повторный запрос с той же или
+        более ранней записью возвращает 204. Размер тела ограничен 4 КиБ.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationReadMarkerRequest'
+      responses:
+        '204':
+          description: Отметка достигла указанной записи или уже находится дальше. Тело ответа отсутствует.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+        '400':
+          description: Некорректный ID переписки или тело запроса.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Переписка недоступна или в ней нет указанной записи.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: Тело запроса превышает 4 КиБ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Требуется Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
@@ -1966,6 +2035,18 @@ components:
           format: date-time
           description: Дата создания приглашения в UTC.
           example: '2026-12-09T12:00:00Z'
+    ConversationReadMarkerRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - message_id
+      properties:
+        message_id:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+          example: 42
     ConversationMessagePageResponse:
       type: object
       additionalProperties: false

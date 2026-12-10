@@ -66,6 +66,7 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages").Scan(&initialCount); err != nil {
 		t.Fatal(err)
 	}
+	messageIDs := make(map[int64][]int64)
 	for _, tt := range []struct {
 		conversationID, senderID int64
 		cookie                   *http.Cookie
@@ -90,6 +91,7 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 			t.Fatalf("unexpected message: %+v", got)
 		}
 		assertConversationMessage(t, ctx, db, conversation.Message{ID: got.ID, ConversationID: got.ConversationID, SenderUserID: got.SenderUserID, Text: got.Text, CreatedAt: got.CreatedAt})
+		messageIDs[got.ConversationID] = append(messageIDs[got.ConversationID], got.ID)
 	}
 	foreign := request(personal.ID, `{"text":"forbidden"}`, secondCookie, false, 404)
 	missing := request(9223372036854775807, `{"text":"missing"}`, secondCookie, false, 404)
@@ -109,6 +111,42 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 	if finalCount != initialCount+3 {
 		t.Fatalf("message count = %d, want %d; rejected requests must not insert messages", finalCount, initialCount+3)
 	}
+	t.Run("mark read", func(t *testing.T) {
+		setMarker := func(conversationID, messageID int64, cookie *http.Cookie, status int) []byte {
+			t.Helper()
+			path := baseURL + "/conversations/" + strconv.FormatInt(conversationID, 10) + "/messages/read-marker"
+			body := `{"message_id":` + strconv.FormatInt(messageID, 10) + `}`
+			req, err := http.NewRequestWithContext(ctx, http.MethodPut, path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(cookie)
+			_, data := doAppRequest(t, client, req, status)
+			return data
+		}
+		older, newer := messageIDs[direct.ID][0], messageIDs[direct.ID][1]
+		foreign := setMarker(direct.ID, messageIDs[personal.ID][0], firstCookie, http.StatusNotFound)
+		missing := setMarker(direct.ID, 9223372036854775807, firstCookie, http.StatusNotFound)
+		nonmember := setMarker(personal.ID, messageIDs[personal.ID][0], secondCookie, http.StatusNotFound)
+		if string(foreign) != string(missing) || string(missing) != string(nonmember) {
+			t.Fatal("foreign message, missing message and nonmember must produce the same response")
+		}
+		for _, id := range []int64{newer, newer, older} {
+			setMarker(direct.ID, id, firstCookie, http.StatusNoContent)
+		}
+		const readMarker = `SELECT last_read_message_id FROM conversations_members WHERE conversation_id = $1 AND user_id = $2`
+		var firstMarker, secondMarker sql.NullInt64
+		if err := db.QueryRowContext(ctx, readMarker, direct.ID, first.ID).Scan(&firstMarker); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRowContext(ctx, readMarker, direct.ID, second.ID).Scan(&secondMarker); err != nil {
+			t.Fatal(err)
+		}
+		if !firstMarker.Valid || firstMarker.Int64 != newer || secondMarker.Valid {
+			t.Fatalf("markers = (%+v, %+v), want (%d, NULL)", firstMarker, secondMarker, newer)
+		}
+	})
 	t.Run("history", func(t *testing.T) {
 		testAppConversationMessageHistory(t, ctx, db, client, baseURL, direct.ID, personal.ID, firstCookie, secondCookie)
 	})

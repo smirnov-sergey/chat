@@ -12,11 +12,13 @@ import (
 )
 
 const maxConversationMessageBodyBytes = 64 << 10
+const maxConversationReadMarkerBodyBytes = 4 << 10
 
 type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
+	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error
 }
 
 type ConversationMessageHandler struct {
@@ -60,6 +62,41 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 	}
 
 	writeJSON(w, http.StatusCreated, dto.ToConversationMessageResponse(message))
+}
+
+func (h *ConversationMessageHandler) AdvanceReadMarker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	var request dto.ConversationReadMarkerRequest
+	if err := decodeJSONRequest(w, r, maxConversationReadMarkerBodyBytes, &request); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if request.MessageID <= 0 {
+		handleError(w, errInvalidRequestBody)
+		return
+	}
+
+	if err := h.conversationMessageService.AdvanceReadMarker(ctx, conversationID, currentUserID, request.MessageID); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request) {

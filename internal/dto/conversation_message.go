@@ -10,6 +10,10 @@ type ConversationMessageRequest struct {
 	Text string `json:"text"`
 }
 
+type ConversationReadMarkerRequest struct {
+	MessageID int64 `json:"message_id"`
+}
+
 type ConversationMessagePageResponse struct {
 	Messages   []ConversationMessageResponse `json:"messages"`
 	NextCursor *int64                        `json:"next_cursor"`

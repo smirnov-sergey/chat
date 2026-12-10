@@ -28,6 +28,10 @@ func (fake fakeConversationMessageService) Create(ctx context.Context, conversat
 	return fake.create(ctx, conversationID, userID, text)
 }
 
+func (fakeConversationMessageService) AdvanceReadMarker(context.Context, int64, int64, int64) error {
+	panic("unexpected AdvanceReadMarker call")
+}
+
 var _ handlers.ConversationMessageService = (*service.ConversationMessageService)(nil)
 
 func conversationMessageHandler(s handlers.ConversationMessageService) http.Handler {

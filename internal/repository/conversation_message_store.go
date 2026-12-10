@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -62,4 +63,49 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	return message, userIDs, nil
+}
+
+func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error {
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return fmt.Errorf("begin read marker transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	var lastReadID sql.NullInt64
+
+	err = tx.QueryRowContext(ctx, `
+		SELECT m.last_read_message_id
+		FROM conversations_members m
+				 JOIN conversations_messages cm ON cm.conversation_id = m.conversation_id
+		  AND cm.id = $3
+		WHERE m.conversation_id = $1
+		  AND m.user_id = $2
+			FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return conversation.ErrNotFound
+	}
+
+	if err != nil {
+		return fmt.Errorf("lock conversation read marker: %w", err)
+	}
+
+	if lastReadID.Valid && lastReadID.Int64 >= messageID {
+		return nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE conversations_members
+		SET last_read_message_id = $3
+		WHERE conversation_id = $1
+		  AND user_id = $2`, conversationID, currentUserID, messageID); err != nil {
+		return fmt.Errorf("advance conversation read marker: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit read marker: %w", err)
+	}
+
+	return nil
 }

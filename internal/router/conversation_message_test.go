@@ -14,8 +14,9 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create func(context.Context, int64, int64, string) (*conversation.Message, error)
-	list   func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	create            func(context.Context, int64, int64, string) (*conversation.Message, error)
+	list              func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	advanceReadMarker func(context.Context, int64, int64, int64) error
 }
 
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, error) {
@@ -78,4 +79,63 @@ func (fake fakeConversationMessageService) List(ctx context.Context, conversatio
 
 func (fakeConversationMessageService) ListAfter(context.Context, int64, int64, int64) (*conversation.MessagePage, error) {
 	panic("unexpected ListAfter call")
+}
+
+func (fake fakeConversationMessageService) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) error {
+	return fake.advanceReadMarker(ctx, conversationID, userID, messageID)
+}
+
+func TestConversationReadMarkerRoute(t *testing.T) {
+	const validBody = `{"message_id":50}`
+	for _, tt := range []struct {
+		name, id, cookie, mediaType, body string
+		crossOrigin, call                 bool
+		serviceErr                        error
+		status                            int
+	}{
+		{"success", "7", "valid", "application/json", validBody, false, true, nil, 204},
+		{"inaccessible target", "7", "valid", "application/json", validBody, false, true, conversation.ErrNotFound, 404},
+		{"missing session", "7", "", "application/json", validBody, false, false, nil, 401},
+		{"cross origin", "7", "valid", "application/json", validBody, true, false, nil, 403},
+		{"invalid conversation ID", "0", "valid", "application/json", validBody, false, false, nil, 400},
+		{"missing message ID", "7", "valid", "application/json", `{}`, false, false, nil, 400},
+		{"null message ID", "7", "valid", "application/json", `{"message_id":null}`, false, false, nil, 400},
+		{"negative message ID", "7", "valid", "application/json", `{"message_id":-1}`, false, false, nil, 400},
+		{"forged user ID", "7", "valid", "application/json", `{"message_id":50,"user_id":999}`, false, false, nil, 400},
+		{"wrong media type", "7", "valid", "text/plain", validBody, false, false, nil, 415},
+		{"body too large", "7", "valid", "application/json", validBody + strings.Repeat(" ", 4096), false, false, nil, 413},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			called := false
+			messages := fakeConversationMessageService{advanceReadMarker: func(_ context.Context, conversationID, userID, messageID int64) error {
+				called = true
+				if conversationID != 7 || userID != 42 || messageID != 50 {
+					t.Fatal("route must use path conversation, session user and body message")
+				}
+				return tt.serviceErr
+			}}
+			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
+				return &session.Session{UserID: 42}, nil
+			})
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil)
+			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
+			req := httptest.NewRequest(http.MethodPut, "/conversations/"+tt.id+"/messages/read-marker?user_id=999", strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", tt.mediaType)
+			if tt.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: "chat_session", Value: tt.cookie})
+			}
+			if tt.crossOrigin {
+				req.Header.Set("Origin", "https://other.example")
+				req.Header.Set("Sec-Fetch-Site", "cross-site")
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.status || called != tt.call {
+				t.Fatalf("status=%d called=%t, want %d/%t; body=%s", rec.Code, called, tt.status, tt.call, rec.Body.String())
+			}
+			if tt.status == 204 && (rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "") {
+				t.Fatal("204 must have an empty body, no-store and no new cookie")
+			}
+		})
+	}
 }
