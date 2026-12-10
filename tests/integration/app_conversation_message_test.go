@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +18,7 @@ import (
 	"chat/internal/repository"
 )
 
-func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, client *http.Client, baseURL string, firstCookie, secondCookie *http.Cookie) {
+func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, client *http.Client, baseURL string, firstCookie, secondCookie, alternateCookie *http.Cookie) {
 	t.Helper()
 	users := repository.NewUserRepository(db)
 	first, err := users.GetByUsername(ctx, "ivan")
@@ -132,9 +133,32 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 		if string(foreign) != string(missing) || string(missing) != string(nonmember) {
 			t.Fatal("foreign message, missing message and nonmember must produce the same response")
 		}
-		for _, id := range []int64{newer, newer, older} {
-			setMarker(direct.ID, id, firstCookie, http.StatusNoContent)
+
+		assertUnread := func(cookie *http.Cookie, want bool) {
+			t.Helper()
+			list := readAppConversationList(t, ctx, client, baseURL, cookie)
+			index := slices.IndexFunc(list, func(item dto.ConversationListItemResponse) bool { return item.ID == direct.ID })
+			if index < 0 || list[index].HasUnread != want {
+				t.Fatalf("list = %+v, want conversation %d with has_unread = %t", list, direct.ID, want)
+			}
 		}
+		assertUnread(firstCookie, true)
+		assertUnread(alternateCookie, true)
+		assertUnread(secondCookie, true)
+
+		eventClient := &http.Client{Transport: client.Transport, Timeout: 5 * time.Second}
+		eventsURL := baseURL + "/conversations/events"
+		firstStream := openConversationEventStream(t, ctx, eventClient, eventsURL, firstCookie)
+		alternateStream := openConversationEventStream(t, ctx, eventClient, eventsURL, alternateCookie)
+		setMarker(direct.ID, newer, firstCookie, http.StatusNoContent)
+		assertEventFrame(t, firstStream, conversationsChangedFrame)
+		assertEventFrame(t, alternateStream, conversationsChangedFrame)
+		assertUnread(firstCookie, false)
+		assertUnread(alternateCookie, false)
+		assertUnread(secondCookie, true)
+
+		setMarker(direct.ID, newer, alternateCookie, http.StatusNoContent)
+		setMarker(direct.ID, older, alternateCookie, http.StatusNoContent)
 		const readMarker = `SELECT last_read_message_id FROM conversations_members WHERE conversation_id = $1 AND user_id = $2`
 		var firstMarker, secondMarker sql.NullInt64
 		if err := db.QueryRowContext(ctx, readMarker, direct.ID, first.ID).Scan(&firstMarker); err != nil {

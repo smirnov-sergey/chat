@@ -203,6 +203,12 @@ func TestAppRunAuthentication(t *testing.T) {
 	if len(otherCookies) != 1 {
 		t.Fatal("second registration must create a session")
 	}
+	const login = `{"username":"ivan","password":"long personal password"}`
+	secondLogin, _ := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
+	secondSessionCookies := secondLogin.Cookies()
+	if len(secondSessionCookies) != 1 || secondSessionCookies[0].Value == cookies[0].Value {
+		t.Fatal("login must create a separate session")
+	}
 	t.Run("direct conversation", func(t *testing.T) {
 		testAppConversationDirect(t, ctx, db, client, baseURL, cookies[0], otherCookies[0])
 	})
@@ -210,7 +216,7 @@ func TestAppRunAuthentication(t *testing.T) {
 		testAppConversationPersonal(t, ctx, db, client, baseURL, cookies[0], otherCookies[0])
 	})
 	t.Run("conversation messages", func(t *testing.T) {
-		testAppConversationMessages(t, ctx, db, client, baseURL, cookies[0], otherCookies[0])
+		testAppConversationMessages(t, ctx, db, client, baseURL, cookies[0], otherCookies[0], secondSessionCookies[0])
 	})
 	t.Run("group conversation", func(t *testing.T) {
 		testAppConversationGroup(t, ctx, db, client, baseURL, cookies[0], otherCookies[0])
@@ -377,12 +383,6 @@ func TestAppRunAuthentication(t *testing.T) {
 	var personal dto.ConversationResponse
 	if err := json.Unmarshal(personalData, &personal); err != nil {
 		t.Fatal(err)
-	}
-	const login = `{"username":"ivan","password":"long personal password"}`
-	secondLogin, _ := request(http.MethodPost, "/auth/login", login, nil, false, http.StatusOK)
-	secondSessionCookies := secondLogin.Cookies()
-	if len(secondSessionCookies) != 1 || secondSessionCookies[0].Value == cookies[0].Value {
-		t.Fatal("login must create a separate session")
 	}
 	testAppConversationStreamsAfterLogout(t, ctx, client, baseURL, personal.ID, cookies[0], secondSessionCookies[0])
 	request(http.MethodPost, "/conversations/personal", "", cookies[0], false, http.StatusUnauthorized)
