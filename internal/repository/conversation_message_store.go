@@ -65,13 +65,8 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	return message, userIDs, nil
 }
 
-func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error {
-	_, err := store.AdvanceReadMarkerWithResult(ctx, conversationID, currentUserID, messageID)
-	return err
-}
-
-// AdvanceReadMarkerWithResult сообщает, продвинулась ли отметка после фиксации транзакции.
-func (store *ConversationMessageStore) AdvanceReadMarkerWithResult(ctx context.Context, conversationID, currentUserID, messageID int64) (bool, error) {
+// AdvanceReadMarker сообщает, продвинулась ли отметка после фиксации транзакции.
+func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) (bool, error) {
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, fmt.Errorf("begin read marker transaction: %w", err)

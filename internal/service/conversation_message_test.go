@@ -29,14 +29,14 @@ func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, con
 
 type fakeConversationMessageStore struct {
 	create            func(context.Context, int64, int64, string) (*conversation.Message, []int64, error)
-	advanceReadMarker func(context.Context, int64, int64, int64) error
+	advanceReadMarker func(context.Context, int64, int64, int64) (bool, error)
 }
 
 func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, []int64, error) {
 	return fake.create(ctx, conversationID, userID, text)
 }
 
-func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) error {
+func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) (bool, error) {
 	return fake.advanceReadMarker(ctx, conversationID, userID, messageID)
 }
 
@@ -141,21 +141,52 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 }
 
 func TestConversationMessageServiceAdvanceReadMarker(t *testing.T) {
-	ctx := t.Context()
-	for _, want := range []error{nil, conversation.ErrNotFound, errors.New("database unavailable")} {
-		called := false
-		store := fakeConversationMessageStore{advanceReadMarker: func(gotCtx context.Context, conversationID, userID, messageID int64) error {
-			called = true
-			if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 {
-				t.Fatal("store must receive the request context and all IDs")
+	for _, tt := range []struct {
+		name       string
+		advanced   bool
+		storeError error
+	}{
+		{"advanced", true, nil},
+		{"unchanged", false, nil},
+		{"not found", false, conversation.ErrNotFound},
+		{"store failure", true, errors.New("database unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			var subscriptions events.Subscriptions
+			first, unsubscribe := subscriptions.SubscribeList(42, []byte("first"))
+			defer unsubscribe()
+			second, unsubscribe := subscriptions.SubscribeList(42, []byte("second"))
+			defer unsubscribe()
+			other, unsubscribe := subscriptions.SubscribeList(43, []byte("other"))
+			defer unsubscribe()
+			history, unsubscribe := subscriptions.Subscribe(7, 42, []byte("first"))
+			defer unsubscribe()
+			called := false
+			store := fakeConversationMessageStore{advanceReadMarker: func(gotCtx context.Context, conversationID, userID, messageID int64) (bool, error) {
+				called = true
+				if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 {
+					t.Fatal("store must receive the request context and all IDs")
+				}
+				if len(first) != 0 || len(second) != 0 || len(other) != 0 || len(history) != 0 {
+					t.Fatal("notification queued before the store returned")
+				}
+				return tt.advanced, tt.storeError
+			}}
+			s := service.NewConversationMessageService(nil, nil, store, &subscriptions)
+			if err := s.AdvanceReadMarker(ctx, 7, 42, 50); !called || !errors.Is(err, tt.storeError) {
+				t.Fatalf("mark read error = %v, store called = %t, want %v and true", err, called, tt.storeError)
 			}
-			return want
-		}}
-		s := service.NewConversationMessageService(nil, nil, store, nil)
-		if err := s.AdvanceReadMarker(ctx, 7, 42, 50); !called || !errors.Is(err, want) {
-			t.Fatalf("mark read error = %v, store called = %t, want %v and true", err, called, want)
-		}
+			wantSignals := tt.advanced && tt.storeError == nil
+			if (len(first) > 0) != wantSignals || (len(second) > 0) != wantSignals || len(other) != 0 || len(history) != 0 {
+				t.Fatalf("signals = (%d, %d, %d, %d), want own list signals: %t", len(first), len(second), len(other), len(history), wantSignals)
+			}
+		})
 	}
+}
+
+func TestConversationMessageServiceAdvanceReadMarkerInvalidInput(t *testing.T) {
+	ctx := t.Context()
 	s := service.NewConversationMessageService(nil, nil, nil, nil)
 	if err := s.AdvanceReadMarker(ctx, 7, 42, 0); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("invalid message ID error = %v, want not found", err)

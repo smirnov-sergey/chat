@@ -29,13 +29,13 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID); err != nil || !advanced {
+	if advanced, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || !advanced {
 		t.Fatalf("first advance = (%t, %v), want (true, nil)", advanced, err)
 	}
-	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID); err != nil || advanced {
+	if advanced, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || advanced {
 		t.Fatalf("repeated advance = (%t, %v), want (false, nil)", advanced, err)
 	}
-	if advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[2], newer.ID); advanced || !errors.Is(err, conversation.ErrNotFound) {
+	if advanced, err := store.AdvanceReadMarker(ctx, direct.ID, ids[2], newer.ID); advanced || !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("advance for nonmember = (%t, %v), want (false, not found)", advanced, err)
 	}
 
@@ -57,7 +57,7 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		advanced, err := store.AdvanceReadMarkerWithResult(ctx, direct.ID, ids[1], older.ID)
+		advanced, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID)
 		done <- result{advanced: advanced, err: err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)
