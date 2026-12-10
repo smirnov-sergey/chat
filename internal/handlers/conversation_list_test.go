@@ -29,6 +29,7 @@ func TestConversationHandlerListByUser(t *testing.T) {
 			{
 				ID: 7, Type: conversation.TypeDirect, Title: "Анна", CreatedAt: createdAt,
 				LastMessage: &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 43, Text: "Привет!", CreatedAt: createdAt.Add(time.Minute)},
+				HasUnread:   true,
 			},
 			{ID: 3, Type: conversation.TypePersonal, Title: "Избранное", CreatedAt: createdAt.Add(-time.Hour)},
 			{ID: 2, Type: conversation.TypeGroup, Title: "Семья", CreatedAt: createdAt.Add(-2 * time.Hour)},
@@ -72,8 +73,8 @@ func TestConversationHandlerListByUser(t *testing.T) {
 				if err := json.Unmarshal(body[i]["title"], &title); err != nil {
 					t.Fatal(err)
 				}
-				if len(body[i]) != 5 || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
-					string(body[i]["created_at"]) != `"`+c.CreatedAt.UTC().Format(time.RFC3339Nano)+`"` {
+				if len(body[i]) != 6 || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
+					string(body[i]["created_at"]) != `"`+c.CreatedAt.UTC().Format(time.RFC3339Nano)+`"` || string(body[i]["has_unread"]) != fmt.Sprint(c.HasUnread) {
 					t.Fatalf("unexpected item %d: %s", i, rec.Body.String())
 				}
 				lastMessage := body[i]["last_message"]

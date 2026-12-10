@@ -71,6 +71,7 @@ type ConversationListItemResponse struct {
 	Title       string                       `json:"title"`
 	CreatedAt   time.Time                    `json:"created_at"`
 	LastMessage *ConversationMessageResponse `json:"last_message"`
+	HasUnread   bool                         `json:"has_unread"`
 }
 
 func ToConversationListItemResponse(item conversation.ListItem) ConversationListItemResponse {
@@ -79,6 +80,7 @@ func ToConversationListItemResponse(item conversation.ListItem) ConversationList
 		Type:      item.Type,
 		Title:     item.Title,
 		CreatedAt: item.CreatedAt.UTC(),
+		HasUnread: item.HasUnread,
 	}
 
 	if item.LastMessage != nil {

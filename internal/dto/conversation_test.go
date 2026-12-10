@@ -2,6 +2,7 @@ package dto_test
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 
@@ -48,15 +49,19 @@ func TestToConversationResponse(t *testing.T) {
 
 func TestToConversationListItemResponse(t *testing.T) {
 	for _, tt := range []struct {
-		kind  conversation.Type
-		title string
+		kind      conversation.Type
+		title     string
+		hasUnread bool
 	}{
-		{conversation.TypeDirect, "Анна"},
-		{conversation.TypePersonal, "Избранное"},
-		{conversation.TypeGroup, "Семья"},
+		{conversation.TypeDirect, "Анна", true},
+		{conversation.TypePersonal, "Избранное", false},
+		{conversation.TypeGroup, "Семья", false},
 	} {
 		t.Run(string(tt.kind), func(t *testing.T) {
-			item := conversation.ListItem{ID: 7, Type: tt.kind, Title: tt.title, CreatedAt: time.Date(2026, 11, 24, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800))}
+			item := conversation.ListItem{
+				ID: 7, Type: tt.kind, Title: tt.title, HasUnread: tt.hasUnread,
+				CreatedAt: time.Date(2026, 11, 24, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800)),
+			}
 			before := item
 			response := dto.ToConversationListItemResponse(item)
 			data, err := json.Marshal(response)
@@ -71,8 +76,9 @@ func TestToConversationListItemResponse(t *testing.T) {
 			if err := json.Unmarshal(fields["title"], &title); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 5 || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" ||
-				string(fields["created_at"]) != `"2026-11-24T12:00:00Z"` || string(fields["last_message"]) != "null" {
+			if len(fields) != 6 || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" ||
+				string(fields["created_at"]) != `"2026-11-24T12:00:00Z"` || string(fields["last_message"]) != "null" ||
+				string(fields["has_unread"]) != strconv.FormatBool(tt.hasUnread) {
 				t.Fatalf("unexpected list item: %s", data)
 			}
 			if item != before || response.CreatedAt.Location() != time.UTC {
