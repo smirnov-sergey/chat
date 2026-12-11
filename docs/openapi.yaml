@@ -1831,6 +1831,91 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/group:
+    get:
+      summary: Получение данных группы
+      operationId: getConversationGroupByID
+      description: Возвращает название, владельца и общие поля переписки участнику группы.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      responses:
+        '200':
+          $ref: '#/components/responses/ConversationGroupDetails'
+        '400':
+          $ref: '#/components/responses/GroupInviteInvalidID'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          $ref: '#/components/responses/GroupInviteNotFound'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
+  /conversations/{id}/group/name:
+    patch:
+      summary: Переименование группы
+      operationId: renameConversationGroup
+      description: |
+        Владелец группы меняет её название. Повтор с тем же названием после
+        обрезки внешних пробелов возвращает текущие данные группы.
+        После фиксации изменения участники получают `conversations_changed`
+        для обновления названия в списке переписок.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      requestBody:
+        required: true
+        description: Один JSON-объект объёмом до 4096 байт.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationGroupRenameRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/ConversationGroupDetails'
+        '400':
+          description: Некорректный ID группы, тело запроса или название.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          $ref: '#/components/responses/GroupInviteForbidden'
+        '404':
+          $ref: '#/components/responses/GroupInviteNotFound'
+        '413':
+          description: Тело запроса превышает 4 КиБ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Требуется Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations:
     get:
       summary: Список собственных переписок
@@ -1872,6 +1957,17 @@ paths:
 
 components:
   responses:
+    ConversationGroupDetails:
+      description: Группа с текущим названием и владельцем.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ConversationGroupResponse'
     GroupInviteInvalidID:
       description: Некорректный ID переписки.
       content:
@@ -2168,6 +2264,19 @@ components:
             minLength: 3
             description: После нормализации — 3–32 символа a–z, 0–9 и _.
           example: [anna, oleg]
+    ConversationGroupRenameRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: |
+            Внешние пробелы удаляются. После обрезки — от 1 до 100 Unicode-кодовых
+            точек без U+0000. Регистр и внутренние пробелы сохраняются.
+          example: ' Новое имя '
     ConversationGroupInvitationCreateRequest:
       type: object
       additionalProperties: false
