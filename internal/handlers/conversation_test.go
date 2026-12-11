@@ -30,6 +30,8 @@ type fakeConversationService struct {
 	listByUser        func(context.Context, int64) ([]conversation.ListItem, error)
 	createDirect      func(context.Context, int64, string) (*conversation.Conversation, error)
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
+	getGroupByID      func(context.Context, int64, int64) (*conversation.Group, error)
+	renameGroup       func(context.Context, int64, int64, string) (*conversation.Group, error)
 }
 
 func (fake fakeConversationService) CreateGroupInvite(ctx context.Context, id, actorID int64) (string, error) {
@@ -78,6 +80,14 @@ func (fake fakeConversationService) CreateDirect(ctx context.Context, currentUse
 
 func (fake fakeConversationService) GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error) {
 	return fake.getByID(ctx, conversationID, currentUserID)
+}
+
+func (fake fakeConversationService) GetGroupByID(ctx context.Context, id, userID int64) (*conversation.Group, error) {
+	return fake.getGroupByID(ctx, id, userID)
+}
+
+func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID int64, name string) (*conversation.Group, error) {
+	return fake.renameGroup(ctx, id, userID, name)
 }
 
 type conversationSessionAuthenticator struct {

@@ -77,6 +77,14 @@ func (fake fakeConversationService) GetByID(ctx context.Context, conversationID,
 	return fake.getByID(ctx, conversationID, currentUserID)
 }
 
+func (fakeConversationService) GetGroupByID(context.Context, int64, int64) (*conversation.Group, error) {
+	panic("unexpected GetGroupByID call")
+}
+
+func (fakeConversationService) RenameGroup(context.Context, int64, int64, string) (*conversation.Group, error) {
+	panic("unexpected RenameGroup call")
+}
+
 var _ handlers.ConversationService = fakeConversationService{}
 
 func TestConversationDirectRoute(t *testing.T) {
