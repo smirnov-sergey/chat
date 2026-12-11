@@ -39,21 +39,21 @@ func (repo *ConversationRepository) lockByID(ctx context.Context, conversationID
 	return nil
 }
 
-func (repo *ConversationRepository) lockGroupForOwner(ctx context.Context, conversationID, currentUserID int64) error {
+func (repo *ConversationRepository) lockGroupForOwner(ctx context.Context, conversationID, currentUserID int64) (*conversation.Group, error) {
 	if err := repo.lockByID(ctx, conversationID); err != nil {
-		return err
+		return nil, err
 	}
 
 	group, err := repo.GetGroupByIDForUser(ctx, conversationID, currentUserID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if group.OwnerUserID != currentUserID {
-		return conversation.ErrOwnerRequired
+		return nil, conversation.ErrOwnerRequired
 	}
 
-	return nil
+	return group, nil
 }
 
 func (repo *ConversationRepository) Create(ctx context.Context, c *conversation.Conversation) error {

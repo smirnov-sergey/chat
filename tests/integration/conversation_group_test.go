@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -97,6 +98,62 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 	}
 	if got, err := repo.GetGroupByIDForUser(ctx, personal.ID, ids[0]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("personal lookup = (%+v, %v), want nil and not found", got, err)
+	}
+}
+
+func TestConversationGroupStoreRename(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	repo := repository.NewConversationRepository(db)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[2], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const newName = "Друзья"
+	for _, tt := range []struct {
+		name             string
+		groupID, actorID int64
+		want             error
+	}{
+		{"member", group.ID, ids[1], conversation.ErrOwnerRequired},
+		{"outsider", group.ID, ids[2], conversation.ErrNotFound},
+		{"direct conversation", direct.ID, ids[0], conversation.ErrNotFound},
+		{"missing group", direct.ID + 1, ids[0], conversation.ErrNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, memberIDs, err := store.Rename(ctx, tt.groupID, tt.actorID, newName)
+			if got != nil || len(memberIDs) != 0 || !errors.Is(err, tt.want) {
+				t.Fatalf("rename = (%+v, %v, %v), want (nil, [], %v)", got, memberIDs, err, tt.want)
+			}
+		})
+	}
+	unchanged, err := repo.GetGroupByIDForUser(ctx, group.ID, ids[0])
+	if err != nil || unchanged == nil || unchanged.Name != group.Name {
+		t.Fatalf("group after rejected renames = (%+v, %v), want original name %q", unchanged, err, group.Name)
+	}
+
+	renamed, memberIDs, err := store.Rename(ctx, group.ID, ids[0], newName)
+	if err != nil || renamed == nil || renamed.ID != group.ID || renamed.Type != group.Type ||
+		renamed.OwnerUserID != group.OwnerUserID || renamed.Name != newName || !renamed.CreatedAt.Equal(group.CreatedAt) ||
+		!slices.Equal(memberIDs, ids[:2]) {
+		t.Fatalf("rename = (%+v, %v, %v), want updated name and member IDs %v", renamed, memberIDs, err, ids[:2])
+	}
+	list, err := repo.ListByUser(ctx, ids[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertConversationList(t, list, &group.Conversation)
+	if list[0].Title != newName {
+		t.Fatalf("member's list title = %q, want %q", list[0].Title, newName)
+	}
+
+	repeated, memberIDs, err := store.Rename(ctx, group.ID, ids[0], newName)
+	if err != nil || repeated == nil || *repeated != *renamed || len(memberIDs) != 0 {
+		t.Fatalf("repeated rename = (%+v, %v, %v), want unchanged group without member IDs", repeated, memberIDs, err)
 	}
 }
 

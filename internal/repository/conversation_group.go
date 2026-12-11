@@ -58,6 +58,51 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 	return &group, nil
 }
 
+// Rename возвращает группу и ID участников при изменении имени.
+func (store *ConversationGroupStore) Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, []int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return nil, nil, conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, nil, fmt.Errorf("begin group rename transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	repo := NewConversationRepository(tx)
+	group, err := repo.lockGroupForOwner(ctx, conversationID, currentUserID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if group.Name == name {
+		return group, nil, nil
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE conversations_group SET name = $2 WHERE conversation_id = $1`, conversationID, name); err != nil {
+		return nil, nil, fmt.Errorf("update group name: %w", err)
+	}
+
+	memberIDs, err := repo.listMemberIDs(ctx, conversationID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("commit group rename: %w", err)
+	}
+
+	group.Name = name
+
+	return group, memberIDs, nil
+}
+
 func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -74,7 +119,7 @@ func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conv
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
-	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
+	if _, err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
 		return err
 	}
 
@@ -210,7 +255,7 @@ func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, con
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
-	if err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
+	if _, err := conversationRepository.lockGroupForOwner(ctx, conversationID, currentUserID); err != nil {
 		return err
 	}
 
