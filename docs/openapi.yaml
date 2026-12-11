@@ -1916,6 +1916,69 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/group/owner:
+    put:
+      summary: Передача владения группой
+      operationId: transferConversationGroupOwnership
+      description: |
+        Текущий владелец, определённый по сессии, передаёт владение действующему
+        участнику группы. Если владелец указывает свой ID, сервер возвращает
+        текущие данные группы. После передачи бывший владелец остаётся обычным
+        участником и может выйти из группы.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      requestBody:
+        required: true
+        description: Один JSON-объект объёмом до 4096 байт.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationGroupOwnershipTransferRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/ConversationGroupDetails'
+        '400':
+          description: Некорректный ID группы, тело запроса или ID нового владельца.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          $ref: '#/components/responses/GroupInviteForbidden'
+        '404':
+          description: Группа недоступна либо указанный пользователь не состоит в ней.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conversation not found
+        '413':
+          description: Тело запроса превышает 4 КиБ.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: Требуется Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations:
     get:
       summary: Список собственных переписок
@@ -2277,6 +2340,19 @@ components:
             Внешние пробелы удаляются. После обрезки — от 1 до 100 Unicode-кодовых
             точек без U+0000. Регистр и внутренние пробелы сохраняются.
           example: ' Новое имя '
+    ConversationGroupOwnershipTransferRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+          description: ID участника группы, которому передаётся владение.
+          example: 43
     ConversationGroupInvitationCreateRequest:
       type: object
       additionalProperties: false
