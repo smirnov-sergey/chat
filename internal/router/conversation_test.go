@@ -27,6 +27,8 @@ type fakeConversationService struct {
 	listByUser        func(context.Context, int64) ([]conversation.ListItem, error)
 	createDirect      func(context.Context, int64, string) (*conversation.Conversation, error)
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
+	getGroupByID      func(context.Context, int64, int64) (*conversation.Group, error)
+	renameGroup       func(context.Context, int64, int64, string) (*conversation.Group, error)
 }
 
 func (fake fakeConversationService) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
@@ -77,12 +79,12 @@ func (fake fakeConversationService) GetByID(ctx context.Context, conversationID,
 	return fake.getByID(ctx, conversationID, currentUserID)
 }
 
-func (fakeConversationService) GetGroupByID(context.Context, int64, int64) (*conversation.Group, error) {
-	panic("unexpected GetGroupByID call")
+func (fake fakeConversationService) GetGroupByID(ctx context.Context, id, userID int64) (*conversation.Group, error) {
+	return fake.getGroupByID(ctx, id, userID)
 }
 
-func (fakeConversationService) RenameGroup(context.Context, int64, int64, string) (*conversation.Group, error) {
-	panic("unexpected RenameGroup call")
+func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID int64, name string) (*conversation.Group, error) {
+	return fake.renameGroup(ctx, id, userID, name)
 }
 
 var _ handlers.ConversationService = fakeConversationService{}

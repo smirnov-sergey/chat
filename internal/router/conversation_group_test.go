@@ -66,3 +66,61 @@ func TestConversationGroupRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationGroupManagementRoutes(t *testing.T) {
+	for _, tt := range []struct {
+		name, method, path, cookie string
+		crossOrigin                bool
+		status, reads, renames     int
+	}{
+		{"read", http.MethodGet, "/conversations/7/group", "valid", false, 200, 1, 0},
+		{"rename", http.MethodPatch, "/conversations/7/group/name", "valid", false, 200, 0, 1},
+		{"read without session", http.MethodGet, "/conversations/7/group", "", false, 401, 0, 0},
+		{"rename without session", http.MethodPatch, "/conversations/7/group/name", "", false, 401, 0, 0},
+		{"cross origin rename", http.MethodPatch, "/conversations/7/group/name", "valid", true, 403, 0, 0},
+		{"wrong method", http.MethodDelete, "/conversations/7/group/name", "valid", false, 405, 0, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reads, renames := 0, 0
+			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7, Type: conversation.TypeGroup}, OwnerUserID: 42, Name: "Team"}
+			conversations := fakeConversationService{
+				getGroupByID: func(_ context.Context, id, userID int64) (*conversation.Group, error) {
+					reads++
+					if id != 7 || userID != 42 {
+						t.Fatal("read must use the path ID and verified user ID")
+					}
+					return group, nil
+				},
+				renameGroup: func(_ context.Context, id, userID int64, name string) (*conversation.Group, error) {
+					renames++
+					if id != 7 || userID != 42 || name != "Team" {
+						t.Fatal("rename must use the path ID, verified user ID and body name")
+					}
+					return group, nil
+				},
+			}
+			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
+				return &session.Session{UserID: 42}, nil
+			})
+			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
+			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"name":"Team"}`))
+			req.Header.Set("Content-Type", "application/json")
+			if tt.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: "chat_session", Value: tt.cookie})
+			}
+			if tt.crossOrigin {
+				req.Header.Set("Origin", "https://other.example")
+				req.Header.Set("Sec-Fetch-Site", "cross-site")
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.status || reads != tt.reads || renames != tt.renames {
+				t.Fatalf("status=%d reads=%d renames=%d, want %d/%d/%d; body=%s", rec.Code, reads, renames, tt.status, tt.reads, tt.renames, rec.Body.String())
+			}
+			if rec.Code == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != http.MethodPatch {
+				t.Fatalf("Allow = %q, want PATCH", rec.Header().Get("Allow"))
+			}
+		})
+	}
+}
