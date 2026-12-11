@@ -47,8 +47,15 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 		return nil, err
 	}
 
-	if err := conversationRepository.createGroupInvitations(ctx, group.ID, inviteeIDs, group.CreatedAt); err != nil {
+	newInviteeUserIDs, err := conversationRepository.createGroupInvitations(ctx, group.ID, inviteeIDs, group.CreatedAt)
+	if err != nil {
 		return nil, err
+	}
+
+	if len(newInviteeUserIDs) > 0 {
+		if err := conversationRepository.createGroupInvitationNotifications(ctx, group.ID, newInviteeUserIDs, group.CreatedAt); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -173,8 +180,14 @@ func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conv
 		return err
 	}
 
-	if err := conversationRepository.createGroupInvitations(ctx, conversationID, userIDs, createdAt); err != nil {
+	newInviteeUserIDs, err := conversationRepository.createGroupInvitations(ctx, conversationID, userIDs, createdAt)
+	if err != nil {
 		return err
+	}
+	if len(newInviteeUserIDs) > 0 {
+		if err := conversationRepository.createGroupInvitationNotifications(ctx, conversationID, newInviteeUserIDs, createdAt); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

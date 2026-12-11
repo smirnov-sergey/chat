@@ -56,6 +56,7 @@ func TestConversationGroupStoreCreateInvitations(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM conversations_group_invitations WHERE conversation_id = $1`, group.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("invitation count = (%d, %v), want (1, nil)", count, err)
 	}
+	assertGroupInvitationNotification(t, ctx, db, group.ID, recipientID, createdAt)
 	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, recipientID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("invited user's access to group = %v, want ErrNotFound", err)
 	}
@@ -84,7 +85,83 @@ func TestConversationGroupStoreCreateInvitations(t *testing.T) {
 			if err != nil || gotStatus != status || !gotCreatedAt.Equal(createdAt) {
 				t.Fatalf("invitation = (%q, %v, %v), want (%q, %v, nil)", gotStatus, gotCreatedAt, err, status, createdAt)
 			}
+			assertGroupInvitationNotification(t, ctx, db, group.ID, recipientID, createdAt)
 		})
+	}
+}
+
+func TestConversationGroupStoreCreateInvitationsNotifiesOnlyNewInvitees(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	group, err := store.Create(ctx, "Семья", ids[0], nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO conversations_group_invitations (conversation_id, user_id, created_at)
+		VALUES ($1, $2, $3)`, group.ID, ids[1], now); err != nil {
+		t.Fatal(err)
+	}
+
+	invitedAt := now.Add(time.Hour)
+	if err := store.CreateInvitations(ctx, group.ID, ids[0], ids[1:], invitedAt); err != nil {
+		t.Fatal(err)
+	}
+	assertGroupInvitationNotification(t, ctx, db, group.ID, ids[2], invitedAt)
+}
+
+func TestConversationGroupStoreCreateRollsBackWhenNotificationFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	group, err := store.Create(ctx, "Семья", ids[0], nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		ALTER TABLE notifications
+		ADD CONSTRAINT reject_invitation_notification CHECK (kind <> 'group_invitation')`); err != nil {
+		t.Fatal(err)
+	}
+
+	err = store.CreateInvitations(ctx, group.ID, ids[0], ids[1:], now)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_invitation_notification" {
+		t.Fatalf("create invitations error = %v, want the notification constraint violation", err)
+	}
+	failedGroup, err := store.Create(ctx, "Друзья", ids[0], ids[1:], now)
+	if failedGroup != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_invitation_notification" {
+		t.Fatalf("create group = (%+v, %v), want the notification constraint violation", failedGroup, err)
+	}
+
+	assertConversationCounts(t, ctx, db, 1, 0, 1)
+	var groups, invitations, notifications int
+	err = db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM conversations_group),
+		       (SELECT count(*) FROM conversations_group_invitations),
+		       (SELECT count(*) FROM notifications)`).Scan(&groups, &invitations, &notifications)
+	if err != nil || groups != 1 || invitations != 0 || notifications != 0 {
+		t.Fatalf("after rollback = (%d groups, %d invitations, %d notifications, %v), want (1, 0, 0, nil)",
+			groups, invitations, notifications, err)
+	}
+}
+
+func assertGroupInvitationNotification(t *testing.T, ctx context.Context, db *sql.DB, conversationID, recipientID int64, createdAt time.Time) {
+	t.Helper()
+	var total, matching int
+	err := db.QueryRowContext(ctx, `
+		SELECT count(*), count(*) FILTER (
+			WHERE recipient_user_id = $2 AND kind = 'group_invitation' AND created_at = $3 AND read_at IS NULL
+		)
+		FROM notifications WHERE conversation_id = $1`, conversationID, recipientID, createdAt).Scan(&total, &matching)
+	if err != nil || total != 1 || matching != 1 {
+		t.Fatalf("notifications for conversation %d = (%d total, %d matching, %v), want one unread invitation for user %d at %v",
+			conversationID, total, matching, err, recipientID, createdAt)
 	}
 }
 

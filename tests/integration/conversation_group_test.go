@@ -80,6 +80,7 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 		!invitations[0].CreatedAt.Equal(first.CreatedAt) {
 		t.Fatalf("pending invitations = (%+v, %v), want invitation to the first group", invitations, err)
 	}
+	assertGroupInvitationNotification(t, ctx, db, first.ID, ids[1], now)
 	second, err := store.Create(ctx, "Семья", ids[0], inviteeIDs, now)
 	if err != nil || second == nil || second.ID == first.ID {
 		t.Fatalf("repeat creation = (%+v, %v), want a new group", second, err)

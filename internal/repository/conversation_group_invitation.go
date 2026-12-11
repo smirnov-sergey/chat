@@ -39,8 +39,12 @@ func (repo *ConversationRepository) ListPendingGroupInvitations(ctx context.Cont
 	return invitations, nil
 }
 
-func (repo *ConversationRepository) createGroupInvitations(ctx context.Context, conversationID int64, userIDs []int64, createdAt time.Time) error {
-	_, err := repo.db.ExecContext(ctx, `
+func (repo *ConversationRepository) createGroupInvitations(ctx context.Context, conversationID int64, userIDs []int64, createdAt time.Time) ([]int64, error) {
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+
+	rows, err := repo.db.QueryContext(ctx, `
 		INSERT INTO conversations_group_invitations (conversation_id, user_id, created_at)
 		SELECT $1, invitee.user_id, $3::timestamptz
 		FROM unnest($2::bigint[]) AS invitee(user_id)
@@ -49,9 +53,39 @@ func (repo *ConversationRepository) createGroupInvitations(ctx context.Context, 
 			WHERE m.conversation_id = $1
 			  AND m.user_id = invitee.user_id
 		)
-		ON CONFLICT (conversation_id, user_id) DO NOTHING`, conversationID, userIDs, createdAt)
+		ON CONFLICT (conversation_id, user_id) DO NOTHING
+		RETURNING user_id`, conversationID, userIDs, createdAt)
 	if err != nil {
-		return fmt.Errorf("create group invitations: %w", err)
+		return nil, fmt.Errorf("create group invitations: %w", err)
+	}
+	defer rows.Close()
+
+	var newInviteeUserIDs []int64
+
+	for rows.Next() {
+		var userID int64
+
+		if err := rows.Scan(&userID); err != nil {
+			return nil, fmt.Errorf("scan new invitee ID: %w", err)
+		}
+
+		newInviteeUserIDs = append(newInviteeUserIDs, userID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read new invitee IDs: %w", err)
+	}
+
+	return newInviteeUserIDs, nil
+}
+
+func (repo *ConversationRepository) createGroupInvitationNotifications(ctx context.Context, conversationID int64, recipientUserIDs []int64, createdAt time.Time) error {
+	_, err := repo.db.ExecContext(ctx, `
+		INSERT INTO notifications (conversation_id, recipient_user_id, kind, created_at)
+		SELECT $1, recipient.user_id, 'group_invitation', $3::timestamptz
+		FROM unnest($2::bigint[]) AS recipient(user_id)`, conversationID, recipientUserIDs, createdAt)
+	if err != nil {
+		return fmt.Errorf("create group invitation notifications: %w", err)
 	}
 
 	return nil
