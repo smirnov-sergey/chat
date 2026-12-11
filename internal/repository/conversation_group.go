@@ -103,6 +103,56 @@ func (store *ConversationGroupStore) Rename(ctx context.Context, conversationID,
 	return group, memberIDs, nil
 }
 
+func (store *ConversationGroupStore) TransferOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || newOwnerUserID <= 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, fmt.Errorf("begin group ownership transfer: %w", err)
+	}
+	defer tx.Rollback()
+
+	repo := NewConversationRepository(tx)
+	group, err := repo.lockGroupForOwner(ctx, conversationID, currentUserID)
+	if err != nil {
+		return nil, err
+	}
+
+	if newOwnerUserID == currentUserID {
+		return group, nil
+	}
+
+	err = tx.QueryRowContext(ctx, `
+		UPDATE conversations_group g
+		SET owner_user_id = $2
+		WHERE g.conversation_id = $1
+		  AND EXISTS (
+			SELECT 1 FROM conversations_members m
+			WHERE m.conversation_id = g.conversation_id
+			  AND m.user_id = $2
+		)
+		RETURNING g.owner_user_id`, conversationID, newOwnerUserID).Scan(&group.OwnerUserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, conversation.ErrNotFound
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("update group owner: %w", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit group ownership transfer: %w", err)
+	}
+
+	return group, nil
+}
+
 func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
