@@ -19,6 +19,7 @@ import (
 
 type fakeConversationGroupStore struct {
 	create             func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
+	rename             func(context.Context, int64, int64, string) (*conversation.Group, []int64, error)
 	createInvitations  func(context.Context, int64, int64, []int64, time.Time) error
 	removeMember       func(context.Context, int64, int64, int64) error
 	setInviteTokenHash func(context.Context, int64, int64, []byte) error
@@ -29,6 +30,10 @@ type fakeConversationGroupStore struct {
 
 func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
 	return fake.create(ctx, name, ownerID, ids, createdAt)
+}
+
+func (fake fakeConversationGroupStore) Rename(ctx context.Context, id, ownerID int64, name string) (*conversation.Group, []int64, error) {
+	return fake.rename(ctx, id, ownerID, name)
 }
 
 func (fake fakeConversationGroupStore) CreateInvitations(ctx context.Context, id, userID int64, ids []int64, createdAt time.Time) error {
@@ -129,6 +134,77 @@ func TestConversationServiceCreateGroupRejectsOwner(t *testing.T) {
 		if got != nil || !errors.Is(err, conversation.ErrInvalidGroupInvitees) {
 			t.Fatalf("creation = (%+v, %v), want invalid invitees", got, err)
 		}
+	}
+}
+
+func TestConversationServiceRenameGroup(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		members    []int64
+		storeError error
+	}{
+		{"renamed", []int64{42, 43}, nil},
+		{"unchanged", nil, nil},
+		{"not owner", nil, conversation.ErrOwnerRequired},
+		{"storage error", []int64{42, 43}, errors.New("database unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7, Type: conversation.TypeGroup}, OwnerUserID: 42, Name: "Друзья"}
+			storeCalls, signals := 0, 0
+			store := fakeConversationGroupStore{rename: func(gotCtx context.Context, id, userID int64, name string) (*conversation.Group, []int64, error) {
+				if gotCtx != ctx || id != 7 || userID != 42 || name != group.Name {
+					t.Fatal("store must receive the request context, IDs and trimmed name")
+				}
+				if signals != 0 {
+					t.Fatal("notification arrived before the store returned")
+				}
+				storeCalls++
+				return group, tt.members, tt.storeError
+			}}
+			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
+				signals++
+				if !slices.Equal(userIDs, tt.members) {
+					t.Fatalf("notified users = %v, want %v", userIDs, tt.members)
+				}
+			})
+			s := service.NewConversationService(nil, nil, nil, nil, store, subscriptions)
+			got, err := s.RenameGroup(ctx, 7, 42, "\u2003 Друзья \n")
+			wantGroup, wantSignals := group, 0
+			if tt.storeError != nil {
+				wantGroup = nil
+			} else if len(tt.members) > 0 {
+				wantSignals = 1
+			}
+			if got != wantGroup || !errors.Is(err, tt.storeError) || storeCalls != 1 || signals != wantSignals {
+				t.Fatalf("rename = (%+v, %v), store calls = %d, signals = %d, want %+v, %v, 1, %d",
+					got, err, storeCalls, signals, wantGroup, tt.storeError, wantSignals)
+			}
+		})
+	}
+}
+
+func TestConversationServiceRenameGroupRejectsInvalidInput(t *testing.T) {
+	s := service.NewConversationService(nil, nil, nil, nil, nil, nil)
+	for _, tt := range []struct {
+		groupID, userID int64
+		name            string
+		want            error
+	}{
+		{0, 42, "Друзья", conversation.ErrNotFound},
+		{7, 0, "Друзья", conversation.ErrNotFound},
+		{7, 42, " \t", validation.ErrInvalidConversationGroupName},
+		{7, 42, strings.Repeat("я", 101), validation.ErrInvalidConversationGroupName},
+		{7, 42, "Группа\x00", validation.ErrInvalidConversationGroupName},
+	} {
+		if got, err := s.RenameGroup(t.Context(), tt.groupID, tt.userID, tt.name); got != nil || !errors.Is(err, tt.want) {
+			t.Fatalf("rename = (%+v, %v), want %v", got, err, tt.want)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := s.RenameGroup(ctx, 7, 42, "Друзья"); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled rename = (%+v, %v), want context cancellation", got, err)
 	}
 }
 

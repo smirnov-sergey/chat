@@ -42,6 +42,7 @@ type ConversationPersonalStore interface {
 
 type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, inviteeIDs []int64, createdAt time.Time) (*conversation.Group, error)
+	Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, []int64, error)
 	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
@@ -270,6 +271,32 @@ func (s *ConversationService) CreateGroup(ctx context.Context, currentUserID int
 	}
 
 	s.subscriptions.NotifyLists([]int64{currentUserID})
+	return group, nil
+}
+
+func (s *ConversationService) RenameGroup(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	name = strings.TrimSpace(name)
+	if err := validation.ValidateConversationGroupName(name); err != nil {
+		return nil, err
+	}
+
+	group, memberIDs, err := s.groupStore.Rename(ctx, conversationID, currentUserID, name)
+	if err != nil {
+		return nil, fmt.Errorf("rename group: %w", err)
+	}
+
+	if len(memberIDs) > 0 {
+		s.subscriptions.NotifyLists(memberIDs)
+	}
+
 	return group, nil
 }
 
