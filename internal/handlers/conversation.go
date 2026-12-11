@@ -11,7 +11,7 @@ import (
 
 const maxConversationDirectBodyBytes = 4 << 10
 const maxConversationGroupBodyBytes = 16 << 10
-const maxConversationGroupRenameBodyBytes = 4 << 10
+const maxGroupUpdateBodyBytes = 4 << 10
 const maxConversationJoinBodyBytes = 4 << 10
 
 type ConversationService interface {
@@ -24,6 +24,7 @@ type ConversationService interface {
 	CreatePersonal(ctx context.Context, currentUserID int64) (*conversation.Conversation, error)
 	CreateGroup(ctx context.Context, currentUserID int64, name string, usernames []string) (*conversation.Group, error)
 	RenameGroup(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, error)
+	TransferGroupOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error)
 	CreateGroupInvite(ctx context.Context, conversationID, currentUserID int64) (string, error)
 	RevokeGroupInvite(ctx context.Context, conversationID, currentUserID int64) error
 	JoinByInvite(ctx context.Context, currentUserID int64, token string) (*conversation.Group, error)
@@ -204,7 +205,7 @@ func (h *ConversationHandler) RenameGroup(w http.ResponseWriter, r *http.Request
 	}
 
 	var request dto.ConversationGroupRenameRequest
-	if err := decodeJSONRequest(w, r, maxConversationGroupRenameBodyBytes, &request); err != nil {
+	if err := decodeJSONRequest(w, r, maxGroupUpdateBodyBytes, &request); err != nil {
 		handleError(w, err)
 		return
 	}
@@ -215,6 +216,42 @@ func (h *ConversationHandler) RenameGroup(w http.ResponseWriter, r *http.Request
 	}
 
 	group, err := h.conversationService.RenameGroup(ctx, conversationID, currentUserID, *request.Name)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToConversationGroupResponse(group))
+}
+
+func (h *ConversationHandler) TransferGroupOwnership(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	var request dto.ConversationGroupOwnershipTransferRequest
+	if err := decodeJSONRequest(w, r, maxGroupUpdateBodyBytes, &request); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if request.UserID <= 0 {
+		handleError(w, errInvalidRequestBody)
+		return
+	}
+
+	group, err := h.conversationService.TransferGroupOwnership(ctx, conversationID, currentUserID, request.UserID)
 	if err != nil {
 		handleError(w, err)
 		return

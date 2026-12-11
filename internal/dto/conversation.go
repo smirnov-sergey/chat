@@ -19,6 +19,10 @@ type ConversationGroupRenameRequest struct {
 	Name *string `json:"name"`
 }
 
+type ConversationGroupOwnershipTransferRequest struct {
+	UserID int64 `json:"user_id"`
+}
+
 type ConversationGroupInvitationCreateRequest struct {
 	Usernames []string `json:"usernames"`
 }

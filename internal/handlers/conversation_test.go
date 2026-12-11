@@ -32,6 +32,7 @@ type fakeConversationService struct {
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
 	getGroupByID      func(context.Context, int64, int64) (*conversation.Group, error)
 	renameGroup       func(context.Context, int64, int64, string) (*conversation.Group, error)
+	transferOwnership func(context.Context, int64, int64, int64) (*conversation.Group, error)
 }
 
 func (fake fakeConversationService) CreateGroupInvite(ctx context.Context, id, actorID int64) (string, error) {
@@ -88,6 +89,10 @@ func (fake fakeConversationService) GetGroupByID(ctx context.Context, id, userID
 
 func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID int64, name string) (*conversation.Group, error) {
 	return fake.renameGroup(ctx, id, userID, name)
+}
+
+func (fake fakeConversationService) TransferGroupOwnership(ctx context.Context, id, userID, newOwnerID int64) (*conversation.Group, error) {
+	return fake.transferOwnership(ctx, id, userID, newOwnerID)
 }
 
 type conversationSessionAuthenticator struct {

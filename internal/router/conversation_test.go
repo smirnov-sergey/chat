@@ -87,6 +87,10 @@ func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID 
 	return fake.renameGroup(ctx, id, userID, name)
 }
 
+func (fakeConversationService) TransferGroupOwnership(context.Context, int64, int64, int64) (*conversation.Group, error) {
+	panic("unexpected TransferGroupOwnership call")
+}
+
 var _ handlers.ConversationService = fakeConversationService{}
 
 func TestConversationDirectRoute(t *testing.T) {
