@@ -29,6 +29,7 @@ type fakeConversationService struct {
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
 	getGroupByID      func(context.Context, int64, int64) (*conversation.Group, error)
 	renameGroup       func(context.Context, int64, int64, string) (*conversation.Group, error)
+	transferOwnership func(context.Context, int64, int64, int64) (*conversation.Group, error)
 }
 
 func (fake fakeConversationService) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
@@ -87,8 +88,8 @@ func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID 
 	return fake.renameGroup(ctx, id, userID, name)
 }
 
-func (fakeConversationService) TransferGroupOwnership(context.Context, int64, int64, int64) (*conversation.Group, error) {
-	panic("unexpected TransferGroupOwnership call")
+func (fake fakeConversationService) TransferGroupOwnership(ctx context.Context, id, userID, newOwnerID int64) (*conversation.Group, error) {
+	return fake.transferOwnership(ctx, id, userID, newOwnerID)
 }
 
 var _ handlers.ConversationService = fakeConversationService{}

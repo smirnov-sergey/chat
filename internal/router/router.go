@@ -45,6 +45,7 @@ func routesConversations(mux *http.ServeMux, conversationHandler *handlers.Conve
 	mux.HandleFunc("GET /conversations/{id}", conversationHandler.GetByID)
 	mux.HandleFunc("GET /conversations/{id}/group", conversationHandler.GetGroupByID)
 	mux.HandleFunc("PATCH /conversations/{id}/group/name", conversationHandler.RenameGroup)
+	mux.HandleFunc("PUT /conversations/{id}/group/owner", conversationHandler.TransferGroupOwnership)
 	mux.HandleFunc("GET /conversations", conversationHandler.ListByUser)
 	mux.HandleFunc("POST /conversations/{id}/invitations", conversationHandler.CreateInvitations)
 	mux.HandleFunc("DELETE /conversations/{id}/members/{user_id}", conversationHandler.RemoveMember)
