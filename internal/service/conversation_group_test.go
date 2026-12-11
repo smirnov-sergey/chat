@@ -20,6 +20,7 @@ import (
 type fakeConversationGroupStore struct {
 	create             func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
 	rename             func(context.Context, int64, int64, string) (*conversation.Group, []int64, error)
+	transferOwnership  func(context.Context, int64, int64, int64) (*conversation.Group, error)
 	createInvitations  func(context.Context, int64, int64, []int64, time.Time) error
 	removeMember       func(context.Context, int64, int64, int64) error
 	setInviteTokenHash func(context.Context, int64, int64, []byte) error
@@ -34,6 +35,10 @@ func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, 
 
 func (fake fakeConversationGroupStore) Rename(ctx context.Context, id, ownerID int64, name string) (*conversation.Group, []int64, error) {
 	return fake.rename(ctx, id, ownerID, name)
+}
+
+func (fake fakeConversationGroupStore) TransferOwnership(ctx context.Context, id, ownerID, newOwnerID int64) (*conversation.Group, error) {
+	return fake.transferOwnership(ctx, id, ownerID, newOwnerID)
 }
 
 func (fake fakeConversationGroupStore) CreateInvitations(ctx context.Context, id, userID int64, ids []int64, createdAt time.Time) error {
@@ -205,6 +210,59 @@ func TestConversationServiceRenameGroupRejectsInvalidInput(t *testing.T) {
 	cancel()
 	if got, err := s.RenameGroup(ctx, 7, 42, "Друзья"); got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled rename = (%+v, %v), want context cancellation", got, err)
+	}
+}
+
+func TestConversationServiceTransferGroupOwnership(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		newOwnerID int64
+		storeError error
+	}{
+		{"transfer", 43, nil},
+		{"transfer to self", 42, nil},
+		{"not owner", 43, conversation.ErrOwnerRequired},
+		{"missing group or member", 43, conversation.ErrNotFound},
+		{"storage error", 43, errors.New("database unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7, Type: conversation.TypeGroup}, OwnerUserID: tt.newOwnerID, Name: "Друзья"}
+			calls := 0
+			store := fakeConversationGroupStore{transferOwnership: func(gotCtx context.Context, id, currentUserID, newOwnerID int64) (*conversation.Group, error) {
+				calls++
+				if gotCtx != ctx || id != 7 || currentUserID != 42 || newOwnerID != tt.newOwnerID {
+					t.Fatal("store must receive the request context and all IDs")
+				}
+				return group, tt.storeError
+			}}
+			subscriptions := fakeConversationSubscriptions(func([]int64) {
+				t.Fatal("transferring ownership must not notify conversation lists")
+			})
+			s := service.NewConversationService(nil, nil, nil, nil, store, subscriptions)
+			got, err := s.TransferGroupOwnership(ctx, 7, 42, tt.newOwnerID)
+			wantGroup := group
+			if tt.storeError != nil {
+				wantGroup = nil
+			}
+			if got != wantGroup || !errors.Is(err, tt.storeError) || calls != 1 {
+				t.Fatalf("transfer = (%+v, %v), calls = %d, want (%+v, %v), 1", got, err, calls, wantGroup, tt.storeError)
+			}
+		})
+	}
+}
+
+func TestConversationServiceTransferGroupOwnershipRejectsInvalidInput(t *testing.T) {
+	s := service.NewConversationService(nil, nil, nil, nil, nil, nil)
+	for _, ids := range [][3]int64{{0, 42, 43}, {7, 0, 43}, {7, 42, 0}, {7, 42, -1}} {
+		if got, err := s.TransferGroupOwnership(t.Context(), ids[0], ids[1], ids[2]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("transfer with IDs %v = (%+v, %v), want not found", ids, got, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := s.TransferGroupOwnership(ctx, 7, 42, 43); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled transfer = (%+v, %v), want context cancellation", got, err)
 	}
 }
 
