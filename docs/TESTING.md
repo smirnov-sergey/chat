@@ -156,6 +156,8 @@ go test -tags=integration -v -count=1 ./tests/integration
   При новом вступлении по персональному приглашению приходят `messages_changed`
   и `conversations_changed`. История и `last_message` показывают одну и ту же
   запись `joined_by_invitation`, повторный `accepted` сохраняет её без дубля.
+  При самостоятельном выходе оставшийся участник получает оба сигнала и видит
+  `left_group` в истории и `last_message`. Повторный выход сохраняет обе выдачи.
   После исключения `conversations_changed` сопровождает исчезновение группы из списка.
 - **`group management`.** После переименования владелец и участник получают
   `conversations_changed` и новое название в списках. После передачи
