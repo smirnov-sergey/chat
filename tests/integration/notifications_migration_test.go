@@ -146,17 +146,21 @@ func TestNotificationsMigration(t *testing.T) {
 		t.Fatalf("updated read_at = (%v, %v), want %v", readAt, err, wantReadAt)
 	}
 
-	t.Run("ownership transfer kind", func(t *testing.T) {
-		const migrationName = "00014_add_group_ownership_notification_kind.sql"
+	applyNextMigration := func(t *testing.T, migrationName string) {
+		t.Helper()
 		data, err := fs.ReadFile(files, migrationName)
 		if err != nil {
 			t.Fatal(err)
 		}
 		migrations[migrationName] = &fstest.MapFile{Data: data}
 		if count, err := migrate.Up(ctx, db, migrations); err != nil || count != 1 {
-			t.Fatalf("apply ownership notification migration = (%d, %v), want (1, nil)", count, err)
+			t.Fatalf("apply %s = (%d, %v), want (1, nil)", migrationName, count, err)
 		}
+	}
+	applyNextMigration(t, "00014_add_group_ownership_notification_kind.sql")
 
+	const transferOwnership = "group_transfer_ownership"
+	t.Run("ownership transfer kind", func(t *testing.T) {
 		var kind string
 		var readAt sql.NullTime
 		err = db.QueryRowContext(ctx, "SELECT kind, read_at FROM notifications WHERE id = $1", notificationID).
@@ -165,7 +169,6 @@ func TestNotificationsMigration(t *testing.T) {
 			t.Fatalf("existing notification after migration = (%q, %v, %v), want invitation read at %v", kind, readAt, err, wantReadAt)
 		}
 
-		const transferOwnership = "group_transfer_ownership"
 		for _, createdAt := range []time.Time{now.Add(time.Hour), now.Add(2 * time.Hour)} {
 			if _, err := db.ExecContext(ctx, insertNotification, groupID, recipientID, transferOwnership, createdAt); err != nil {
 				t.Fatalf("insert ownership notification at %v: %v", createdAt, err)
@@ -182,6 +185,66 @@ func TestNotificationsMigration(t *testing.T) {
 			if !errors.As(err, &pgErr) || pgErr.Code != tt.code || pgErr.ConstraintName != tt.constraint {
 				t.Fatalf("insert %q error = %v, want PostgreSQL code %s, constraint %s", tt.kind, err, tt.code, tt.constraint)
 			}
+		}
+	})
+
+	t.Run("mention message reference", func(t *testing.T) {
+		const insertMessage = `
+			INSERT INTO conversations_messages (conversation_id, sender_user_id, text, created_at)
+			VALUES ($1, $2, '@anna привет!', $3) RETURNING id`
+		addMessage := func(conversationID int64) int64 {
+			t.Helper()
+			var id int64
+			if err := db.QueryRowContext(ctx, insertMessage, conversationID, ownerID, now).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+		messageID := addMessage(groupID)
+		nextMessageID := addMessage(groupID)
+		var otherConversationID int64
+		if err := db.QueryRowContext(ctx, `
+			INSERT INTO conversations (type, created_at) VALUES ('direct', $1) RETURNING id`, now).Scan(&otherConversationID); err != nil {
+			t.Fatal(err)
+		}
+		otherMessageID := addMessage(otherConversationID)
+
+		applyNextMigration(t, "00015_add_group_mention_notifications.sql")
+		var messageRef sql.NullInt64
+		var readAt sql.NullTime
+		err := db.QueryRowContext(ctx, "SELECT conversation_message_id, read_at FROM notifications WHERE id = $1", notificationID).
+			Scan(&messageRef, &readAt)
+		if err != nil || messageRef.Valid || !readAt.Valid || !readAt.Time.Equal(wantReadAt) {
+			t.Fatalf("existing notification after migration = (%v, %v, %v), want NULL message ID and read time %v", messageRef, readAt, err, wantReadAt)
+		}
+
+		const userMention = "user_mention"
+		const insertMention = `
+			INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
+			VALUES ($1, $2, $3, $4, $5)`
+		for _, id := range []int64{messageID, nextMessageID} {
+			if _, err := db.ExecContext(ctx, insertMention, groupID, recipientID, userMention, id, now); err != nil {
+				t.Fatalf("insert mention for message %d: %v", id, err)
+			}
+		}
+
+		for _, tt := range []struct {
+			name             string
+			messageID        any
+			code, constraint string
+		}{
+			{"duplicate mention", messageID, "23505", "notifications_user_mention_unique"},
+			{"mention without message", nil, "23514", "notifications_mention_message_check"},
+			{"message in another conversation", otherMessageID, "23503", "notifications_conversation_message_fkey"},
+			{"missing message", int64(-1), "23503", "notifications_conversation_message_fkey"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				_, err := db.ExecContext(ctx, insertMention, groupID, recipientID, userMention, tt.messageID, now)
+				var pgErr *pgconn.PgError
+				if !errors.As(err, &pgErr) || pgErr.Code != tt.code || pgErr.ConstraintName != tt.constraint {
+					t.Fatalf("insert notification error = %v, want PostgreSQL code %s, constraint %s", err, tt.code, tt.constraint)
+				}
+			})
 		}
 	})
 }
