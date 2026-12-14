@@ -61,10 +61,33 @@ username, сессий и возможность восстановления. `
 
 ### Фоновая обработка уведомлений
 
-Первый шаг — outbox в PostgreSQL и фоновый обработчик для записи уведомлений
-об упоминаниях. При сбое задача повторяется, а уникальный индекс защищает
-от дублей. [Архитектура](ARCHITECTURE.md#фоновая-запись-уведомлений)
+Первый сценарий общей очереди PostgreSQL — запись уведомлений об упоминаниях.
+[Архитектура](ARCHITECTURE.md#фоновая-запись-уведомлений)
 
-При появлении доставки вне приложения можно рассмотреть RabbitMQ или Redis
-Streams. Для рассылки сигналов SSE между несколькими экземплярами Chat можно
-рассмотреть Redis Pub/Sub. [RabbitMQ](https://www.rabbitmq.com/tutorials/tutorial-two-go) · [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) · [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
+Для будущих типов задач можно добавить таблицы данных. Каждая строка будет
+связана с задачей в общей `task_queue` через `task_id`.
+
+Если перенесём в очередь создание остальных уведомлений в приложении,
+понадобятся данные для двух сценариев.
+
+- `task_queue_group_invitations` для `group_invitation`. Пара
+  `(conversation_id, recipient_user_id)` ссылается на приглашение
+  `(conversation_id, user_id)` в `conversations_group_invitations`.
+  Задача создаётся при записи нового приглашения.
+- `task_queue_group_ownership_transfers` для `group_transfer_ownership`.
+  Задача сохраняет `conversation_id` и `new_owner_user_id` на момент передачи.
+  Один пользователь может получить владение той же группой повторно, поэтому
+  каждая смена владельца создаёт собственную задачу.
+
+Другие примеры задач будущих этапов.
+
+- `task_queue_push` — `notification_id` и `push_subscription_id`. Одна задача
+  доставляет уведомление на одну подписку.
+- `task_queue_file_cleanup` — `storage_key`. Задача удаляет старый файл,
+  например после смены аватара, и допускает повтор при сбое хранилища.
+
+Для push потребуется временное закрепление задачи за обработчиком на время
+сетевого запроса и отдельное правило повторной доставки. При появлении внешней
+доставки можно рассмотреть RabbitMQ или Redis Streams. Для рассылки сигналов SSE
+между несколькими экземплярами Chat можно рассмотреть Redis Pub/Sub.
+[RabbitMQ](https://www.rabbitmq.com/tutorials/tutorial-two-go) · [Redis Streams](https://redis.io/docs/latest/develop/data-types/streams/) · [Redis Pub/Sub](https://redis.io/docs/latest/develop/pubsub/)
