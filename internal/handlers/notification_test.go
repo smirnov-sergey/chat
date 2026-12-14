@@ -36,6 +36,7 @@ func serveNotificationRequest(handler http.HandlerFunc, req *http.Request) *http
 func TestNotificationHandlerListByRecipient(t *testing.T) {
 	createdAt := time.Date(2026, 12, 14, 15, 0, 0, 0, time.FixedZone("MSK", 3*60*60))
 	readAt := createdAt.Add(time.Minute)
+	messageID := int64(48)
 	for _, tt := range []struct {
 		name  string
 		items []notification.Notification
@@ -44,10 +45,11 @@ func TestNotificationHandlerListByRecipient(t *testing.T) {
 		{
 			name: "notifications",
 			items: []notification.Notification{
-				{ID: 8, ConversationID: 11, Kind: "group_invitation", CreatedAt: createdAt},
+				{ID: 8, ConversationID: 11, ConversationMessageID: &messageID, Kind: notification.KindUserMention, CreatedAt: createdAt},
 				{ID: 7, ConversationID: 10, Kind: "group_invitation", ReadAt: &readAt, CreatedAt: createdAt},
 			},
-			want: `[{"id":8,"conversation_id":11,"kind":"group_invitation","read_at":null,"created_at":"2026-12-14T12:00:00Z"},{"id":7,"conversation_id":10,"kind":"group_invitation","read_at":"2026-12-14T12:01:00Z","created_at":"2026-12-14T12:00:00Z"}]`,
+			want: `[{"id":8,"conversation_id":11,"conversation_message_id":48,"kind":"user_mention","read_at":null,"created_at":"2026-12-14T12:00:00Z"},` +
+				`{"id":7,"conversation_id":10,"conversation_message_id":null,"kind":"group_invitation","read_at":"2026-12-14T12:01:00Z","created_at":"2026-12-14T12:00:00Z"}]`,
 		},
 		{name: "empty", want: "[]"},
 	} {
