@@ -72,6 +72,21 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 			t.Fatalf("list = %+v, want group %d with title %q", list, group.ID, want)
 		}
 	}
+	readOwnershipNotifications := func(cookie *http.Cookie) []dto.NotificationResponse {
+		t.Helper()
+		data := request(http.MethodGet, "/notifications", "", cookie, http.StatusOK)
+		var items []dto.NotificationResponse
+		if err := json.Unmarshal(data, &items); err != nil || items == nil {
+			t.Fatalf("notification list = %s, error = %v, want an array", data, err)
+		}
+		var transfers []dto.NotificationResponse
+		for _, item := range items {
+			if item.ConversationID == group.ID && item.Kind == "group_transfer_ownership" {
+				transfers = append(transfers, item)
+			}
+		}
+		return transfers
+	}
 
 	request(http.MethodGet, detailsPath, "", memberCookie, http.StatusNotFound)
 	request(http.MethodPut, ownerPath, transferBody, ownerCookie, http.StatusNotFound)
@@ -95,7 +110,21 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 
 	request(http.MethodPut, ownerPath, transferBody, memberCookie, http.StatusForbidden)
 	request(http.MethodDelete, leavePath, "", ownerCookie, http.StatusConflict)
+	if items := readOwnershipNotifications(memberCookie); len(items) != 0 {
+		t.Fatalf("ownership notifications before transfer = %+v, want none", items)
+	}
 	assertGroup(request(http.MethodPut, ownerPath, transferBody, ownerCookie, http.StatusOK), member.ID, newName)
+	items := readOwnershipNotifications(memberCookie)
+	if len(items) != 1 || items[0].ID <= 0 || items[0].ReadAt != nil || items[0].CreatedAt.IsZero() {
+		t.Fatalf("new owner's notifications = %+v, want one unread ownership transfer", items)
+	}
+	if items := readOwnershipNotifications(ownerCookie); len(items) != 0 {
+		t.Fatalf("former owner's transfer notifications = %+v, want none", items)
+	}
+	assertGroup(request(http.MethodPut, ownerPath, transferBody, memberCookie, http.StatusOK), member.ID, newName)
+	if after := readOwnershipNotifications(memberCookie); len(after) != 1 || after[0].ID != items[0].ID {
+		t.Fatalf("notifications after transfer to self = %+v, want only notification %d", after, items[0].ID)
+	}
 	assertGroup(request(http.MethodGet, detailsPath, "", ownerCookie, http.StatusOK), member.ID, newName)
 	request(http.MethodPatch, namePath, `{"name":"Прежний владелец"}`, ownerCookie, http.StatusForbidden)
 	const finalName = "Новая команда"
