@@ -118,7 +118,7 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[2], conversation.InvitationStatusDeclined)
-	if err := store.RemoveMember(ctx, group.ID, ids[1], ids[1]); err != nil {
+	if _, err := store.RemoveMember(ctx, group.ID, ids[1], ids[1]); err != nil {
 		t.Fatal(err)
 	}
 	if got, members, err := store.JoinByInvite(ctx, ids[1], activeHash[:]); err != nil || got == nil || got.ID != group.ID || !slices.Equal(members, ids[:]) {

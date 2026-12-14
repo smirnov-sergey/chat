@@ -258,7 +258,7 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, secondID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("declining user's group access error = %v, want ErrNotFound", err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, firstID, firstID); err != nil {
+	if _, err := store.RemoveMember(ctx, group.ID, firstID, firstID); err != nil {
 		t.Fatal(err)
 	}
 	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, firstID, conversation.InvitationStatusAccepted); err != nil || len(memberIDs) != 0 {

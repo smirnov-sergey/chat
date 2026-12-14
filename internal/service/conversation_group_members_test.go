@@ -19,17 +19,18 @@ import (
 func TestConversationServiceRemoveMember(t *testing.T) {
 	dbError := errors.New("database unavailable")
 	for _, tt := range []struct {
-		name     string
-		actorID  int64
-		memberID int64
-		storeErr error
+		name      string
+		actorID   int64
+		memberID  int64
+		remaining []int64
+		storeErr  error
 	}{
-		{name: "leave", actorID: 20, memberID: 20},
+		{name: "leave", actorID: 20, memberID: 20, remaining: []int64{10, 30}},
 		{name: "remove another member", actorID: 10, memberID: 20},
 		{name: "owner cannot leave", actorID: 10, memberID: 10, storeErr: conversation.ErrOwnerCannotLeave},
 		{name: "owner required", actorID: 20, memberID: 30, storeErr: conversation.ErrOwnerRequired},
 		{name: "not found", actorID: 10, memberID: 30, storeErr: conversation.ErrNotFound},
-		{name: "store failure", actorID: 10, memberID: 20, storeErr: dbError},
+		{name: "store failure", actorID: 20, memberID: 20, remaining: []int64{10, 30}, storeErr: dbError},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -38,11 +39,17 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 			defer unsubscribe()
 			listSignals, unsubscribeList := subscriptions.SubscribeList(tt.memberID, []byte("member-session-hash"))
 			defer unsubscribeList()
-			ownerListSignals, unsubscribeOwnerList := subscriptions.SubscribeList(10, []byte("owner-session-hash"))
-			defer unsubscribeOwnerList()
+			ownerMessages, unsubscribeOwner := subscriptions.Subscribe(7, 10, []byte("owner-session-hash"))
+			defer unsubscribeOwner()
+			lists := make(map[int64]<-chan struct{})
+			for _, userID := range []int64{10, 30, 99} {
+				list, unsubscribe := subscriptions.SubscribeList(userID, []byte("list-session-hash"))
+				defer unsubscribe()
+				lists[userID] = list
+			}
 			calls := 0
 			store := fakeConversationGroupStore{
-				removeMember: func(gotCtx context.Context, id, actorID, memberID int64) error {
+				removeMember: func(gotCtx context.Context, id, actorID, memberID int64) ([]int64, error) {
 					calls++
 					if gotCtx != ctx || id != 7 || actorID != tt.actorID || memberID != tt.memberID {
 						t.Fatalf("unexpected store arguments: group=%d, actor=%d, member=%d", id, actorID, memberID)
@@ -52,9 +59,16 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 						t.Fatal("subscription changed before the store returned")
 					case <-listSignals:
 						t.Fatal("list notification arrived before the store returned")
+					case <-ownerMessages:
+						t.Fatal("history notification arrived before the store returned")
 					default:
 					}
-					return tt.storeErr
+					for userID, list := range lists {
+						if len(list) != 0 {
+							t.Fatalf("list notification for %d arrived before the store returned", userID)
+						}
+					}
+					return tt.remaining, tt.storeErr
 				},
 			}
 			s := service.NewConversationService(nil, nil, nil, nil, store, &subscriptions)
@@ -84,10 +98,13 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 					t.Fatal("successful removal did not notify the member's list")
 				}
 			}
-			select {
-			case <-ownerListSignals:
-				t.Fatal("the owner's list changed after member removal")
-			default:
+			if got, want := len(ownerMessages) > 0, tt.storeErr == nil && len(tt.remaining) > 0; got != want {
+				t.Fatalf("remaining member's history notification = %t, want %t", got, want)
+			}
+			for userID, list := range lists {
+				if got, want := len(list) > 0, tt.storeErr == nil && slices.Contains(tt.remaining, userID); got != want {
+					t.Fatalf("list notification for %d = %t, want %t", userID, got, want)
+				}
 			}
 		})
 	}

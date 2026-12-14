@@ -45,7 +45,7 @@ type ConversationGroupStore interface {
 	Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, []int64, error)
 	TransferOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error)
 	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error
-	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
+	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) ([]int64, error)
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
 	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, []int64, error)
 	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) ([]int64, error)
@@ -382,12 +382,18 @@ func (s *ConversationService) RemoveMember(ctx context.Context, conversationID, 
 		return conversation.ErrNotFound
 	}
 
-	if err := s.groupStore.RemoveMember(ctx, conversationID, currentUserID, memberUserID); err != nil {
+	remainingMemberIDs, err := s.groupStore.RemoveMember(ctx, conversationID, currentUserID, memberUserID)
+	if err != nil {
 		return fmt.Errorf("remove group member: %w", err)
 	}
 
 	s.subscriptions.Revoke(conversationID, memberUserID)
-	s.subscriptions.NotifyLists([]int64{memberUserID})
+
+	if len(remainingMemberIDs) > 0 {
+		s.subscriptions.Notify(conversationID)
+	}
+
+	s.subscriptions.NotifyLists(append(remainingMemberIDs, memberUserID))
 
 	return nil
 }

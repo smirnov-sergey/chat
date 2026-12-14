@@ -241,8 +241,22 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("DELETE", ownerPath, "", firstCookie, 409)
 	request("DELETE", ownerPath, "", secondCookie, 403)
 	stream := openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
+	ownerHistoryAfterLeave := openConversationEventStream(t, ctx, eventClient, eventsURL, firstCookie)
+	defer ownerHistoryAfterLeave.Close()
+	ownerListAfterLeave := openConversationEventStream(t, ctx, eventClient, listEventsURL, firstCookie)
+	defer ownerListAfterLeave.Close()
+	memberListAfterLeave := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
+	defer memberListAfterLeave.Close()
 	request("DELETE", memberPath, "", secondCookie, 204)
 	assertStreamClosed(stream)
+	assertEventFrame(t, ownerHistoryAfterLeave, messagesChangedFrame)
+	assertEventFrame(t, ownerListAfterLeave, conversationsChangedFrame)
+	assertEventFrame(t, memberListAfterLeave, conversationsChangedFrame)
+	for _, stream := range []io.ReadCloser{ownerHistoryAfterLeave, ownerListAfterLeave, memberListAfterLeave} {
+		if err := stream.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	request("DELETE", memberPath, "", secondCookie, 404)
 
 	assertMemberAccessRevoked := func() {

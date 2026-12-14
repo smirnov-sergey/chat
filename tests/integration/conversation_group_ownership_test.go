@@ -71,10 +71,10 @@ func TestConversationGroupStoreTransferOwnership(t *testing.T) {
 	if got, err := store.TransferOwnership(ctx, group.ID, ownerID, memberID); got != nil || !errors.Is(err, conversation.ErrOwnerRequired) {
 		t.Fatalf("repeat by former owner = (%+v, %v), want owner required", got, err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, memberID, memberID); !errors.Is(err, conversation.ErrOwnerCannotLeave) {
+	if _, err := store.RemoveMember(ctx, group.ID, memberID, memberID); !errors.Is(err, conversation.ErrOwnerCannotLeave) {
 		t.Fatalf("new owner leave = %v, want owner cannot leave", err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, ownerID, ownerID); err != nil {
+	if _, err := store.RemoveMember(ctx, group.ID, ownerID, ownerID); err != nil {
 		t.Fatalf("former owner leave = %v, want success", err)
 	}
 	assertConversationMessage(t, ctx, db, *message)

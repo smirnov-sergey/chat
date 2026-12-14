@@ -278,55 +278,62 @@ func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, co
 	return memberIDs, nil
 }
 
-func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error {
+// RemoveMember возвращает ID оставшихся участников, если записан самостоятельный выход.
+func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) ([]int64, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 
 	if conversationID <= 0 || currentUserID <= 0 || memberUserID <= 0 {
-		return conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return fmt.Errorf("begin group member removal transaction: %w", err)
+		return nil, fmt.Errorf("begin group member removal transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
-		return err
+		return nil, err
 	}
 
 	group, err := conversationRepository.GetGroupByIDForUser(ctx, conversationID, currentUserID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if currentUserID != memberUserID && group.OwnerUserID != currentUserID {
-		return conversation.ErrOwnerRequired
+		return nil, conversation.ErrOwnerRequired
 	}
 
 	if group.OwnerUserID == memberUserID {
-		return conversation.ErrOwnerCannotLeave
+		return nil, conversation.ErrOwnerCannotLeave
 	}
 
 	if err := conversationRepository.removeMember(ctx, conversationID, memberUserID); err != nil {
-		return err
+		return nil, err
 	}
 
+	var remainingMemberIDs []int64
 	if currentUserID == memberUserID {
 		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, memberUserID,
 			conversation.MessageKindLeftGroup, " вышел(а) из группы"); err != nil {
-			return err
+			return nil, err
+		}
+
+		remainingMemberIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit group member removal: %w", err)
+		return nil, fmt.Errorf("commit group member removal: %w", err)
 	}
 
-	return nil
+	return remainingMemberIDs, nil
 }
 
 func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error {

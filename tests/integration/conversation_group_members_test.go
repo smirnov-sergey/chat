@@ -36,20 +36,20 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 		t.Fatalf("members before leaving = %v, want %v", userIDs, ids[:2])
 	}
 
-	if err := store.RemoveMember(ctx, group.ID, ownerID, ownerID); !errors.Is(err, conversation.ErrOwnerCannotLeave) {
+	if _, err := store.RemoveMember(ctx, group.ID, ownerID, ownerID); !errors.Is(err, conversation.ErrOwnerCannotLeave) {
 		t.Fatalf("owner leave: got %v, want ErrOwnerCannotLeave", err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, outsiderID, memberID); !errors.Is(err, conversation.ErrNotFound) {
+	if _, err := store.RemoveMember(ctx, group.ID, outsiderID, memberID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("outsider removal: got %v, want ErrNotFound", err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, memberID, ownerID); !errors.Is(err, conversation.ErrOwnerRequired) {
+	if _, err := store.RemoveMember(ctx, group.ID, memberID, ownerID); !errors.Is(err, conversation.ErrOwnerRequired) {
 		t.Fatalf("non-owner removal: got %v, want ErrOwnerRequired", err)
 	}
 
-	if err := store.RemoveMember(ctx, group.ID, memberID, memberID); err != nil {
-		t.Fatal(err)
+	if remaining, err := store.RemoveMember(ctx, group.ID, memberID, memberID); err != nil || !slices.Equal(remaining, []int64{ownerID}) {
+		t.Fatalf("leave = (%v, %v), want remaining member %d", remaining, err, ownerID)
 	}
-	if err := store.RemoveMember(ctx, group.ID, memberID, memberID); !errors.Is(err, conversation.ErrNotFound) {
+	if _, err := store.RemoveMember(ctx, group.ID, memberID, memberID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("repeated leave: got %v, want ErrNotFound", err)
 	}
 
@@ -89,10 +89,10 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, memberID, conversation.InvitationStatusAccepted); err != nil || !slices.Equal(memberIDs, ids[:2]) {
 		t.Fatalf("accept invitation = (%v, %v), want members %v", memberIDs, err, ids[:2])
 	}
-	if err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil {
-		t.Fatal(err)
+	if remaining, err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil || len(remaining) != 0 {
+		t.Fatalf("owner removal = (%v, %v), want no recipients for a leave event", remaining, err)
 	}
-	if err := store.RemoveMember(ctx, group.ID, ownerID, memberID); !errors.Is(err, conversation.ErrNotFound) {
+	if _, err := store.RemoveMember(ctx, group.ID, ownerID, memberID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("repeated removal: got %v, want ErrNotFound", err)
 	}
 	if _, err := history.List(ctx, group.ID, memberID, nil); !errors.Is(err, conversation.ErrNotFound) {
@@ -123,10 +123,10 @@ func TestConversationGroupStoreRemoveMemberRollsBackWhenLeaveMessageFails(t *tes
 		t.Fatal(err)
 	}
 
-	err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[1], ids[1])
+	remaining, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[1], ids[1])
 	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_leave_message" {
-		t.Fatalf("leave group = %v, want a leave message constraint violation", err)
+	if len(remaining) != 0 || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_leave_message" {
+		t.Fatalf("leave group = (%v, %v), want no recipients and a leave message constraint violation", remaining, err)
 	}
 	if _, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[1]); err != nil {
 		t.Fatalf("member's access after rollback = %v, want access", err)
