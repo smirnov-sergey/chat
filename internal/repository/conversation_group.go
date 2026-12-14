@@ -259,6 +259,12 @@ func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, co
 		}
 	}
 
+	if joined {
+		if err := conversationRepository.createGroupJoinMessage(ctx, conversationID, currentUserID, conversation.MessageKindJoinedByInvitation, " вступил(а) в группу по персональному приглашению"); err != nil {
+			return false, err
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit group invitation response: %w", err)
 	}
@@ -381,21 +387,8 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 
 	var memberIDs []int64
 	if joined {
-		var username string
-
-		if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1", currentUserID).Scan(&username); err != nil {
-			return nil, nil, fmt.Errorf("read joining user's username: %w", err)
-		}
-
-		message := &conversation.Message{
-			ConversationID: conversationID,
-			SenderUserID:   currentUserID,
-			Kind:           conversation.MessageKindJoinedByLink,
-			Text:           username + " вступил(а) в группу по ссылке-приглашению",
-			CreatedAt:      time.Now().UTC(),
-		}
-
-		if err := NewConversationMessageRepository(tx).Create(ctx, message); err != nil {
+		if err := conversationRepository.createGroupJoinMessage(ctx, conversationID, currentUserID,
+			conversation.MessageKindJoinedByLink, " вступил(а) в группу по ссылке-приглашению"); err != nil {
 			return nil, nil, err
 		}
 
@@ -410,6 +403,23 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 	}
 
 	return group, memberIDs, nil
+}
+
+func (repo *ConversationRepository) createGroupJoinMessage(ctx context.Context, conversationID, userID int64, kind conversation.MessageKind, textSuffix string) error {
+	var username string
+	if err := repo.db.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1", userID).Scan(&username); err != nil {
+		return fmt.Errorf("read joining user's username: %w", err)
+	}
+
+	message := &conversation.Message{
+		ConversationID: conversationID,
+		SenderUserID:   userID,
+		Kind:           kind,
+		Text:           username + textSuffix,
+		CreatedAt:      time.Now().UTC(),
+	}
+
+	return NewConversationMessageRepository(repo.db).Create(ctx, message)
 }
 
 // addGroupMember вызывается в транзакции под блокировкой переписки.

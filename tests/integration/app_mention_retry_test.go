@@ -95,7 +95,7 @@ func testAppMentionNotificationRetry(t *testing.T, ctx context.Context, db *sql.
 
 	var history dto.ConversationMessagePageResponse
 	data = request(http.MethodGet, messagesPath, "", recipientCookie, http.StatusOK)
-	if err := json.Unmarshal(data, &history); err != nil || len(history.Messages) != 1 ||
+	if err := json.Unmarshal(data, &history); err != nil || len(history.Messages) != 2 ||
 		history.Messages[0].ID != message.ID || history.Messages[0].Text != messageText {
 		t.Fatalf("history after failed notification = (%s, %v), want message %d", data, err, message.ID)
 	}

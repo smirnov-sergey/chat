@@ -75,17 +75,14 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertEmptyGroupInList := func(groupID int64, wantPresent bool) {
+	assertGroupAbsentFromList := func(groupID int64) {
 		t.Helper()
 		items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
 		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool {
 			return item.ID == groupID
 		})
-		if (index >= 0) != wantPresent {
-			t.Fatalf("list = %+v, want group %d present: %t", items, groupID, wantPresent)
-		}
-		if index >= 0 && items[index].LastMessage != nil {
-			t.Fatal("the empty group must have no last message")
+		if index >= 0 {
+			t.Fatalf("list = %+v, want group %d to be absent", items, groupID)
 		}
 	}
 	assertPendingInvitations := func(cookie *http.Cookie, groupIDs ...int64) {
@@ -114,7 +111,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if created[i].ID <= 0 || created[i].Type != conversation.TypeGroup || created[i].OwnerUserID != owner.ID || created[i].Name != "Семья" || created[i].CreatedAt.IsZero() {
 			t.Fatalf("unexpected group: %+v", created[i])
 		}
-		assertEmptyGroupInList(created[i].ID, false)
+		assertGroupAbsentFromList(created[i].ID)
 	}
 	if created[0].ID == created[1].ID || countGroups() != initialCount+2 {
 		t.Fatal("repeated creation must create distinct groups")
@@ -129,7 +126,11 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	listStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
 	request("PATCH", invitationPath, `{"status":"accepted"}`, secondCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
-	assertEmptyGroupInList(created[0].ID, true)
+	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
+	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
+	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != "joined_by_invitation" {
+		t.Fatalf("list = %+v, want the group with an invitation join record", items)
+	}
 	if err := listStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -171,16 +172,21 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &history); err != nil {
 		t.Fatal(err)
 	}
-	if len(history.Messages) != 2 || history.NextCursor != nil {
+	if len(history.Messages) != 3 || history.NextCursor != nil {
 		t.Fatalf("unexpected group history: %+v", history)
 	}
-	for _, message := range history.Messages {
+	for _, message := range history.Messages[:2] {
 		if message.ConversationID != created[0].ID || message.Text != "Привет группе!" {
 			t.Fatalf("unexpected group message: %+v", message)
 		}
 	}
 	if history.Messages[0].SenderUserID == history.Messages[1].SenderUserID {
 		t.Fatal("history must include messages from both participants")
+	}
+	if record := history.Messages[2]; record.Kind != "joined_by_invitation" ||
+		record.ConversationID != created[0].ID || record.SenderUserID != history.Messages[0].SenderUserID ||
+		record.Text != "anna вступил(а) в группу по персональному приглашению" {
+		t.Fatalf("unexpected invitation join record: %+v", record)
 	}
 	member, err := repository.NewUserRepository(db).GetByUsername(ctx, "anna")
 	if err != nil {
@@ -232,7 +238,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		request("POST", invitationsPath, `{"usernames":[" ANNA ","anna","ivan"]}`, firstCookie, 204)
 	}
 	request("GET", path, "", secondCookie, 404)
-	assertEmptyGroupInList(created[0].ID, false)
+	assertGroupAbsentFromList(created[0].ID)
 	assertPendingInvitations(secondCookie, created[1].ID)
 	testAppGroupInvite(t, ctx, client, baseURL, created[0], firstCookie, secondCookie)
 	var memberCount int
@@ -267,7 +273,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerHistory.Messages) != 4 || ownerHistory.Messages[0].SenderUserID != member.ID ||
+	if len(ownerHistory.Messages) != 2+len(history.Messages) || ownerHistory.Messages[0].SenderUserID != member.ID ||
 		ownerHistory.Messages[0].Text != "Снова в группе" || ownerHistory.Messages[1] != joinRecord {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
 	}
@@ -293,7 +299,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("POST", emptyGroupPath+"/invitations", `{"usernames":["anna"]}`, firstCookie, 204)
 	request("PATCH", emptyGroupInvitationPath, `{"status":"accepted"}`, firstCookie, 404)
 	assertPendingInvitations(secondCookie, emptyGroupID)
-	assertEmptyGroupInList(emptyGroupID, false)
+	assertGroupAbsentFromList(emptyGroupID)
 	var link dto.ConversationGroupInviteResponse
 	if err := json.Unmarshal(request("POST", emptyGroupPath+"/invite", "", firstCookie, 200), &link); err != nil || link.Token == "" {
 		t.Fatalf("issue must return a token, decode error = %v", err)
@@ -304,8 +310,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("POST", "/conversations/join", string(joinBody), secondCookie, 200)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
-	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
-	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == emptyGroupID })
+	items = readAppConversationList(t, ctx, client, baseURL, secondCookie)
+	index = slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == emptyGroupID })
 	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != conversation.MessageKindJoinedByLink {
 		t.Fatalf("list = %+v, want the joined group with a join record", items)
 	}
@@ -313,7 +319,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("PATCH", emptyGroupInvitationPath, `{"status":"accepted"}`, secondCookie, 204)
 	request("DELETE", emptyGroupMemberPath, "", firstCookie, 204)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
-	assertEmptyGroupInList(emptyGroupID, false)
+	assertGroupAbsentFromList(emptyGroupID)
 	if err := listStream.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +340,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	assertPendingInvitations(secondCookie)
 	request("GET", declinedGroupPath, "", secondCookie, 404)
 	request("GET", declinedGroupPath+"/messages", "", secondCookie, 404)
-	assertEmptyGroupInList(declinedGroup.ID, false)
+	assertGroupAbsentFromList(declinedGroup.ID)
 
 	previous := history.Messages[0]
 	for _, tt := range []struct {

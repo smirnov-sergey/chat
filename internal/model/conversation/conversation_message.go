@@ -5,8 +5,9 @@ import "time"
 type MessageKind string
 
 const (
-	MessageKindSent         MessageKind = "sent"
-	MessageKindJoinedByLink MessageKind = "joined_by_link"
+	MessageKindSent               MessageKind = "sent"
+	MessageKindJoinedByLink       MessageKind = "joined_by_link"
+	MessageKindJoinedByInvitation MessageKind = "joined_by_invitation"
 )
 
 type Message struct {

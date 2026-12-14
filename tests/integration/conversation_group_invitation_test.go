@@ -265,6 +265,72 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 		t.Fatalf("accept after leaving = (%t, %v), want (false, nil)", joined, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
+
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history.Messages) != 1 {
+		t.Fatalf("group history = %+v, want one join record", history.Messages)
+	}
+	message := history.Messages[0]
+	if message.Kind != "joined_by_invitation" || message.SenderUserID != firstID ||
+		message.ConversationID != group.ID || message.Text != "anna вступил(а) в группу по персональному приглашению" {
+		t.Fatalf("unexpected group join record: %+v", message)
+	}
+}
+
+func TestConversationGroupStoreRespondToInvitationDoesNotRecordExistingMember(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO conversations_group_invitations (conversation_id, user_id, created_at)
+		VALUES ($1, $2, $3)`, group.ID, ids[1], now); err != nil {
+		t.Fatal(err)
+	}
+
+	store := repository.NewConversationGroupStore(db)
+	if joined, err := store.RespondToInvitation(ctx, group.ID, ids[1], conversation.InvitationStatusAccepted); err != nil || joined {
+		t.Fatalf("accept as an existing member = (%t, %v), want (false, nil)", joined, err)
+	}
+	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	if err != nil || len(history.Messages) != 0 {
+		t.Fatalf("existing member's group history = (%+v, %v), want empty", history, err)
+	}
+}
+
+func TestConversationGroupStoreRespondToInvitationRollsBackWhenJoinMessageFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	store := repository.NewConversationGroupStore(db)
+	ownerID, recipientID := ids[0], ids[1]
+	group, err := store.Create(ctx, "Семья", ownerID, ids[1:2], time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		ALTER TABLE conversations_messages
+		ADD CONSTRAINT reject_invitation_join_message CHECK (kind <> 'joined_by_invitation')`); err != nil {
+		t.Fatal(err)
+	}
+
+	joined, err := store.RespondToInvitation(ctx, group.ID, recipientID, conversation.InvitationStatusAccepted)
+	var pgErr *pgconn.PgError
+	if joined || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_invitation_join_message" {
+		t.Fatalf("accept invitation = (%t, %v), want a join message constraint violation", joined, err)
+	}
+
+	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
+	assertConversationCounts(t, ctx, db, 1, 0, 1)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	if err != nil || len(history.Messages) != 0 {
+		t.Fatalf("group history after rollback = (%+v, %v), want empty", history, err)
+	}
 }
 
 func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
@@ -329,6 +395,11 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, pendingID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("pending user's group access error = %v, want ErrNotFound", err)
+	}
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	if err != nil || len(history.Messages) != 1 || history.Messages[0].SenderUserID != acceptedID ||
+		history.Messages[0].Kind != "joined_by_invitation" {
+		t.Fatalf("group history = (%+v, %v), want one join record for user %d", history, err, acceptedID)
 	}
 }
 
