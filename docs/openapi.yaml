@@ -2027,17 +2027,34 @@ paths:
       summary: Список уведомлений
       operationId: listNotifications
       description: |
-        Возвращает уведомления текущего пользователя, определённого по сессии.
-        Список отсортирован по убыванию времени создания и ID. Если уведомлений
-        нет, возвращается пустой массив. Ответ на приглашение сохраняет
-        уведомление в списке.
+        Возвращает до 50 уведомлений текущего пользователя по убыванию времени
+        создания и, при равном времени, по убыванию ID.
+        Без курсора возвращается первая страница. Для следующей страницы передайте
+        `next_cursor.id` как `before_id` и `next_cursor.created_at` как
+        `before_created_at`. Уведомление на границе курсора в страницу не входит.
+        Ответ на приглашение сохраняет уведомление в списке.
         Для упоминания `conversation_message_id` содержит ID сообщения
         в переписке `conversation_id`.
       security:
         - sessionCookie: []
+      parameters:
+        - name: before_id
+          in: query
+          description: ID из курсора предыдущей страницы. Передаётся один раз вместе с before_created_at.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+        - name: before_created_at
+          in: query
+          description: Время из курсора предыдущей страницы в формате RFC 3339. Передаётся один раз вместе с before_id.
+          schema:
+            type: string
+            format: date-time
       responses:
         '200':
-          description: Список уведомлений пользователя.
+          description: Страница уведомлений пользователя.
           headers:
             Cache-Control:
               schema:
@@ -2046,9 +2063,15 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/NotificationResponse'
+                $ref: '#/components/schemas/NotificationPageResponse'
+        '400':
+          description: Некорректный курсор или кодирование query-параметров.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: invalid notification cursor
         '401':
           $ref: '#/components/responses/ConversationUnauthorized'
         '500':
@@ -2655,6 +2678,36 @@ components:
           format: date-time
           description: При регистрации равно created_at.
           example: '2026-11-16T12:00:00Z'
+    NotificationPageResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - notifications
+        - next_cursor
+      properties:
+        notifications:
+          type: array
+          maxItems: 50
+          description: При отсутствии уведомлений возвращается пустой массив.
+          items:
+            $ref: '#/components/schemas/NotificationResponse'
+        next_cursor:
+          type: [object, 'null']
+          description: Курсор последнего уведомления на странице, если есть продолжение. Иначе null.
+          additionalProperties: false
+          required:
+            - id
+            - created_at
+          properties:
+            id:
+              type: integer
+              format: int64
+              minimum: 1
+              maximum: 9223372036854775807
+            created_at:
+              type: string
+              format: date-time
+
     NotificationResponse:
       type: object
       additionalProperties: false
