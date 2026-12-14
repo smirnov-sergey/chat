@@ -224,6 +224,9 @@ func TestAppRunAuthentication(t *testing.T) {
 	t.Run("group management", func(t *testing.T) {
 		testAppConversationGroupManagement(t, ctx, client, baseURL, cookies[0], otherCookies[0])
 	})
+	t.Run("notifications", func(t *testing.T) {
+		testAppNotifications(t, ctx, client, baseURL, cookies[0], otherCookies[0])
+	})
 	t.Run("profile photo lifecycle", func(t *testing.T) {
 		readPhoto := func(cookie *http.Cookie, wantStatus int) []byte {
 			t.Helper()
