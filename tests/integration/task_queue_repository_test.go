@@ -197,6 +197,96 @@ func TestTaskQueueRepositoryCompleteUserMention(t *testing.T) {
 	}
 }
 
+func TestTaskQueueRepositoryScheduleRetryAndMarkFailed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, userIDs := conversationTestDB(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	begin := func() *sql.Tx {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback() })
+		return tx
+	}
+	tx := begin()
+	if err := repository.NewTaskQueueRepository(tx).EnqueueUserMentions(ctx, group.ID, message.ID, []string{"anna"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	assertUnavailable := func(queue *repository.TaskQueueRepository, at time.Time) {
+		t.Helper()
+		task, err := queue.LockNextUserMention(ctx, at)
+		if err != nil || task != nil {
+			t.Fatalf("task at %v = (%+v, %v), want no ready task", at, task, err)
+		}
+	}
+
+	assertState := func(taskID int64, wantAttempts int, wantError string, wantAvailableAt time.Time, wantFailedAt sql.NullTime) {
+		t.Helper()
+		var attempts int
+		var storedError string
+		var availableAt time.Time
+		var failedAt sql.NullTime
+		if err := db.QueryRowContext(ctx, `
+			SELECT attempts, last_error, available_at, failed_at FROM task_queue WHERE id = $1`, taskID).
+			Scan(&attempts, &storedError, &availableAt, &failedAt); err != nil {
+			t.Fatal(err)
+		}
+		if attempts != wantAttempts || storedError != wantError || !availableAt.Equal(wantAvailableAt) ||
+			failedAt.Valid != wantFailedAt.Valid || !failedAt.Time.Equal(wantFailedAt.Time) {
+			t.Fatalf("task state = (%d, %q, %v, %v), want (%d, %q, %v, %v)",
+				attempts, storedError, availableAt, failedAt, wantAttempts, wantError, wantAvailableAt, wantFailedAt)
+		}
+	}
+
+	retryTx := begin()
+	queue := repository.NewTaskQueueRepository(retryTx)
+	task, err := queue.LockNextUserMention(ctx, now.Add(time.Minute))
+	if err != nil || task == nil {
+		t.Fatalf("lock initial task = (%+v, %v)", task, err)
+	}
+	taskID := task.ID
+	retryAt := now.Add(17 * time.Minute)
+	const retryError = "notification insert failed"
+	if err := queue.ScheduleRetry(ctx, taskID, retryAt, retryError); err != nil {
+		t.Fatal(err)
+	}
+	if err := retryTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	assertState(taskID, 1, retryError, retryAt, sql.NullTime{})
+
+	failureTx := begin()
+	queue = repository.NewTaskQueueRepository(failureTx)
+	assertUnavailable(queue, retryAt.Add(-time.Microsecond))
+	task, err = queue.LockNextUserMention(ctx, retryAt)
+	if err != nil || task == nil || task.ID != taskID || task.Attempts != 1 {
+		t.Fatalf("lock scheduled task = (%+v, %v), want task %d with one failure", task, err, taskID)
+	}
+	failedAt := retryAt.Add(time.Second)
+	const finalError = "notification insert failed again"
+	if err := queue.MarkFailed(ctx, task.ID, failedAt, finalError); err != nil {
+		t.Fatal(err)
+	}
+	if err := failureTx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	assertState(taskID, 2, finalError, retryAt, sql.NullTime{Time: failedAt, Valid: true})
+	assertUnavailable(repository.NewTaskQueueRepository(begin()), failedAt.Add(time.Hour))
+}
+
 func TestTaskQueueRepositoryEnqueueUserMentions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

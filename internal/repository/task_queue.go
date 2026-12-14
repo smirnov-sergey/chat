@@ -80,6 +80,36 @@ func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID
 	return nil
 }
 
+// ScheduleRetry записывает ошибку заблокированной задачи и назначает время следующей попытки.
+func (repo *TaskQueueRepository) ScheduleRetry(ctx context.Context, taskID int64, availableAt time.Time, lastError string) error {
+	if _, err := repo.tx.ExecContext(ctx, `
+		UPDATE task_queue
+		SET attempts = attempts + 1,
+		    last_error = $3,
+		    available_at = $2
+		WHERE id = $1
+		  AND failed_at IS NULL`, taskID, availableAt, lastError); err != nil {
+		return fmt.Errorf("schedule task retry: %w", err)
+	}
+
+	return nil
+}
+
+// MarkFailed отмечает окончательный сбой заблокированной задачи.
+func (repo *TaskQueueRepository) MarkFailed(ctx context.Context, taskID int64, failedAt time.Time, lastError string) error {
+	if _, err := repo.tx.ExecContext(ctx, `
+		UPDATE task_queue
+		SET attempts = attempts + 1,
+		    last_error = $3,
+		    failed_at = $2
+		WHERE id = $1
+		  AND failed_at IS NULL`, taskID, failedAt, lastError); err != nil {
+		return fmt.Errorf("mark task failed: %w", err)
+	}
+
+	return nil
+}
+
 // EnqueueUserMentions ставит задачи в транзакции вызывающего кода.
 func (repo *TaskQueueRepository) EnqueueUserMentions(ctx context.Context, conversationID, messageID int64, usernames []string) error {
 	if len(usernames) == 0 {
