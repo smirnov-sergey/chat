@@ -21,6 +21,7 @@ import (
 	"chat/internal/router"
 	"chat/internal/service"
 	"chat/internal/storage"
+	"chat/internal/worker"
 )
 
 const sessionLifetime = 7 * 24 * time.Hour
@@ -146,6 +147,19 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	l.Info("PostgreSQL connected")
 	l.Info("HTTP server listening", "addr", listener.Addr().String())
+
+	mentionWorker := worker.NewUserMentionWorker(db, l.With("component", "user_mention_worker"))
+	workerCtx, stopWorker := context.WithCancel(ctx)
+	workerDone := make(chan struct{})
+
+	go func() {
+		defer close(workerDone)
+		mentionWorker.Run(workerCtx)
+	}()
+	defer func() {
+		stopWorker()
+		<-workerDone
+	}()
 
 	if err := serve(ctx, server, listener, 10*time.Second, l); err != nil {
 		return err
