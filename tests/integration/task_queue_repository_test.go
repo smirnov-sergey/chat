@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/notification"
 	"chat/internal/model/taskqueue"
 	"chat/internal/repository"
 
@@ -89,6 +90,111 @@ func TestTaskQueueRepositoryLockNextUserMention(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNext(lastTx, oldest)
+}
+
+func TestTaskQueueRepositoryCompleteUserMention(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		alreadyRead bool
+		rollback    bool
+	}{
+		{name: "creates the notification and removes the task"},
+		{name: "preserves an existing notification", alreadyRead: true},
+		{name: "restores the task on rollback", rollback: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			db, userIDs := conversationTestDB(t, ctx)
+			now := time.Now().UTC().Truncate(time.Microsecond)
+			group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
+			message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			enqueueTx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer enqueueTx.Rollback()
+			if err := repository.NewTaskQueueRepository(enqueueTx).EnqueueUserMentions(ctx, group.ID, message.ID, []string{"anna"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := enqueueTx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+
+			var existingID int64
+			readAt := message.CreatedAt.Add(time.Minute)
+			if tt.alreadyRead {
+				if err := db.QueryRowContext(ctx, `
+					INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at, read_at)
+					VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+					group.ID, userIDs[1], notification.KindUserMention, message.ID, message.CreatedAt, readAt).Scan(&existingID); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			queue := repository.NewTaskQueueRepository(tx)
+			task, err := queue.LockNextUserMention(ctx, now.Add(time.Hour))
+			if err != nil || task == nil {
+				t.Fatalf("lock mention task = (%+v, %v)", task, err)
+			}
+			if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+				t.Fatal(err)
+			}
+			if tt.rollback {
+				if err := tx.Rollback(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+
+			var taskExists, detailsExist bool
+			if err := db.QueryRowContext(ctx, `
+				SELECT EXISTS (SELECT 1 FROM task_queue WHERE id = $1),
+				       EXISTS (SELECT 1 FROM task_queue_user_mentions WHERE task_id = $1)`,
+				task.ID).Scan(&taskExists, &detailsExist); err != nil {
+				t.Fatal(err)
+			}
+			if taskExists != tt.rollback || detailsExist != tt.rollback {
+				t.Fatalf("task exists = %v, details exist = %v, want both %v", taskExists, detailsExist, tt.rollback)
+			}
+
+			var id, conversationID, recipientUserID int64
+			var kind string
+			var createdAt time.Time
+			var storedReadAt sql.NullTime
+			err = db.QueryRowContext(ctx, `
+				SELECT id, conversation_id, recipient_user_id, kind, created_at, read_at
+				FROM notifications WHERE conversation_message_id = $1`, message.ID).
+				Scan(&id, &conversationID, &recipientUserID, &kind, &createdAt, &storedReadAt)
+			if tt.rollback {
+				if !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("notification after rollback = (%d, %v), want no row", id, err)
+				}
+				return
+			}
+			if err != nil || conversationID != group.ID || recipientUserID != userIDs[1] ||
+				kind != notification.KindUserMention || !createdAt.Equal(message.CreatedAt) {
+				t.Fatalf("mention notification = (conversation %d, recipient %d, kind %q, created_at %v, error %v)",
+					conversationID, recipientUserID, kind, createdAt, err)
+			}
+			if storedReadAt.Valid != tt.alreadyRead {
+				t.Fatalf("notification read_at = %v, want read = %v", storedReadAt, tt.alreadyRead)
+			}
+			if tt.alreadyRead && (id != existingID || !storedReadAt.Time.Equal(readAt)) {
+				t.Fatalf("existing notification changed: id = %d, read_at = %v", id, storedReadAt)
+			}
+		})
+	}
 }
 
 func TestTaskQueueRepositoryEnqueueUserMentions(t *testing.T) {

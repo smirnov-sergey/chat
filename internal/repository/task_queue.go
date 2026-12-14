@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"chat/internal/model/notification"
 	"chat/internal/model/taskqueue"
 )
 
@@ -49,6 +50,34 @@ func (repo *TaskQueueRepository) LockNextUserMention(ctx context.Context, now ti
 	}
 
 	return &task, nil
+}
+
+// CompleteUserMention записывает уведомление и удаляет заблокированную задачу в той же транзакции.
+func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID int64) error {
+	if _, err := repo.tx.ExecContext(ctx, `
+		INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
+		SELECT conversations_messages.conversation_id, task_queue_user_mentions.recipient_user_id,
+		       $3::text, conversations_messages.id, conversations_messages.created_at
+		FROM task_queue
+			JOIN task_queue_user_mentions ON task_queue_user_mentions.task_id = task_queue.id
+			JOIN conversations_messages ON conversations_messages.id = task_queue_user_mentions.conversation_message_id
+		WHERE task_queue.id = $1
+		  AND task_queue.kind = $2
+		ON CONFLICT (conversation_message_id, recipient_user_id)
+		WHERE kind = 'user_mention' DO NOTHING`, taskID, taskKindNotifyUserMention, notification.KindUserMention); err != nil {
+		return fmt.Errorf("create queued mention notification: %w", err)
+	}
+
+	if _, err := repo.tx.ExecContext(ctx, `
+		DELETE FROM task_queue
+		USING task_queue_user_mentions
+		WHERE task_queue.id = $1
+		  AND task_queue.kind = $2
+		  AND task_queue_user_mentions.task_id = task_queue.id`, taskID, taskKindNotifyUserMention); err != nil {
+		return fmt.Errorf("delete completed mention task: %w", err)
+	}
+
+	return nil
 }
 
 // EnqueueUserMentions ставит задачи в транзакции вызывающего кода.
