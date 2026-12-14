@@ -145,4 +145,43 @@ func TestNotificationsMigration(t *testing.T) {
 		notificationID, wantReadAt).Scan(&readAt); err != nil || !readAt.Valid || !readAt.Time.Equal(wantReadAt) {
 		t.Fatalf("updated read_at = (%v, %v), want %v", readAt, err, wantReadAt)
 	}
+
+	t.Run("ownership transfer kind", func(t *testing.T) {
+		const migrationName = "00014_add_group_ownership_notification_kind.sql"
+		data, err := fs.ReadFile(files, migrationName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		migrations[migrationName] = &fstest.MapFile{Data: data}
+		if count, err := migrate.Up(ctx, db, migrations); err != nil || count != 1 {
+			t.Fatalf("apply ownership notification migration = (%d, %v), want (1, nil)", count, err)
+		}
+
+		var kind string
+		var readAt sql.NullTime
+		err = db.QueryRowContext(ctx, "SELECT kind, read_at FROM notifications WHERE id = $1", notificationID).
+			Scan(&kind, &readAt)
+		if err != nil || kind != groupInvitation || !readAt.Valid || !readAt.Time.Equal(wantReadAt) {
+			t.Fatalf("existing notification after migration = (%q, %v, %v), want invitation read at %v", kind, readAt, err, wantReadAt)
+		}
+
+		const transferOwnership = "group_transfer_ownership"
+		for _, createdAt := range []time.Time{now.Add(time.Hour), now.Add(2 * time.Hour)} {
+			if _, err := db.ExecContext(ctx, insertNotification, groupID, recipientID, transferOwnership, createdAt); err != nil {
+				t.Fatalf("insert ownership notification at %v: %v", createdAt, err)
+			}
+		}
+		for _, tt := range []struct {
+			kind, code, constraint string
+		}{
+			{groupInvitation, "23505", "notifications_group_invitation_unique"},
+			{"unknown", "23514", "notifications_kind_check"},
+		} {
+			_, err := db.ExecContext(ctx, insertNotification, groupID, recipientID, tt.kind, now)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != tt.code || pgErr.ConstraintName != tt.constraint {
+				t.Fatalf("insert %q error = %v, want PostgreSQL code %s, constraint %s", tt.kind, err, tt.code, tt.constraint)
+			}
+		}
+	})
 }
