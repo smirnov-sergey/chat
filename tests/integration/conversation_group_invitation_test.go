@@ -231,22 +231,22 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 		name             string
 		groupID, actorID int64
 		response         conversation.InvitationStatus
-		wantJoined       bool
+		wantMemberIDs    []int64
 		wantErr          error
 	}{
-		{"missing group", group.ID + 1, firstID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationNotFound},
-		{"owner without invitation", group.ID, ownerID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationNotFound},
-		{"invalid response", group.ID, firstID, conversation.InvitationStatusPending, false, conversation.ErrInvalidInvitationResponse},
-		{"accept", group.ID, firstID, conversation.InvitationStatusAccepted, true, nil},
-		{"accept again", group.ID, firstID, conversation.InvitationStatusAccepted, false, nil},
-		{"decline after accepting", group.ID, firstID, conversation.InvitationStatusDeclined, false, conversation.ErrInvitationAlreadyAnswered},
-		{"decline", group.ID, secondID, conversation.InvitationStatusDeclined, false, nil},
-		{"decline again", group.ID, secondID, conversation.InvitationStatusDeclined, false, nil},
-		{"accept after declining", group.ID, secondID, conversation.InvitationStatusAccepted, false, conversation.ErrInvitationAlreadyAnswered},
+		{"missing group", group.ID + 1, firstID, conversation.InvitationStatusAccepted, nil, conversation.ErrInvitationNotFound},
+		{"owner without invitation", group.ID, ownerID, conversation.InvitationStatusAccepted, nil, conversation.ErrInvitationNotFound},
+		{"invalid response", group.ID, firstID, conversation.InvitationStatusPending, nil, conversation.ErrInvalidInvitationResponse},
+		{"accept", group.ID, firstID, conversation.InvitationStatusAccepted, []int64{ownerID, firstID}, nil},
+		{"accept again", group.ID, firstID, conversation.InvitationStatusAccepted, nil, nil},
+		{"decline after accepting", group.ID, firstID, conversation.InvitationStatusDeclined, nil, conversation.ErrInvitationAlreadyAnswered},
+		{"decline", group.ID, secondID, conversation.InvitationStatusDeclined, nil, nil},
+		{"decline again", group.ID, secondID, conversation.InvitationStatusDeclined, nil, nil},
+		{"accept after declining", group.ID, secondID, conversation.InvitationStatusAccepted, nil, conversation.ErrInvitationAlreadyAnswered},
 	} {
-		joined, err := store.RespondToInvitation(ctx, tt.groupID, tt.actorID, tt.response)
-		if joined != tt.wantJoined || !errors.Is(err, tt.wantErr) {
-			t.Fatalf("%s: response = (%t, %v), want (%t, %v)", tt.name, joined, err, tt.wantJoined, tt.wantErr)
+		memberIDs, err := store.RespondToInvitation(ctx, tt.groupID, tt.actorID, tt.response)
+		if !slices.Equal(memberIDs, tt.wantMemberIDs) || !errors.Is(err, tt.wantErr) {
+			t.Fatalf("%s: response = (%v, %v), want (%v, %v)", tt.name, memberIDs, err, tt.wantMemberIDs, tt.wantErr)
 		}
 	}
 
@@ -261,8 +261,8 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 	if err := store.RemoveMember(ctx, group.ID, firstID, firstID); err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := store.RespondToInvitation(ctx, group.ID, firstID, conversation.InvitationStatusAccepted); err != nil || joined {
-		t.Fatalf("accept after leaving = (%t, %v), want (false, nil)", joined, err)
+	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, firstID, conversation.InvitationStatusAccepted); err != nil || len(memberIDs) != 0 {
+		t.Fatalf("accept after leaving = (%v, %v), want no member IDs and no error", memberIDs, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
 
@@ -293,8 +293,8 @@ func TestConversationGroupStoreRespondToInvitationDoesNotRecordExistingMember(t 
 	}
 
 	store := repository.NewConversationGroupStore(db)
-	if joined, err := store.RespondToInvitation(ctx, group.ID, ids[1], conversation.InvitationStatusAccepted); err != nil || joined {
-		t.Fatalf("accept as an existing member = (%t, %v), want (false, nil)", joined, err)
+	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, ids[1], conversation.InvitationStatusAccepted); err != nil || len(memberIDs) != 0 {
+		t.Fatalf("accept as an existing member = (%v, %v), want no member IDs and no error", memberIDs, err)
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
 	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
@@ -319,10 +319,10 @@ func TestConversationGroupStoreRespondToInvitationRollsBackWhenJoinMessageFails(
 		t.Fatal(err)
 	}
 
-	joined, err := store.RespondToInvitation(ctx, group.ID, recipientID, conversation.InvitationStatusAccepted)
+	memberIDs, err := store.RespondToInvitation(ctx, group.ID, recipientID, conversation.InvitationStatusAccepted)
 	var pgErr *pgconn.PgError
-	if joined || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_invitation_join_message" {
-		t.Fatalf("accept invitation = (%t, %v), want a join message constraint violation", joined, err)
+	if len(memberIDs) != 0 || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_invitation_join_message" {
+		t.Fatalf("accept invitation = (%v, %v), want no member IDs and a join message constraint violation", memberIDs, err)
 	}
 
 	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
@@ -355,17 +355,17 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 	}
 
 	type result struct {
-		userID int64
-		joined bool
-		err    error
+		userID    int64
+		memberIDs []int64
+		err       error
 	}
 	start := make(chan struct{})
 	results := make(chan result, 2)
 	for _, userID := range ids[1:] {
 		go func() {
 			<-start
-			joined, err := store.RespondToInvitation(ctx, group.ID, userID, conversation.InvitationStatusAccepted)
-			results <- result{userID: userID, joined: joined, err: err}
+			memberIDs, err := store.RespondToInvitation(ctx, group.ID, userID, conversation.InvitationStatusAccepted)
+			results <- result{userID: userID, memberIDs: memberIDs, err: err}
 		}()
 	}
 	close(start)
@@ -375,9 +375,9 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 		select {
 		case got := <-results:
 			switch {
-			case got.err == nil && got.joined:
+			case got.err == nil && len(got.memberIDs) == 50 && slices.Contains(got.memberIDs, got.userID):
 				acceptedID = got.userID
-			case errors.Is(got.err, conversation.ErrMemberLimit) && !got.joined:
+			case errors.Is(got.err, conversation.ErrMemberLimit) && len(got.memberIDs) == 0:
 				pendingID = got.userID
 			default:
 				t.Fatalf("unexpected result: %+v", got)

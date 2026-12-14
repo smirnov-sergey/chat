@@ -48,7 +48,7 @@ type ConversationGroupStore interface {
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
 	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, []int64, error)
-	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) (bool, error)
+	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) ([]int64, error)
 }
 
 type ConversationSubscriptions interface {
@@ -461,13 +461,14 @@ func (s *ConversationService) ListPendingGroupInvitations(ctx context.Context, c
 }
 
 func (s *ConversationService) RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) error {
-	joined, err := s.groupStore.RespondToInvitation(ctx, conversationID, currentUserID, response)
+	memberIDs, err := s.groupStore.RespondToInvitation(ctx, conversationID, currentUserID, response)
 	if err != nil {
 		return fmt.Errorf("respond to group invitation: %w", err)
 	}
 
-	if joined {
-		s.subscriptions.NotifyLists([]int64{currentUserID})
+	if len(memberIDs) > 0 {
+		s.subscriptions.Notify(conversationID)
+		s.subscriptions.NotifyLists(memberIDs)
 	}
 
 	return nil

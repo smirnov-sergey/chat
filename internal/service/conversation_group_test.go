@@ -26,7 +26,7 @@ type fakeConversationGroupStore struct {
 	setInviteTokenHash func(context.Context, int64, int64, []byte) error
 	joinByInvite       func(context.Context, int64, []byte) (*conversation.Group, []int64, error)
 
-	respondToInvitation func(context.Context, int64, int64, conversation.InvitationStatus) (bool, error)
+	respondToInvitation func(context.Context, int64, int64, conversation.InvitationStatus) ([]int64, error)
 }
 
 func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, ownerID int64, ids []int64, createdAt time.Time) (*conversation.Group, error) {
@@ -57,7 +57,7 @@ func (fake fakeConversationGroupStore) JoinByInvite(ctx context.Context, userID 
 	return fake.joinByInvite(ctx, userID, tokenHash)
 }
 
-func (fake fakeConversationGroupStore) RespondToInvitation(ctx context.Context, id, actorID int64, response conversation.InvitationStatus) (bool, error) {
+func (fake fakeConversationGroupStore) RespondToInvitation(ctx context.Context, id, actorID int64, response conversation.InvitationStatus) ([]int64, error) {
 	return fake.respondToInvitation(ctx, id, actorID, response)
 }
 

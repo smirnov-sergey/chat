@@ -123,9 +123,21 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("GET", path, "", firstCookie, 200)
 	request("GET", path, "", secondCookie, 404)
 	request("GET", path+"/messages", "", secondCookie, 404)
+	ownerHistoryStream := openConversationEventStream(t, ctx, eventClient, baseURL+path+"/events", firstCookie)
+	defer ownerHistoryStream.Close()
+	ownerListStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, firstCookie)
+	defer ownerListStream.Close()
 	listStream := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
 	request("PATCH", invitationPath, `{"status":"accepted"}`, secondCookie, 204)
+	assertEventFrame(t, ownerHistoryStream, messagesChangedFrame)
+	assertEventFrame(t, ownerListStream, conversationsChangedFrame)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
+	if err := ownerHistoryStream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerListStream.Close(); err != nil {
+		t.Fatal(err)
+	}
 	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
 	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
 	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != "joined_by_invitation" {

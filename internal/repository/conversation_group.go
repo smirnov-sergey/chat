@@ -205,71 +205,77 @@ func (store *ConversationGroupStore) CreateInvitations(ctx context.Context, conv
 	return nil
 }
 
-// RespondToInvitation возвращает признак нового участия в группе.
-func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) (bool, error) {
+// RespondToInvitation возвращает ID участников группы для уведомлений о новом вступлении.
+func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) ([]int64, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return nil, err
 	}
 
 	if conversationID <= 0 || currentUserID <= 0 {
-		return false, conversation.ErrInvitationNotFound
+		return nil, conversation.ErrInvitationNotFound
 	}
 
 	if response != conversation.InvitationStatusAccepted && response != conversation.InvitationStatusDeclined {
-		return false, conversation.ErrInvalidInvitationResponse
+		return nil, conversation.ErrInvalidInvitationResponse
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return false, fmt.Errorf("begin group invitation response transaction: %w", err)
+		return nil, fmt.Errorf("begin group invitation response transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
 		if errors.Is(err, conversation.ErrNotFound) {
-			return false, conversation.ErrInvitationNotFound
+			return nil, conversation.ErrInvitationNotFound
 		}
-		return false, err
+		return nil, err
 	}
 
 	updated, err := conversationRepository.updatePendingGroupInvitation(ctx, conversationID, currentUserID, response)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	if !updated {
 		status, err := conversationRepository.getGroupInvitationStatus(ctx, conversationID, currentUserID)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 
 		if status != response {
-			return false, conversation.ErrInvitationAlreadyAnswered
+			return nil, conversation.ErrInvitationAlreadyAnswered
 		}
 
-		return false, nil
+		return nil, nil
 	}
 
 	var joined bool
 	if response == conversation.InvitationStatusAccepted {
 		joined, err = conversationRepository.addGroupMember(ctx, conversationID, currentUserID)
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 
+	var memberIDs []int64
 	if joined {
 		if err := conversationRepository.createGroupJoinMessage(ctx, conversationID, currentUserID, conversation.MessageKindJoinedByInvitation, " вступил(а) в группу по персональному приглашению"); err != nil {
-			return false, err
+			return nil, err
+		}
+
+		memberIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit group invitation response: %w", err)
+		return nil, fmt.Errorf("commit group invitation response: %w", err)
 	}
 
-	return joined, nil
+	return memberIDs, nil
 }
 
 func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error {

@@ -79,8 +79,8 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if err := store.CreateInvitations(ctx, group.ID, ownerID, []int64{memberID}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := store.RespondToInvitation(ctx, group.ID, memberID, conversation.InvitationStatusAccepted); err != nil || !joined {
-		t.Fatalf("accept invitation = (%t, %v), want a new membership", joined, err)
+	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, memberID, conversation.InvitationStatusAccepted); err != nil || !slices.Equal(memberIDs, ids[:2]) {
+		t.Fatalf("accept invitation = (%v, %v), want members %v", memberIDs, err, ids[:2])
 	}
 	if err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil {
 		t.Fatal(err)
