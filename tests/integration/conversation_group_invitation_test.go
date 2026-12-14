@@ -270,10 +270,10 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(history.Messages) != 1 {
-		t.Fatalf("group history = %+v, want one join record", history.Messages)
+	if len(history.Messages) != 2 || history.Messages[0].Kind != conversation.MessageKindLeftGroup {
+		t.Fatalf("group history = %+v, want a leave record followed by one join record", history.Messages)
 	}
-	message := history.Messages[0]
+	message := history.Messages[1]
 	if message.Kind != "joined_by_invitation" || message.SenderUserID != firstID ||
 		message.ConversationID != group.ID || message.Text != "anna вступил(а) в группу по персональному приглашению" {
 		t.Fatalf("unexpected group join record: %+v", message)

@@ -12,6 +12,8 @@ import (
 	"chat/internal/model/conversation"
 	"chat/internal/repository"
 	"chat/internal/service"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestConversationGroupStoreRemoveMember(t *testing.T) {
@@ -72,8 +74,13 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Messages) != 1 || page.Messages[0].ID != message.ID {
-		t.Fatalf("owner history after member left: got %+v, want message %d", page.Messages, message.ID)
+	if len(page.Messages) != 2 || page.Messages[1].ID != message.ID {
+		t.Fatalf("owner history after member left: got %+v, want a leave record followed by message %d", page.Messages, message.ID)
+	}
+	leaveRecord := page.Messages[0]
+	if leaveRecord.Kind != conversation.MessageKindLeftGroup || leaveRecord.SenderUserID != memberID ||
+		leaveRecord.ConversationID != group.ID || leaveRecord.Text != "anna вышел(а) из группы" {
+		t.Fatalf("unexpected group leave record: %+v", leaveRecord)
 	}
 
 	if err := store.CreateInvitations(ctx, group.ID, ownerID, []int64{memberID}, time.Now().UTC()); err != nil {
@@ -91,11 +98,41 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if _, err := history.List(ctx, group.ID, memberID, nil); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("read history after removal: got %v, want ErrNotFound", err)
 	}
+	page, err = history.List(ctx, group.ID, ownerID, nil)
+	if err != nil || len(page.Messages) != 3 || page.Messages[0].Kind != conversation.MessageKindJoinedByInvitation ||
+		page.Messages[1].ID != leaveRecord.ID || page.Messages[2].ID != message.ID {
+		t.Fatalf("owner history after removal = (%+v, %v), want no new system record", page, err)
+	}
 	_, userIDs, err = messageStore.Create(ctx, group.ID, ownerID, "After removal")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(userIDs, ids[:1]) {
 		t.Fatalf("members after removal = %v, want %v", userIDs, ids[:1])
+	}
+}
+
+func TestConversationGroupStoreRemoveMemberRollsBackWhenLeaveMessageFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], time.Now().UTC())
+	if _, err := db.ExecContext(ctx, `
+		ALTER TABLE conversations_messages
+		ADD CONSTRAINT reject_leave_message CHECK (kind <> 'left_group')`); err != nil {
+		t.Fatal(err)
+	}
+
+	err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[1], ids[1])
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_leave_message" {
+		t.Fatalf("leave group = %v, want a leave message constraint violation", err)
+	}
+	if _, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[1]); err != nil {
+		t.Fatalf("member's access after rollback = %v, want access", err)
+	}
+	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	if err != nil || len(page.Messages) != 0 {
+		t.Fatalf("group history after rollback = (%+v, %v), want empty", page, err)
 	}
 }

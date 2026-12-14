@@ -261,7 +261,7 @@ func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, co
 
 	var memberIDs []int64
 	if joined {
-		if err := conversationRepository.createGroupJoinMessage(ctx, conversationID, currentUserID, conversation.MessageKindJoinedByInvitation, " вступил(а) в группу по персональному приглашению"); err != nil {
+		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, currentUserID, conversation.MessageKindJoinedByInvitation, " вступил(а) в группу по персональному приглашению"); err != nil {
 			return nil, err
 		}
 
@@ -313,6 +313,13 @@ func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversat
 
 	if err := conversationRepository.removeMember(ctx, conversationID, memberUserID); err != nil {
 		return err
+	}
+
+	if currentUserID == memberUserID {
+		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, memberUserID,
+			conversation.MessageKindLeftGroup, " вышел(а) из группы"); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -393,7 +400,7 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 
 	var memberIDs []int64
 	if joined {
-		if err := conversationRepository.createGroupJoinMessage(ctx, conversationID, currentUserID,
+		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, currentUserID,
 			conversation.MessageKindJoinedByLink, " вступил(а) в группу по ссылке-приглашению"); err != nil {
 			return nil, nil, err
 		}
@@ -411,10 +418,10 @@ func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUs
 	return group, memberIDs, nil
 }
 
-func (repo *ConversationRepository) createGroupJoinMessage(ctx context.Context, conversationID, userID int64, kind conversation.MessageKind, textSuffix string) error {
+func (repo *ConversationRepository) createGroupSystemMessage(ctx context.Context, conversationID, userID int64, kind conversation.MessageKind, textSuffix string) error {
 	var username string
 	if err := repo.db.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1", userID).Scan(&username); err != nil {
-		return fmt.Errorf("read joining user's username: %w", err)
+		return fmt.Errorf("read username for group system message: %w", err)
 	}
 
 	message := &conversation.Message{

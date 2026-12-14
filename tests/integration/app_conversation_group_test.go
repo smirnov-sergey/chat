@@ -265,6 +265,19 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	assertMemberAccessRevoked()
 	request("GET", path, "", firstCookie, 200)
 
+	var historyAfterLeave dto.ConversationMessagePageResponse
+	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &historyAfterLeave); err != nil {
+		t.Fatal(err)
+	}
+	if len(historyAfterLeave.Messages) != len(history.Messages)+1 || !slices.Equal(historyAfterLeave.Messages[1:], history.Messages) {
+		t.Fatalf("history after leaving = %+v, want the leave record followed by existing messages", historyAfterLeave)
+	}
+	leaveRecord := historyAfterLeave.Messages[0]
+	if leaveRecord.Kind != conversation.MessageKindLeftGroup || leaveRecord.SenderUserID != member.ID ||
+		leaveRecord.Text != "anna вышел(а) из группы" {
+		t.Fatalf("unexpected leave record: %+v", leaveRecord)
+	}
+
 	invitationsPath := path + "/invitations?user_id=999"
 	request("POST", invitationsPath, `{"usernames":["anna"]}`, nil, 401)
 	request("POST", invitationsPath, `{"usernames":["anna"]}`, secondCookie, 404)
@@ -291,7 +304,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &restoredHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(restoredHistory.Messages) != len(history.Messages)+1 || !slices.Equal(restoredHistory.Messages[1:], history.Messages) {
+	if len(restoredHistory.Messages) != len(historyAfterLeave.Messages)+1 ||
+		!slices.Equal(restoredHistory.Messages[1:], historyAfterLeave.Messages) {
 		t.Fatalf("history after joining = %+v, want the join record followed by existing messages", restoredHistory)
 	}
 	joinRecord := restoredHistory.Messages[0]
@@ -310,8 +324,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerHistory.Messages) != 2+len(history.Messages) || ownerHistory.Messages[0].SenderUserID != member.ID ||
-		ownerHistory.Messages[0].Text != "Снова в группе" || ownerHistory.Messages[1] != joinRecord {
+	if len(ownerHistory.Messages) != 1+len(restoredHistory.Messages) || ownerHistory.Messages[0].SenderUserID != member.ID ||
+		ownerHistory.Messages[0].Text != "Снова в группе" || !slices.Equal(ownerHistory.Messages[1:], restoredHistory.Messages) {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
 	}
 	var personal dto.ConversationResponse
@@ -387,8 +401,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		want  []dto.ConversationMessageResponse
 	}{
 		{"", ownerHistory.Messages},
-		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{joinRecord, ownerHistory.Messages[0]}},
-		{"?before_id=" + strconv.FormatInt(joinRecord.ID, 10), history.Messages},
+		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{leaveRecord, joinRecord, ownerHistory.Messages[0]}},
+		{"?before_id=" + strconv.FormatInt(joinRecord.ID, 10), historyAfterLeave.Messages},
 	} {
 		var page dto.ConversationMessagePageResponse
 		if err := json.Unmarshal(request("GET", path+"/messages"+tt.query, "", firstCookie, 200), &page); err != nil {

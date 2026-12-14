@@ -8,6 +8,7 @@ const (
 	MessageKindSent               MessageKind = "sent"
 	MessageKindJoinedByLink       MessageKind = "joined_by_link"
 	MessageKindJoinedByInvitation MessageKind = "joined_by_invitation"
+	MessageKindLeftGroup          MessageKind = "left_group"
 )
 
 type Message struct {

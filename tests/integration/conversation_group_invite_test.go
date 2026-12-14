@@ -135,15 +135,22 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Messages) != 3 {
-		t.Fatalf("history = %+v, want three join records", page.Messages)
+	if len(page.Messages) != 4 {
+		t.Fatalf("history = %+v, want three join records and one leave record", page.Messages)
 	}
-	wantSenders := []int64{ids[1], ids[2], ids[1]}
-	for i, username := range []string{"anna", "oleg", "anna"} {
+	for i, want := range []struct {
+		kind   conversation.MessageKind
+		sender int64
+		text   string
+	}{
+		{conversation.MessageKindJoinedByLink, ids[1], "anna вступил(а) в группу по ссылке-приглашению"},
+		{conversation.MessageKindLeftGroup, ids[1], "anna вышел(а) из группы"},
+		{conversation.MessageKindJoinedByLink, ids[2], "oleg вступил(а) в группу по ссылке-приглашению"},
+		{conversation.MessageKindJoinedByLink, ids[1], "anna вступил(а) в группу по ссылке-приглашению"},
+	} {
 		message := page.Messages[i]
-		if message.Kind != conversation.MessageKindJoinedByLink || message.SenderUserID != wantSenders[i] ||
-			message.Text != username+" вступил(а) в группу по ссылке-приглашению" {
-			t.Fatalf("unexpected join record: %+v", message)
+		if message.Kind != want.kind || message.SenderUserID != want.sender || message.Text != want.text {
+			t.Fatalf("unexpected group system record: %+v, want %+v", message, want)
 		}
 	}
 }
