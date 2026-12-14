@@ -40,13 +40,19 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 		t.Fatalf("created group = (%+v, %v)", group, err)
 	}
 
-	findGroupNotification := func(cookie *http.Cookie) *dto.NotificationResponse {
+	readNotifications := func(cookie *http.Cookie) []dto.NotificationResponse {
 		t.Helper()
 		var items []dto.NotificationResponse
 		data := request(http.MethodGet, listPath, "", cookie, http.StatusOK)
 		if err := json.Unmarshal(data, &items); err != nil || items == nil {
 			t.Fatalf("notification list = %s, error = %v, want an array", data, err)
 		}
+		return items
+	}
+
+	findGroupNotification := func(cookie *http.Cookie) *dto.NotificationResponse {
+		t.Helper()
+		items := readNotifications(cookie)
 		index := slices.IndexFunc(items, func(item dto.NotificationResponse) bool {
 			return item.ConversationID == group.ID
 		})
@@ -84,5 +90,52 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 	again := findGroupNotification(recipientCookie)
 	if again == nil || again.ID != first.ID || again.ReadAt == nil || !again.ReadAt.Equal(*read.ReadAt) {
 		t.Fatalf("notification after repeat = %+v, want original read time %v on notification %d", again, read.ReadAt, first.ID)
+	}
+
+	var mentionsGroup dto.ConversationGroupResponse
+	data = request(http.MethodPost, "/conversations/group", `{"name":"Упоминания","usernames":["anna"]}`, ownerCookie, http.StatusCreated)
+	if err := json.Unmarshal(data, &mentionsGroup); err != nil || mentionsGroup.ID <= 0 {
+		t.Fatalf("created mentions group = (%+v, %v)", mentionsGroup, err)
+	}
+	groupID := strconv.FormatInt(mentionsGroup.ID, 10)
+	messagesPath := "/conversations/" + groupID + "/messages"
+	const messageBody = `{"text":"@Anna, привет! @ANNA и @ivan"}`
+	readMentions := func(cookie *http.Cookie) []dto.NotificationResponse {
+		t.Helper()
+		var mentions []dto.NotificationResponse
+		for _, item := range readNotifications(cookie) {
+			if item.ConversationID == mentionsGroup.ID && item.Kind == "user_mention" {
+				mentions = append(mentions, item)
+			}
+		}
+		return mentions
+	}
+
+	request(http.MethodPost, messagesPath, messageBody, ownerCookie, http.StatusCreated)
+	if mentions := readMentions(recipientCookie); len(mentions) != 0 {
+		t.Fatalf("pending invitee received a mention notification: %+v", mentions)
+	}
+	request(http.MethodPatch, "/conversations/invitations/"+groupID, `{"status":"accepted"}`, recipientCookie, http.StatusNoContent)
+
+	var message dto.ConversationMessageResponse
+	data = request(http.MethodPost, messagesPath, messageBody, ownerCookie, http.StatusCreated)
+	if err := json.Unmarshal(data, &message); err != nil || message.ID <= 0 || message.ConversationID != mentionsGroup.ID {
+		t.Fatalf("created mention message = (%+v, %v)", message, err)
+	}
+	mentions := readMentions(recipientCookie)
+	if len(mentions) != 1 || mentions[0].ID <= 0 || mentions[0].ReadAt != nil ||
+		mentions[0].ConversationMessageID == nil || *mentions[0].ConversationMessageID != message.ID {
+		t.Fatalf("recipient's mentions = %+v, want one unread notification for message %d", mentions, message.ID)
+	}
+	if mentions := readMentions(ownerCookie); len(mentions) != 0 {
+		t.Fatalf("author received a mention notification: %+v", mentions)
+	}
+
+	var page dto.ConversationMessagePageResponse
+	afterID := strconv.FormatInt(*mentions[0].ConversationMessageID-1, 10)
+	data = request(http.MethodGet, messagesPath+"?after_id="+afterID, "", recipientCookie, http.StatusOK)
+	if err := json.Unmarshal(data, &page); err != nil || len(page.Messages) != 1 ||
+		page.Messages[0].ID != message.ID || page.Messages[0].Text != message.Text {
+		t.Fatalf("messages from notification = (%+v, %v), want message %d", page.Messages, err, message.ID)
 	}
 }
