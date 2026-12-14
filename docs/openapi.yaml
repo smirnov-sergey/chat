@@ -1922,9 +1922,10 @@ paths:
       operationId: transferConversationGroupOwnership
       description: |
         Текущий владелец, определённый по сессии, передаёт владение действующему
-        участнику группы. Если владелец указывает свой ID, сервер возвращает
-        текущие данные группы. После передачи бывший владелец остаётся обычным
-        участником и может выйти из группы.
+        участнику группы. При смене владельца новый владелец получает
+        уведомление с типом `group_transfer_ownership`. Если владелец указывает
+        свой ID, сервер возвращает текущие данные группы без нового уведомления.
+        После передачи бывший владелец остаётся участником и может выйти из группы.
       security:
         - sessionCookie: []
       parameters:
@@ -2671,7 +2672,7 @@ components:
           example: 12
         kind:
           type: string
-          enum: [group_invitation]
+          enum: [group_invitation, group_transfer_ownership]
         read_at:
           type: [string, 'null']
           format: date-time
