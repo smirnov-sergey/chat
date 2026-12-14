@@ -5,6 +5,7 @@ import "time"
 const (
 	KindGroupInvitation        = "group_invitation"
 	KindGroupTransferOwnership = "group_transfer_ownership"
+	KindUserMention            = "user_mention"
 )
 
 type Notification struct {

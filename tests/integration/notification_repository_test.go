@@ -121,3 +121,70 @@ func TestNotificationRepositoryMarkRead(t *testing.T) {
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
 }
+
+func TestNotificationRepositoryCreateMentionNotifications(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, userIDs := conversationTestDB(t, ctx)
+	ownerID, recipientID, outsiderID := userIDs[0], userIDs[1], userIDs[2]
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, userIDs[1:2], now)
+	groups := repository.NewConversationGroupStore(db)
+	if err := groups.CreateInvitations(ctx, group.ID, ownerID, []int64{outsiderID}, now); err != nil {
+		t.Fatal(err)
+	}
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ownerID, recipientID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	messages := repository.NewConversationMessageStore(db)
+	createMessage := func(conversationID int64) *conversation.Message {
+		t.Helper()
+		message, _, err := messages.Create(ctx, conversationID, ownerID, "@ivan @anna @anna @oleg @unknown")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+	first := createMessage(group.ID)
+	second := createMessage(group.ID)
+	directMessage := createMessage(direct.ID)
+
+	notifications := repository.NewNotificationRepository(db)
+	usernames := []string{"ivan", "anna", "anna", "oleg", "unknown"}
+	for _, message := range []*conversation.Message{first, first, second, directMessage} {
+		if err := notifications.CreateMentionNotifications(ctx, message.ConversationID, message.ID, usernames); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT conversation_id, conversation_message_id, recipient_user_id, created_at
+		FROM notifications WHERE kind = $1
+		ORDER BY conversation_message_id`, notification.KindUserMention)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for _, message := range []*conversation.Message{first, second} {
+		if !rows.Next() {
+			t.Fatalf("no notification for message %d: %v", message.ID, rows.Err())
+		}
+		var conversationID, messageID, userID int64
+		var createdAt time.Time
+		if err := rows.Scan(&conversationID, &messageID, &userID, &createdAt); err != nil {
+			t.Fatal(err)
+		}
+		if conversationID != group.ID || messageID != message.ID || userID != recipientID || !createdAt.Equal(message.CreatedAt) {
+			t.Fatalf("notification = (conversation %d, message %d, user %d, time %v), want (%d, %d, %d, %v)",
+				conversationID, messageID, userID, createdAt, group.ID, message.ID, recipientID, message.CreatedAt)
+		}
+	}
+	if rows.Next() {
+		t.Fatal("unexpected extra mention notification")
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+}
