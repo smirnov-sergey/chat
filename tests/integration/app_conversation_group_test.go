@@ -75,6 +75,10 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err != nil {
 		t.Fatal(err)
 	}
+	member, err := repository.NewUserRepository(db).GetByUsername(ctx, "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
 	assertGroupAbsentFromList := func(groupID int64) {
 		t.Helper()
 		items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
@@ -138,14 +142,41 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := ownerListStream.Close(); err != nil {
 		t.Fatal(err)
 	}
-	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
-	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
-	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != "joined_by_invitation" {
-		t.Fatalf("list = %+v, want the group with an invitation join record", items)
-	}
 	if err := listStream.Close(); err != nil {
 		t.Fatal(err)
 	}
+
+	readInvitationJoin := func(cookie *http.Cookie) dto.ConversationMessageResponse {
+		t.Helper()
+		var page dto.ConversationMessagePageResponse
+		data := request("GET", path+"/messages", "", cookie, 200)
+		if err := json.Unmarshal(data, &page); err != nil || len(page.Messages) != 1 || page.NextCursor != nil {
+			t.Fatalf("history after accepting invitation = (%s, %v), want one join record", data, err)
+		}
+		record := page.Messages[0]
+		if record.ID <= 0 || record.CreatedAt.IsZero() || record.ConversationID != created[0].ID ||
+			record.Kind != conversation.MessageKindJoinedByInvitation || record.SenderUserID != member.ID ||
+			record.Text != "anna вступил(а) в группу по персональному приглашению" {
+			t.Fatalf("unexpected invitation join record: %+v", record)
+		}
+		items := readAppConversationList(t, ctx, client, baseURL, cookie)
+		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
+		if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != record {
+			t.Fatalf("list = %+v, want group %d with last_message %+v", items, created[0].ID, record)
+		}
+		return record
+	}
+	invitationJoin := readInvitationJoin(firstCookie)
+	if record := readInvitationJoin(secondCookie); record != invitationJoin {
+		t.Fatalf("new member's join record = %+v, want %+v", record, invitationJoin)
+	}
+	request("PATCH", invitationPath, `{"status":"accepted"}`, secondCookie, 204)
+	for _, cookie := range []*http.Cookie{firstCookie, secondCookie} {
+		if record := readInvitationJoin(cookie); record != invitationJoin {
+			t.Fatalf("join record after accepting again = %+v, want %+v", record, invitationJoin)
+		}
+	}
+
 	assertPendingInvitations(secondCookie, created[1].ID)
 	for _, cookie := range []*http.Cookie{firstCookie, secondCookie} {
 		var read dto.ConversationResponse
@@ -195,14 +226,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if history.Messages[0].SenderUserID == history.Messages[1].SenderUserID {
 		t.Fatal("history must include messages from both participants")
 	}
-	if record := history.Messages[2]; record.Kind != "joined_by_invitation" ||
-		record.ConversationID != created[0].ID || record.SenderUserID != history.Messages[0].SenderUserID ||
-		record.Text != "anna вступил(а) в группу по персональному приглашению" {
-		t.Fatalf("unexpected invitation join record: %+v", record)
-	}
-	member, err := repository.NewUserRepository(db).GetByUsername(ctx, "anna")
-	if err != nil {
-		t.Fatal(err)
+	if history.Messages[2] != invitationJoin {
+		t.Fatalf("history contains invitation join record %+v, want %+v", history.Messages[2], invitationJoin)
 	}
 	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
 	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
@@ -289,13 +314,15 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		ownerHistory.Messages[0].Text != "Снова в группе" || ownerHistory.Messages[1] != joinRecord {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
 	}
-	personal, err := repository.NewConversationRepository(db).GetPersonalByUser(ctx, owner.ID)
-	if err != nil {
-		t.Fatal(err)
+	var personal dto.ConversationResponse
+	data := request("POST", "/conversations/personal", "", firstCookie, 200)
+	if err := json.Unmarshal(data, &personal); err != nil || personal.ID <= 0 {
+		t.Fatalf("personal conversation for group-only route checks = (%s, %v)", data, err)
 	}
-	direct, err := repository.NewConversationRepository(db).GetDirectByUsers(ctx, owner.ID, member.ID)
-	if err != nil {
-		t.Fatal(err)
+	var direct dto.ConversationResponse
+	data = request("POST", "/conversations/direct", `{"recipient_username":"anna"}`, firstCookie, 200)
+	if err := json.Unmarshal(data, &direct); err != nil || direct.ID <= 0 {
+		t.Fatalf("direct conversation for group-only route checks = (%s, %v)", data, err)
 	}
 	for _, id := range []int64{personal.ID, direct.ID, 9223372036854775807} {
 		nonGroupPath := "/conversations/" + strconv.FormatInt(id, 10)
@@ -322,8 +349,8 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("POST", "/conversations/join", string(joinBody), secondCookie, 200)
 	assertEventFrame(t, listStream, conversationsChangedFrame)
-	items = readAppConversationList(t, ctx, client, baseURL, secondCookie)
-	index = slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == emptyGroupID })
+	items := readAppConversationList(t, ctx, client, baseURL, secondCookie)
+	index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == emptyGroupID })
 	if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.Kind != conversation.MessageKindJoinedByLink {
 		t.Fatalf("list = %+v, want the joined group with a join record", items)
 	}
