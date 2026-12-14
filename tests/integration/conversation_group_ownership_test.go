@@ -163,7 +163,7 @@ func TestConversationGroupStoreTransferOwnershipNotifications(t *testing.T) {
 		}
 		for _, item := range items {
 			if item.ConversationID != group.ID || item.Kind != "group_transfer_ownership" ||
-				item.ReadAt != nil || item.CreatedAt.IsZero() {
+				item.ReadAt != nil || item.CreatedAt.IsZero() || item.ConversationMessageID != nil {
 				t.Fatalf("notification for user %d = %+v, want an unread ownership transfer for group %d", tt.userID, item, group.ID)
 			}
 		}

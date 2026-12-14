@@ -41,10 +41,8 @@ func TestConversationMessageStoreCreatesMentionNotifications(t *testing.T) {
 		items[0].ConversationID != group.ID || items[0].ReadAt != nil {
 		t.Fatalf("recipient notifications = (%+v, %v), want one unread mention", items, err)
 	}
-	var messageID int64
-	if err := db.QueryRowContext(ctx, "SELECT conversation_message_id FROM notifications WHERE id = $1", items[0].ID).
-		Scan(&messageID); err != nil || messageID != message.ID {
-		t.Fatalf("notification message = (%d, %v), want %d", messageID, err, message.ID)
+	if items[0].ConversationMessageID == nil || *items[0].ConversationMessageID != message.ID {
+		t.Fatalf("notification = %+v, want a reference to message %d", items[0], message.ID)
 	}
 	for _, notRecipientID := range []int64{ids[0], ids[2]} {
 		items, err := notifications.ListByRecipient(ctx, notRecipientID)

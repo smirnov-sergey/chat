@@ -59,7 +59,7 @@ func TestNotificationRepositoryListByRecipient(t *testing.T) {
 	} {
 		item := got[i]
 		if item.ID <= 0 || item.ConversationID != want.conversationID ||
-			item.Kind != "group_invitation" || !item.CreatedAt.Equal(want.createdAt) {
+			item.Kind != "group_invitation" || !item.CreatedAt.Equal(want.createdAt) || item.ConversationMessageID != nil {
 			t.Fatalf("notification %d = %+v, want invitation to conversation %d at %v", i, item, want.conversationID, want.createdAt)
 		}
 	}

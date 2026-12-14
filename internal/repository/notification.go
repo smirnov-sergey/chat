@@ -51,7 +51,7 @@ func (repo *NotificationRepository) CreateMentionNotifications(ctx context.Conte
 
 func (repo *NotificationRepository) ListByRecipient(ctx context.Context, recipientUserID int64) ([]notification.Notification, error) {
 	rows, err := repo.db.QueryContext(ctx, `
-		SELECT id, conversation_id, kind, read_at, created_at
+		SELECT id, conversation_id, conversation_message_id, kind, read_at, created_at
 		FROM notifications
 		WHERE recipient_user_id = $1
 		ORDER BY created_at DESC, id DESC`, recipientUserID)
@@ -63,8 +63,8 @@ func (repo *NotificationRepository) ListByRecipient(ctx context.Context, recipie
 	notifications := make([]notification.Notification, 0)
 	for rows.Next() {
 		var item notification.Notification
-		if err := rows.Scan(&item.ID, &item.ConversationID, &item.Kind,
-			&item.ReadAt, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.ConversationID, &item.ConversationMessageID,
+			&item.Kind, &item.ReadAt, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan notification: %w", err)
 		}
 		notifications = append(notifications, item)
