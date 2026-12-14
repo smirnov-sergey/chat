@@ -1322,9 +1322,11 @@ paths:
       operationId: respondToGroupInvitation
       description: |
         Получатель из текущей сессии принимает или отклоняет приглашение.
-        Повтор того же ответа возвращает 204. Если группа заполнена,
-        приглашение остаётся ожидающим. При новом участии сервер отправляет
-        `conversations_changed` вступившему пользователю.
+        Повтор того же ответа возвращает 204 и сохраняет историю. Если группа
+        заполнена, приглашение остаётся ожидающим. При новом участии появляется
+        запись `joined_by_invitation`, которая может стать `last_message`.
+        После фиксации сервер отправляет `messages_changed` подписчикам переписки
+        и `conversations_changed` участникам группы.
       security:
         - sessionCookie: []
       parameters:
@@ -2384,12 +2386,12 @@ components:
           type: integer
           format: int64
           minimum: 1
-          description: ID автора для sent или ID вступившего пользователя для joined_by_link.
+          description: ID автора обычного сообщения или ID вступившего пользователя для системной записи.
           example: 42
         kind:
           type: string
-          enum: [sent, joined_by_link]
-          description: Отправленное сообщение или системная запись о вступлении по ссылке.
+          enum: [sent, joined_by_link, joined_by_invitation]
+          description: Отправленное сообщение или системная запись о вступлении в группу.
           example: sent
         text:
           type: string
