@@ -9,6 +9,15 @@ import (
 	"chat/internal/model/notification"
 )
 
+const notificationPageSize = 50
+
+const notificationListQuery = `
+	SELECT id, conversation_id, conversation_message_id, kind, read_at, created_at
+	FROM notifications
+	WHERE recipient_user_id = $1`
+
+const notificationListOrder = " ORDER BY created_at DESC, id DESC"
+
 type notificationQueryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -50,11 +59,38 @@ func (repo *NotificationRepository) CreateMentionNotifications(ctx context.Conte
 }
 
 func (repo *NotificationRepository) ListByRecipient(ctx context.Context, recipientUserID int64) ([]notification.Notification, error) {
-	rows, err := repo.db.QueryContext(ctx, `
-		SELECT id, conversation_id, conversation_message_id, kind, read_at, created_at
-		FROM notifications
-		WHERE recipient_user_id = $1
-		ORDER BY created_at DESC, id DESC`, recipientUserID)
+	return repo.listNotifications(ctx, notificationListQuery+notificationListOrder, recipientUserID)
+}
+
+func (repo *NotificationRepository) ListPageByRecipient(ctx context.Context, recipientUserID int64, before *notification.Cursor) (*notification.Page, error) {
+	if before != nil {
+		query := notificationListQuery + " AND (created_at, id) < ($2, $3)" + notificationListOrder + " LIMIT $4"
+		return repo.listPage(ctx, query, recipientUserID, before.CreatedAt, before.ID, notificationPageSize+1)
+	}
+
+	query := notificationListQuery + notificationListOrder + " LIMIT $2"
+
+	return repo.listPage(ctx, query, recipientUserID, notificationPageSize+1)
+}
+
+func (repo *NotificationRepository) listPage(ctx context.Context, query string, args ...any) (*notification.Page, error) {
+	items, err := repo.listNotifications(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+
+	page := &notification.Page{Notifications: items}
+	if len(items) > notificationPageSize {
+		page.Notifications = items[:notificationPageSize]
+		last := page.Notifications[len(page.Notifications)-1]
+		page.NextCursor = &notification.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+
+	return page, nil
+}
+
+func (repo *NotificationRepository) listNotifications(ctx context.Context, query string, args ...any) ([]notification.Notification, error) {
+	rows, err := repo.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list notifications: %w", err)
 	}

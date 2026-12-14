@@ -16,3 +16,13 @@ type Notification struct {
 	ReadAt                *time.Time
 	CreatedAt             time.Time
 }
+
+type Cursor struct {
+	CreatedAt time.Time
+	ID        int64
+}
+
+type Page struct {
+	Notifications []Notification
+	NextCursor    *Cursor
+}

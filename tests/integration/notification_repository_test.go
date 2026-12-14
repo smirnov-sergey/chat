@@ -78,6 +78,83 @@ func TestNotificationRepositoryListByRecipient(t *testing.T) {
 	}
 }
 
+func TestNotificationRepositoryListPageByRecipient(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, userIDs := conversationTestDB(t, ctx)
+	ownerID, recipientID, otherRecipientID := userIDs[0], userIDs[1], userIDs[2]
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	group, err := repository.NewConversationGroupStore(db).Create(ctx, "Семья", ownerID, nil, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewNotificationRepository(db)
+	addNotification := func(userID int64, createdAt time.Time) int64 {
+		t.Helper()
+		var id int64
+		err := db.QueryRowContext(ctx, `
+			INSERT INTO notifications (conversation_id, recipient_user_id, kind, created_at)
+			VALUES ($1, $2, $3, $4) RETURNING id`,
+			group.ID, userID, notification.KindGroupTransferOwnership, createdAt).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	var firstIDs [50]int64
+	for i := range firstIDs {
+		firstIDs[i] = addNotification(recipientID, now)
+	}
+	page, err := repo.ListPageByRecipient(ctx, recipientID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Notifications) != len(firstIDs) || page.NextCursor != nil {
+		t.Fatalf("page with exactly 50 notifications = %+v, want no continuation", page)
+	}
+
+	newestAtSameTime := addNotification(recipientID, now)
+	olderAt := now.Add(-time.Hour)
+	olderID := addNotification(recipientID, olderAt)
+	addNotification(otherRecipientID, now)
+	page, err = repo.ListPageByRecipient(ctx, recipientID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Notifications) != len(firstIDs) || page.NextCursor == nil ||
+		page.NextCursor.ID != firstIDs[1] || !page.NextCursor.CreatedAt.Equal(now) {
+		t.Fatalf("first page = %+v, want cursor at notification %d", page, firstIDs[1])
+	}
+	if page.Notifications[0].ID != newestAtSameTime {
+		t.Fatalf("first notification = %d, want %d", page.Notifications[0].ID, newestAtSameTime)
+	}
+	for i, item := range page.Notifications[1:] {
+		want := firstIDs[len(firstIDs)-1-i]
+		if item.ID != want {
+			t.Fatalf("notification %d = %d, want %d", i+1, item.ID, want)
+		}
+	}
+
+	addNotification(recipientID, now.Add(time.Hour))
+	next, err := repo.ListPageByRecipient(ctx, recipientID, page.NextCursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(next.Notifications) != 2 || next.Notifications[0].ID != firstIDs[0] ||
+		next.Notifications[1].ID != olderID || next.NextCursor != nil {
+		t.Fatalf("second page = %+v, want notifications %d and %d without continuation", next, firstIDs[0], olderID)
+	}
+
+	empty, err := repo.ListPageByRecipient(ctx, ownerID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Notifications == nil || len(empty.Notifications) != 0 || empty.NextCursor != nil {
+		t.Fatalf("owner's page = %+v, want an empty notification list", empty)
+	}
+}
+
 func TestNotificationRepositoryMarkRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
