@@ -257,7 +257,42 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 			t.Fatal(err)
 		}
 	}
+
+	readHistoryAfterLeave := func() dto.ConversationMessagePageResponse {
+		t.Helper()
+		var page dto.ConversationMessagePageResponse
+		data := request("GET", path+"/messages", "", firstCookie, 200)
+		if err := json.Unmarshal(data, &page); err != nil || page.NextCursor != nil {
+			t.Fatalf("history after leaving = (%s, %v), want a single page", data, err)
+		}
+		return page
+	}
+	assertLastMessage := func(want dto.ConversationMessageResponse) {
+		t.Helper()
+		items := readAppConversationList(t, ctx, client, baseURL, firstCookie)
+		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
+		if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != want {
+			t.Fatalf("list = %+v, want group %d with last_message %+v", items, created[0].ID, want)
+		}
+	}
+
+	historyAfterLeave := readHistoryAfterLeave()
+	if len(historyAfterLeave.Messages) != len(history.Messages)+1 || !slices.Equal(historyAfterLeave.Messages[1:], history.Messages) {
+		t.Fatalf("history after leaving = %+v, want the leave record followed by existing messages", historyAfterLeave)
+	}
+	leaveRecord := historyAfterLeave.Messages[0]
+	if leaveRecord.ID <= 0 || leaveRecord.ConversationID != created[0].ID || leaveRecord.CreatedAt.IsZero() ||
+		leaveRecord.Kind != conversation.MessageKindLeftGroup || leaveRecord.SenderUserID != member.ID ||
+		leaveRecord.Text != "anna вышел(а) из группы" {
+		t.Fatalf("unexpected leave record: %+v", leaveRecord)
+	}
+	assertLastMessage(leaveRecord)
+
 	request("DELETE", memberPath, "", secondCookie, 404)
+	if page := readHistoryAfterLeave(); !slices.Equal(page.Messages, historyAfterLeave.Messages) {
+		t.Fatalf("history after leaving again = %+v, want unchanged history %+v", page, historyAfterLeave)
+	}
+	assertLastMessage(leaveRecord)
 
 	assertMemberAccessRevoked := func() {
 		t.Helper()
@@ -278,19 +313,6 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	assertMemberAccessRevoked()
 	request("GET", path, "", firstCookie, 200)
-
-	var historyAfterLeave dto.ConversationMessagePageResponse
-	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &historyAfterLeave); err != nil {
-		t.Fatal(err)
-	}
-	if len(historyAfterLeave.Messages) != len(history.Messages)+1 || !slices.Equal(historyAfterLeave.Messages[1:], history.Messages) {
-		t.Fatalf("history after leaving = %+v, want the leave record followed by existing messages", historyAfterLeave)
-	}
-	leaveRecord := historyAfterLeave.Messages[0]
-	if leaveRecord.Kind != conversation.MessageKindLeftGroup || leaveRecord.SenderUserID != member.ID ||
-		leaveRecord.Text != "anna вышел(а) из группы" {
-		t.Fatalf("unexpected leave record: %+v", leaveRecord)
-	}
 
 	invitationsPath := path + "/invitations?user_id=999"
 	request("POST", invitationsPath, `{"usernames":["anna"]}`, nil, 401)
