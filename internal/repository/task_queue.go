@@ -5,6 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
+
+	"chat/internal/model/taskqueue"
 )
 
 const taskKindNotifyUserMention = "notify_user_mention"
@@ -15,6 +18,37 @@ type TaskQueueRepository struct {
 
 func NewTaskQueueRepository(tx *sql.Tx) *TaskQueueRepository {
 	return &TaskQueueRepository{tx: tx}
+}
+
+// LockNextUserMention блокирует готовую задачу до конца транзакции.
+// Если доступных задач нет, возвращает nil.
+func (repo *TaskQueueRepository) LockNextUserMention(ctx context.Context, now time.Time) (*taskqueue.UserMentionTask, error) {
+	var task taskqueue.UserMentionTask
+
+	err := repo.tx.QueryRowContext(ctx, `
+		SELECT task_queue.id,
+		       task_queue_user_mentions.conversation_message_id,
+		       task_queue_user_mentions.recipient_user_id,
+		       task_queue.attempts
+		FROM task_queue
+			JOIN task_queue_user_mentions ON task_queue_user_mentions.task_id = task_queue.id
+		WHERE task_queue.kind = $1
+		  AND task_queue.available_at <= $2
+		  AND task_queue.failed_at IS NULL
+		ORDER BY task_queue.available_at, task_queue.id
+		LIMIT 1
+		FOR UPDATE OF task_queue SKIP LOCKED`, taskKindNotifyUserMention, now).
+		Scan(&task.ID, &task.ConversationMessageID, &task.RecipientUserID, &task.Attempts)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("lock next mention task: %w", err)
+	}
+
+	return &task, nil
 }
 
 // EnqueueUserMentions ставит задачи в транзакции вызывающего кода.

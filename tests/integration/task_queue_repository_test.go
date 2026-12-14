@@ -4,16 +4,92 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/taskqueue"
 	"chat/internal/repository"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+func TestTaskQueueRepositoryLockNextUserMention(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, userIDs := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
+	messages := repository.NewConversationMessageStore(db)
+	addTask := func(availableAt time.Time, failedAt *time.Time, attempts int) taskqueue.UserMentionTask {
+		t.Helper()
+		message, _, err := messages.Create(ctx, group.ID, userIDs[0], "@anna")
+		if err != nil {
+			t.Fatal(err)
+		}
+		task := taskqueue.UserMentionTask{
+			ConversationMessageID: message.ID,
+			RecipientUserID:       userIDs[1],
+			Attempts:              attempts,
+		}
+		if err := db.QueryRowContext(ctx, `
+			INSERT INTO task_queue (kind, attempts, available_at, failed_at)
+			VALUES ('notify_user_mention', $1, $2, $3) RETURNING id`,
+			attempts, availableAt, failedAt).Scan(&task.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO task_queue_user_mentions (task_id, conversation_message_id, recipient_user_id)
+			VALUES ($1, $2, $3)`, task.ID, task.ConversationMessageID, task.RecipientUserID); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+
+	addTask(now.Add(time.Hour), nil, 0)
+	addTask(now.Add(-2*time.Hour), &now, 6)
+	firstAtNow := addTask(now, nil, 0)
+	secondAtNow := addTask(now, nil, 0)
+	oldest := addTask(now.Add(-time.Hour), nil, 2)
+
+	begin := func() *sql.Tx {
+		t.Helper()
+		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { tx.Rollback() })
+		if _, err := tx.ExecContext(ctx, "SET LOCAL lock_timeout = '1s'"); err != nil {
+			t.Fatal(err)
+		}
+		return tx
+	}
+	assertNext := func(tx *sql.Tx, want taskqueue.UserMentionTask) {
+		t.Helper()
+		task, err := repository.NewTaskQueueRepository(tx).LockNextUserMention(ctx, now)
+		if err != nil || task == nil || *task != want {
+			t.Fatalf("locked task = (%+v, %v), want %+v", task, err, want)
+		}
+	}
+
+	firstTx := begin()
+	assertNext(firstTx, oldest)
+	assertNext(begin(), firstAtNow)
+	assertNext(begin(), secondAtNow)
+
+	lastTx := begin()
+	task, err := repository.NewTaskQueueRepository(lastTx).LockNextUserMention(ctx, now)
+	if err != nil || task != nil {
+		t.Fatalf("locked task = (%+v, %v), want none while all ready tasks are locked", task, err)
+	}
+	if err := firstTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	assertNext(lastTx, oldest)
+}
 
 func TestTaskQueueRepositoryEnqueueUserMentions(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
