@@ -18,7 +18,7 @@ type ConversationMessageRepository interface {
 }
 
 type ConversationMessageStore interface {
-	Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, []int64, error)
+	Create(ctx context.Context, conversationID, currentUserID int64, text string, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) (bool, error)
 }
 
@@ -106,7 +106,8 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 		return nil, err
 	}
 
-	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text)
+	mentionedUsernames := extractMentionUsernames(text)
+	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, mentionedUsernames...)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation message: %w", err)
 	}

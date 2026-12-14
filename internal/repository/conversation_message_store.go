@@ -19,7 +19,7 @@ func NewConversationMessageStore(db *sql.DB) *ConversationMessageStore {
 	return &ConversationMessageStore{db: db}
 }
 
-func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -56,6 +56,12 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 
 	if err := NewConversationMessageRepository(tx).Create(ctx, message); err != nil {
 		return nil, nil, err
+	}
+
+	if len(mentionedUsernames) != 0 {
+		if err := NewNotificationRepository(tx).CreateMentionNotifications(ctx, conversationID, message.ID, mentionedUsernames); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

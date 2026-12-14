@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -28,12 +29,12 @@ func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, con
 }
 
 type fakeConversationMessageStore struct {
-	create            func(context.Context, int64, int64, string) (*conversation.Message, []int64, error)
+	create            func(context.Context, int64, int64, string, []string) (*conversation.Message, []int64, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) (bool, error)
 }
 
-func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, []int64, error) {
-	return fake.create(ctx, conversationID, userID, text)
+func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+	return fake.create(ctx, conversationID, userID, text, mentionedUsernames)
 }
 
 func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) (bool, error) {
@@ -61,10 +62,13 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 	text := "  Привет 👋\n\tмир  "
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	calls := 0
-	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, gotText string) (*conversation.Message, []int64, error) {
+	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, gotText string, usernames []string) (*conversation.Message, []int64, error) {
 		calls++
 		if gotCtx != ctx || id != 7 || userID != 42 || gotText != text {
 			t.Fatal("store must receive original context, IDs and unchanged text")
+		}
+		if len(usernames) != 0 {
+			t.Fatalf("mentioned usernames = %v, want none", usernames)
 		}
 		for name, channel := range active {
 			select {
@@ -98,6 +102,25 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 	}
 }
 
+func TestConversationMessageServiceCreatePassesMentions(t *testing.T) {
+	const text = "Привет, @Anna. Спроси @boris и @ANNA. Почта mail@ivan.ru."
+	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text}
+	var subscriptions events.Subscriptions
+	store := fakeConversationMessageStore{
+		create: func(_ context.Context, _ int64, _ int64, gotText string, usernames []string) (*conversation.Message, []int64, error) {
+			if gotText != text || !slices.Equal(usernames, []string{"anna", "boris"}) {
+				t.Fatalf("store input = (%q, %v), want original text and usernames anna, boris", gotText, usernames)
+			}
+			return want, []int64{42, 43}, nil
+		},
+	}
+
+	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, text)
+	if err != nil || got != want {
+		t.Fatalf("result = (%+v, %v), want stored message", got, err)
+	}
+}
+
 func TestConversationMessageServiceCreateInvalidInput(t *testing.T) {
 	for _, ids := range [][2]int64{{0, 42}, {-1, 42}, {7, 0}, {7, -1}} {
 		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), ids[0], ids[1], "text")
@@ -123,7 +146,7 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 	defer unsubscribe()
 	listSignals, _ := subscriptions.SubscribeList(43, []byte("recipient-session-hash"))
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
-		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string) (*conversation.Message, []int64, error) {
+		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string, []string) (*conversation.Message, []int64, error) {
 			return &conversation.Message{ID: 19}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		}}
 		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text")
