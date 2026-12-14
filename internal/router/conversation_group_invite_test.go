@@ -66,7 +66,7 @@ func TestConversationGroupInviteRoute(t *testing.T) {
 						}
 						return &session.Session{UserID: 42}, nil
 					})
-					appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+					appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil, nil)
 					handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 					req := httptest.NewRequest(method, "/conversations/"+tt.id+"/invite?user_id=999", nil)
 					req.Header.Set("X-User-ID", "999")
@@ -149,7 +149,7 @@ func TestConversationGroupJoinRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(http.MethodPost, "/conversations/join?user_id=999", strings.NewReader(tt.body))
 			req.Header.Set("X-User-ID", "999")

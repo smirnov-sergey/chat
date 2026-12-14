@@ -52,7 +52,7 @@ func TestConversationMessageRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages), nil)
+			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"text":"hello"}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -117,7 +117,7 @@ func TestConversationReadMarkerRoute(t *testing.T) {
 			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil)
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(http.MethodPut, "/conversations/"+tt.id+"/messages/read-marker?user_id=999", strings.NewReader(tt.body))
 			req.Header.Set("Content-Type", tt.mediaType)

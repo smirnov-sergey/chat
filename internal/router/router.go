@@ -11,6 +11,7 @@ func New(
 	conversationHandler *handlers.ConversationHandler,
 	conversationMessageHandler *handlers.ConversationMessageHandler,
 	conversationEventsHandler *handlers.ConversationEventsHandler,
+	notificationHandler *handlers.NotificationHandler,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -20,6 +21,7 @@ func New(
 	routesConversations(mux, conversationHandler)
 	routesConversationMessages(mux, conversationMessageHandler)
 	routesConversationEvents(mux, conversationEventsHandler)
+	routesNotifications(mux, notificationHandler)
 
 	return mux
 }
@@ -65,4 +67,9 @@ func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *
 func routesConversationEvents(mux *http.ServeMux, conversationEventsHandler *handlers.ConversationEventsHandler) {
 	mux.HandleFunc("GET /conversations/events", conversationEventsHandler.StreamList)
 	mux.HandleFunc("GET /conversations/{id}/events", conversationEventsHandler.Stream)
+}
+
+func routesNotifications(mux *http.ServeMux, notificationHandler *handlers.NotificationHandler) {
+	mux.HandleFunc("GET /notifications", notificationHandler.ListByRecipient)
+	mux.HandleFunc("PUT /notifications/{id}/read", notificationHandler.MarkRead)
 }

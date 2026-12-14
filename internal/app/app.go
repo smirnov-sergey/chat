@@ -112,11 +112,16 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 
 	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, sessionService, &subscriptions, ctx.Done())
 
+	notificationRepository := repository.NewNotificationRepository(db)
+	notificationService := service.NewNotificationService(notificationRepository)
+	notificationHandler := handlers.NewNotificationHandler(notificationService)
+
 	appRouter := router.New(
 		userHandler,
 		conversationHandler,
 		conversationMessageHandler,
 		conversationEventsHandler,
+		notificationHandler,
 	)
 
 	requestIDMiddleware := handlers.RequestIDMiddleware()

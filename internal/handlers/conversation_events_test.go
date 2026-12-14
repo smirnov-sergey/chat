@@ -62,7 +62,7 @@ func TestConversationEventsHead(t *testing.T) {
 		return &conversation.Conversation{ID: 7}, nil
 	}}
 	stream := handlers.NewConversationEventsHandler(access, nil, nil, nil)
-	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(router.New(nil, nil, nil, stream))
+	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(router.New(nil, nil, nil, stream, nil))
 	for _, path := range []string{"/conversations/7/events", "/conversations/events"} {
 		t.Run(path, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodHead, path, nil)
@@ -102,7 +102,7 @@ func testConversationEventsStream(t *testing.T, path, frame string, notify func(
 	shutdown := make(chan struct{})
 	auth := conversationSessionAuthenticator{}
 	stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, shutdown)
-	mux := router.New(nil, nil, nil, stream)
+	mux := router.New(nil, nil, nil, stream, nil)
 	handler := handlers.LoggingMiddleware(slog.New(slog.DiscardHandler))(
 		handlers.SessionMiddleware(auth)(mux),
 	)
@@ -251,7 +251,7 @@ func testConversationEventsRechecksSessionAfterSubscribe(t *testing.T, path stri
 				return &conversation.Conversation{ID: 7}, nil
 			}}
 			stream := handlers.NewConversationEventsHandler(access, auth, &subscriptions, nil)
-			mux := router.New(nil, nil, nil, stream)
+			mux := router.New(nil, nil, nil, stream, nil)
 			server := httptest.NewServer(handlers.SessionMiddleware(auth)(mux))
 			defer server.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

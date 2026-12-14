@@ -46,7 +46,7 @@ func TestConversationGroupRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(conversations), handlers.NewConversationMessageHandler(nil), nil)
+			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(conversations), handlers.NewConversationMessageHandler(nil), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"name":"Team","usernames":["anna"]}`))
 			req.Header.Set("X-User-ID", "999")
@@ -102,7 +102,7 @@ func TestConversationGroupManagementRoutes(t *testing.T) {
 			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"name":"Team"}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -153,7 +153,7 @@ func TestConversationGroupOwnershipRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+			appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, path, strings.NewReader(`{"user_id":43}`))
 			req.Header.Set("Content-Type", "application/json")

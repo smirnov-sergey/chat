@@ -23,7 +23,7 @@ func groupInvitationHandler(conversations fakeConversationService) http.Handler 
 		}
 		return &session.Session{UserID: 42}, nil
 	})
-	appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil)
+	appRouter := router.New(nil, handlers.NewConversationHandler(conversations), nil, nil, nil)
 	return handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 }
 
