@@ -127,7 +127,19 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 	if err := json.Unmarshal(data, &message); err != nil || message.ID <= 0 || message.ConversationID != mentionsGroup.ID {
 		t.Fatalf("created mention message = (%+v, %v)", message, err)
 	}
+	waitCtx, stopWaiting := context.WithTimeout(ctx, 5*time.Second)
+	defer stopWaiting()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
 	mentions := readMentions(recipientCookie)
+	for len(mentions) == 0 {
+		select {
+		case <-waitCtx.Done():
+			t.Fatalf("no mention notification for message %d: %v", message.ID, waitCtx.Err())
+		case <-ticker.C:
+			mentions = readMentions(recipientCookie)
+		}
+	}
 	if len(mentions) != 1 || mentions[0].ID <= 0 || mentions[0].ReadAt != nil ||
 		mentions[0].ConversationMessageID == nil || *mentions[0].ConversationMessageID != message.ID {
 		t.Fatalf("recipient's mentions = %+v, want one unread notification for message %d", mentions, message.ID)

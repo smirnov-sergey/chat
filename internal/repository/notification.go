@@ -31,33 +31,6 @@ func NewNotificationRepository(db notificationQueryer) *NotificationRepository {
 	return &NotificationRepository{db: db}
 }
 
-func (repo *NotificationRepository) CreateMentionNotifications(ctx context.Context, conversationID, messageID int64, usernames []string) error {
-	if len(usernames) == 0 {
-		return nil
-	}
-
-	_, err := repo.db.ExecContext(ctx, `
-		INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
-		SELECT original_message.conversation_id, group_member.user_id, $4::text, original_message.id, original_message.created_at
-		FROM conversations_messages original_message
-			JOIN conversations_group g ON g.conversation_id = original_message.conversation_id
-			JOIN conversations_members group_member ON group_member.conversation_id = original_message.conversation_id
-			JOIN users recipient ON recipient.id = group_member.user_id
-		WHERE original_message.conversation_id = $1
-		  AND original_message.id = $2
-		  AND group_member.user_id <> original_message.sender_user_id
-		  AND recipient.username = ANY($3::text[])
-		ON CONFLICT (conversation_message_id, recipient_user_id)
-		WHERE kind = 'user_mention' DO NOTHING`,
-		conversationID, messageID, usernames, notification.KindUserMention)
-
-	if err != nil {
-		return fmt.Errorf("create mention notifications: %w", err)
-	}
-
-	return nil
-}
-
 func (repo *NotificationRepository) ListPageByRecipient(ctx context.Context, recipientUserID int64, before *notification.Cursor) (*notification.Page, error) {
 	if before != nil {
 		query := notificationListQuery + " AND (created_at, id) < ($2, $3)" + notificationListOrder + " LIMIT $4"

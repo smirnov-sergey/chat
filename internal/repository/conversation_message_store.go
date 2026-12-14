@@ -58,10 +58,8 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 		return nil, nil, err
 	}
 
-	if len(mentionedUsernames) != 0 {
-		if err := NewNotificationRepository(tx).CreateMentionNotifications(ctx, conversationID, message.ID, mentionedUsernames); err != nil {
-			return nil, nil, err
-		}
+	if err := NewTaskQueueRepository(tx).EnqueueUserMentions(ctx, conversationID, message.ID, mentionedUsernames); err != nil {
+		return nil, nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
