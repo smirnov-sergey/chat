@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/notification"
 	"chat/internal/model/session"
 	"chat/internal/model/user"
 	"chat/internal/photo"
@@ -21,6 +22,7 @@ var (
 	errCrossOriginRequest        = errors.New("cross-origin request blocked")
 	errInvalidUserID             = errors.New("invalid user ID")
 	errInvalidConversationID     = errors.New("invalid conversation ID")
+	errInvalidNotificationID     = errors.New("invalid notification ID")
 	errConflictingMessageCursors = errors.New("before_id and after_id cannot be combined")
 	errAccessDenied              = errors.New("access denied")
 	errTooManyRequests           = errors.New("too many requests")
@@ -63,6 +65,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, user.ErrNotFound)
 	case errors.Is(err, conversation.ErrNotFound):
 		writeError(w, http.StatusNotFound, conversation.ErrNotFound)
+	case errors.Is(err, notification.ErrNotFound):
+		writeError(w, http.StatusNotFound, notification.ErrNotFound)
 	case errors.Is(err, conversation.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidCursor)
 	case errors.Is(err, conversation.ErrInvalidAfterCursor):
@@ -81,6 +85,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errInvalidUserID)
 	case errors.Is(err, errInvalidConversationID):
 		writeError(w, http.StatusBadRequest, errInvalidConversationID)
+	case errors.Is(err, errInvalidNotificationID):
+		writeError(w, http.StatusBadRequest, errInvalidNotificationID)
 	case errors.Is(err, errAccessDenied):
 		writeError(w, http.StatusForbidden, errAccessDenied)
 	case errors.Is(err, errCrossOriginRequest):
