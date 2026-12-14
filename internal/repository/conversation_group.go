@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/notification"
 )
 
 const maxGroupMembers = 50
@@ -151,6 +152,13 @@ func (store *ConversationGroupStore) TransferOwnership(ctx context.Context, conv
 
 	if err != nil {
 		return nil, fmt.Errorf("update group owner: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO notifications (conversation_id, recipient_user_id, kind, created_at)
+		VALUES ($1, $2, $3, $4)`,
+		conversationID, group.OwnerUserID, notification.KindGroupTransferOwnership, time.Now().UTC()); err != nil {
+		return nil, fmt.Errorf("create group ownership transfer notification: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

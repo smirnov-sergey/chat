@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/notification"
 )
 
 func (repo *ConversationRepository) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {
@@ -82,8 +83,9 @@ func (repo *ConversationRepository) createGroupInvitations(ctx context.Context, 
 func (repo *ConversationRepository) createGroupInvitationNotifications(ctx context.Context, conversationID int64, recipientUserIDs []int64, createdAt time.Time) error {
 	_, err := repo.db.ExecContext(ctx, `
 		INSERT INTO notifications (conversation_id, recipient_user_id, kind, created_at)
-		SELECT $1, recipient.user_id, 'group_invitation', $3::timestamptz
-		FROM unnest($2::bigint[]) AS recipient(user_id)`, conversationID, recipientUserIDs, createdAt)
+		SELECT $1, recipient.user_id, $3::text, $4::timestamptz
+		FROM unnest($2::bigint[]) AS recipient(user_id)`,
+		conversationID, recipientUserIDs, notification.KindGroupInvitation, createdAt)
 	if err != nil {
 		return fmt.Errorf("create group invitation notifications: %w", err)
 	}

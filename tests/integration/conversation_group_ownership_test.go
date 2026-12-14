@@ -10,6 +10,8 @@ import (
 
 	"chat/internal/model/conversation"
 	"chat/internal/repository"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestConversationGroupStoreTransferOwnership(t *testing.T) {
@@ -123,5 +125,73 @@ func TestConversationGroupStoreTransferOwnershipRechecksMembershipAfterWaiting(t
 	got, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[0])
 	if err != nil || got == nil || got.OwnerUserID != ids[0] {
 		t.Fatalf("group = (%+v, %v), want original owner %d", got, err, ids[0])
+	}
+}
+
+func TestConversationGroupStoreTransferOwnershipNotifications(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	ownerID, memberID := ids[0], ids[1]
+	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, ids[1:2], time.Now().UTC())
+	store := repository.NewConversationGroupStore(db)
+	notifications := repository.NewNotificationRepository(db)
+
+	for _, transfer := range [][2]int64{
+		{ownerID, ownerID},
+		{ownerID, memberID},
+		{memberID, memberID},
+		{memberID, ownerID},
+		{ownerID, memberID},
+	} {
+		if _, err := store.TransferOwnership(ctx, group.ID, transfer[0], transfer[1]); err != nil {
+			t.Fatalf("transfer from %d to %d: %v", transfer[0], transfer[1], err)
+		}
+	}
+
+	for _, tt := range []struct {
+		userID int64
+		count  int
+	}{
+		{ownerID, 1},
+		{memberID, 2},
+		{ids[2], 0},
+	} {
+		items, err := notifications.ListByRecipient(ctx, tt.userID)
+		if err != nil || len(items) != tt.count {
+			t.Fatalf("notifications for user %d = (%+v, %v), want %d", tt.userID, items, err, tt.count)
+		}
+		for _, item := range items {
+			if item.ConversationID != group.ID || item.Kind != "group_transfer_ownership" ||
+				item.ReadAt != nil || item.CreatedAt.IsZero() {
+				t.Fatalf("notification for user %d = %+v, want an unread ownership transfer for group %d", tt.userID, item, group.ID)
+			}
+		}
+	}
+}
+
+func TestConversationGroupStoreTransferOwnershipRollsBackWhenNotificationFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], time.Now().UTC())
+	if _, err := db.ExecContext(ctx, `
+		ALTER TABLE notifications
+		ADD CONSTRAINT reject_ownership_notification CHECK (kind <> 'group_transfer_ownership')`); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := repository.NewConversationGroupStore(db).TransferOwnership(ctx, group.ID, ids[0], ids[1])
+	var pgErr *pgconn.PgError
+	if got != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_ownership_notification" {
+		t.Fatalf("transfer = (%+v, %v), want the notification constraint violation", got, err)
+	}
+	stored, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[0])
+	if err != nil || stored == nil || stored.OwnerUserID != ids[0] {
+		t.Fatalf("group after rollback = (%+v, %v), want original owner %d", stored, err, ids[0])
+	}
+	items, err := repository.NewNotificationRepository(db).ListByRecipient(ctx, ids[1])
+	if err != nil || len(items) != 0 {
+		t.Fatalf("notifications after rollback = (%+v, %v), want an empty list", items, err)
 	}
 }
