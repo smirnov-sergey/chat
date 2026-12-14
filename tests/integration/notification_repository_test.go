@@ -4,10 +4,12 @@ package integration_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	"chat/internal/model/conversation"
+	"chat/internal/model/notification"
 	"chat/internal/repository"
 )
 
@@ -74,4 +76,48 @@ func TestNotificationRepositoryListByRecipient(t *testing.T) {
 	if err != nil || empty == nil || len(empty) != 0 {
 		t.Fatalf("owner notifications = (%+v, %v), want an empty list", empty, err)
 	}
+}
+
+func TestNotificationRepositoryMarkRead(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, userIDs := conversationTestDB(t, ctx)
+	ownerID, recipientID, otherRecipientID := userIDs[0], userIDs[1], userIDs[2]
+	groups := repository.NewConversationGroupStore(db)
+	notifications := repository.NewNotificationRepository(db)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	group, err := groups.Create(ctx, "Семья", ownerID, []int64{recipientID, otherRecipientID}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := notifications.ListByRecipient(ctx, recipientID)
+	if err != nil || len(items) != 1 || items[0].ReadAt != nil {
+		t.Fatalf("recipient notifications = (%+v, %v), want one unread notification", items, err)
+	}
+	notificationID := items[0].ID
+	firstReadAt := now.Add(time.Minute)
+
+	if err := notifications.MarkRead(ctx, otherRecipientID, notificationID, now); !errors.Is(err, notification.ErrNotFound) {
+		t.Fatalf("mark another recipient's notification error = %v, want ErrNotFound", err)
+	}
+	if err := notifications.MarkRead(ctx, recipientID, -1, now); !errors.Is(err, notification.ErrNotFound) {
+		t.Fatalf("mark missing notification error = %v, want ErrNotFound", err)
+	}
+	if err := notifications.MarkRead(ctx, recipientID, notificationID, firstReadAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := notifications.MarkRead(ctx, recipientID, notificationID, firstReadAt.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err = notifications.ListByRecipient(ctx, recipientID)
+	if err != nil || len(items) != 1 || items[0].ReadAt == nil || !items[0].ReadAt.Equal(firstReadAt) {
+		t.Fatalf("recipient notifications = (%+v, %v), want first read time %v", items, err, firstReadAt)
+	}
+	otherItems, err := notifications.ListByRecipient(ctx, otherRecipientID)
+	if err != nil || len(otherItems) != 1 || otherItems[0].ReadAt != nil {
+		t.Fatalf("other recipient notifications = (%+v, %v), want one unread notification", otherItems, err)
+	}
+	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"chat/internal/model/notification"
 )
@@ -42,4 +43,26 @@ func (repo *NotificationRepository) ListByRecipient(ctx context.Context, recipie
 	}
 
 	return notifications, nil
+}
+
+func (repo *NotificationRepository) MarkRead(ctx context.Context, recipientUserID, notificationID int64, readAt time.Time) error {
+	result, err := repo.db.ExecContext(ctx, `
+		UPDATE notifications
+		SET read_at = COALESCE(read_at, $3)
+		WHERE recipient_user_id = $1
+		  AND id = $2`, recipientUserID, notificationID, readAt)
+	if err != nil {
+		return fmt.Errorf("mark notification as read: %w", err)
+	}
+
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("count notifications marked as read: %w", err)
+	}
+
+	if count == 0 {
+		return notification.ErrNotFound
+	}
+
+	return nil
 }
