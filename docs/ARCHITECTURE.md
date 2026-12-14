@@ -415,8 +415,8 @@ ID последнего возвращённого сообщения.
 План второго этапа — очередь задач в PostgreSQL. Первый тип задачи создаёт
 уведомление об упоминании.
 
-- `task_queue` хранит `id`, `kind`, `attempts`, `available_at`, `failed_at`,
-  `last_error` и `created_at`. Для упоминаний `kind = 'create_user_mention_notification'`.
+- `task_queue` хранит `id`, `kind`, `attempts`, `last_error`, `available_at`,
+  `failed_at` и `created_at`. Для упоминаний `kind = 'notify_user_mention'`.
 - `task_queue_user_mentions` хранит `task_id` как первичный ключ и внешний
   ключ на `task_queue.id` с каскадным удалением. Поля
   `conversation_message_id` и `recipient_user_id` ссылаются на сообщение
