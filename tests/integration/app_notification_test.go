@@ -4,14 +4,19 @@ package integration_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"chat/internal/dto"
+	"chat/internal/model/notification"
+	"chat/internal/repository"
 )
 
 func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client, baseURL string, ownerCookie, recipientCookie *http.Cookie) {
@@ -137,5 +142,117 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 	if err := json.Unmarshal(data, &page); err != nil || len(page.Messages) != 1 ||
 		page.Messages[0].ID != message.ID || page.Messages[0].Text != message.Text {
 		t.Fatalf("messages from notification = (%+v, %v), want message %d", page.Messages, err, message.ID)
+	}
+}
+
+func testAppNotificationPagination(t *testing.T, ctx context.Context, db *sql.DB, client *http.Client, baseURL string,
+	ownerID int64) {
+	t.Helper()
+	request := func(method, path, body string, cookie *http.Cookie, status int) (*http.Response, []byte) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, baseURL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		return doAppRequest(t, client, req, status)
+	}
+
+	registered, body := request(http.MethodPost, "/auth/register",
+		`{"username":"maria","name":"Мария","password":"long notification password"}`, nil, http.StatusCreated)
+	var recipient dto.UserResponse
+	if err := json.Unmarshal(body, &recipient); err != nil || recipient.ID <= 0 {
+		t.Fatalf("registered recipient = %s, error = %v", body, err)
+	}
+	recipientCookies := registered.Cookies()
+	if len(recipientCookies) != 1 {
+		t.Fatal("notification recipient must have a session")
+	}
+
+	createdAt := time.Date(2026, 12, 14, 12, 0, 0, 123456000, time.UTC)
+	group, err := repository.NewConversationGroupStore(db).Create(ctx, "Пагинация уведомлений", ownerID, nil, createdAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	get := func(query url.Values, status int) []byte {
+		t.Helper()
+		path := "/notifications"
+		if len(query) > 0 {
+			path += "?" + query.Encode()
+		}
+		_, body := request(http.MethodGet, path, "", recipientCookies[0], status)
+		return body
+	}
+	read := func(query url.Values) dto.NotificationPageResponse {
+		t.Helper()
+		body := get(query, http.StatusOK)
+		var page dto.NotificationPageResponse
+		if err := json.Unmarshal(body, &page); err != nil || page.Notifications == nil {
+			t.Fatalf("notification page = %s, error = %v", body, err)
+		}
+		return page
+	}
+	add := func(userID int64, createdAt time.Time) int64 {
+		t.Helper()
+		var id int64
+		err := db.QueryRowContext(ctx, `
+			INSERT INTO notifications (conversation_id, recipient_user_id, kind, created_at)
+			VALUES ($1, $2, $3, $4) RETURNING id`,
+			group.ID, userID, notification.KindGroupTransferOwnership, createdAt).Scan(&id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	var ids [51]int64
+	for i := range ids {
+		ids[i] = add(recipient.ID, createdAt)
+	}
+	olderAt := createdAt.Add(-time.Hour)
+	olderID := add(recipient.ID, olderAt)
+	add(ownerID, createdAt)
+
+	first := read(nil)
+	if len(first.Notifications) != 50 || first.NextCursor == nil ||
+		first.NextCursor.ID != ids[1] || !first.NextCursor.CreatedAt.Equal(createdAt) {
+		t.Fatalf("first page has %d notifications and cursor %+v, want 50 and cursor at %d (%v)",
+			len(first.Notifications), first.NextCursor, ids[1], createdAt)
+	}
+	for i, item := range first.Notifications {
+		if want := ids[len(ids)-1-i]; item.ID != want {
+			t.Fatalf("first page notification %d = %d, want %d", i, item.ID, want)
+		}
+	}
+
+	add(recipient.ID, createdAt.Add(time.Hour))
+	query := url.Values{
+		"before_id":         {strconv.FormatInt(first.NextCursor.ID, 10)},
+		"before_created_at": {first.NextCursor.CreatedAt.Format(time.RFC3339Nano)},
+	}
+	last := read(query)
+	if len(last.Notifications) != 2 || last.Notifications[0].ID != ids[0] ||
+		last.Notifications[1].ID != olderID || last.NextCursor != nil {
+		t.Fatalf("last page = %+v, want %d and %d without a cursor", last, ids[0], olderID)
+	}
+
+	query.Set("before_id", strconv.FormatInt(olderID, 10))
+	query.Set("before_created_at", olderAt.Format(time.RFC3339Nano))
+	empty := read(query)
+	if len(empty.Notifications) != 0 || empty.NextCursor != nil {
+		t.Fatalf("page before the oldest notification = %+v, want an empty page", empty)
+	}
+
+	query.Del("before_created_at")
+	body = get(query, http.StatusBadRequest)
+	var response dto.ErrorResponse
+	if err := json.Unmarshal(body, &response); err != nil || response.Error != "invalid notification cursor" {
+		t.Fatalf("partial cursor error = %s, decode error = %v", body, err)
 	}
 }
