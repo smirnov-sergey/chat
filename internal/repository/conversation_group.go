@@ -327,6 +327,16 @@ func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversat
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		var removedUsername string
+		if err := tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id = $1", memberUserID).Scan(&removedUsername); err != nil {
+			return nil, fmt.Errorf("read removed group member's username: %w", err)
+		}
+
+		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, currentUserID,
+			conversation.MessageKindRemovedFromGroup, " исключил(а) "+removedUsername+" из группы"); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

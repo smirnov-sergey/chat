@@ -99,9 +99,14 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 		t.Fatalf("read history after removal: got %v, want ErrNotFound", err)
 	}
 	page, err = history.List(ctx, group.ID, ownerID, nil)
-	if err != nil || len(page.Messages) != 3 || page.Messages[0].Kind != conversation.MessageKindJoinedByInvitation ||
-		page.Messages[1].ID != leaveRecord.ID || page.Messages[2].ID != message.ID {
-		t.Fatalf("owner history after removal = (%+v, %v), want no new system record", page, err)
+	if err != nil || len(page.Messages) != 4 || page.Messages[1].Kind != conversation.MessageKindJoinedByInvitation ||
+		page.Messages[2].ID != leaveRecord.ID || page.Messages[3].ID != message.ID {
+		t.Fatalf("owner history after removal = (%+v, %v), want one removal record before existing messages", page, err)
+	}
+	removalRecord := page.Messages[0]
+	if removalRecord.Kind != conversation.MessageKindRemovedFromGroup || removalRecord.SenderUserID != ownerID ||
+		removalRecord.ConversationID != group.ID || removalRecord.Text != "ivan исключил(а) anna из группы" {
+		t.Fatalf("unexpected group removal record: %+v", removalRecord)
 	}
 	_, userIDs, err = messageStore.Create(ctx, group.ID, ownerID, "After removal")
 	if err != nil {
@@ -112,27 +117,37 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	}
 }
 
-func TestConversationGroupStoreRemoveMemberRollsBackWhenLeaveMessageFails(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	db, ids := conversationTestDB(t, ctx)
-	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], time.Now().UTC())
-	if _, err := db.ExecContext(ctx, `
-		ALTER TABLE conversations_messages
-		ADD CONSTRAINT reject_leave_message CHECK (kind <> 'left_group')`); err != nil {
-		t.Fatal(err)
-	}
+func TestConversationGroupStoreRemoveMemberRollsBackWhenSystemMessageFails(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		actorIndex int
+	}{
+		{name: "voluntary leave", actorIndex: 1},
+		{name: "owner removes a member", actorIndex: 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			db, ids := conversationTestDB(t, ctx)
+			group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], time.Now().UTC())
+			if _, err := db.ExecContext(ctx, `
+				ALTER TABLE conversations_messages
+				ADD CONSTRAINT reject_member_removal_message CHECK (kind NOT IN ('left_group', 'removed_from_group'))`); err != nil {
+				t.Fatal(err)
+			}
 
-	remaining, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[1], ids[1])
-	var pgErr *pgconn.PgError
-	if len(remaining) != 0 || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_leave_message" {
-		t.Fatalf("leave group = (%v, %v), want no recipients and a leave message constraint violation", remaining, err)
-	}
-	if _, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[1]); err != nil {
-		t.Fatalf("member's access after rollback = %v, want access", err)
-	}
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
-	if err != nil || len(page.Messages) != 0 {
-		t.Fatalf("group history after rollback = (%+v, %v), want empty", page, err)
+			remaining, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[tt.actorIndex], ids[1])
+			var pgErr *pgconn.PgError
+			if len(remaining) != 0 || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_member_removal_message" {
+				t.Fatalf("remove member = (%v, %v), want no recipients and a system message constraint violation", remaining, err)
+			}
+			if _, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[1]); err != nil {
+				t.Fatalf("member's access after rollback = %v, want access", err)
+			}
+			page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+			if err != nil || len(page.Messages) != 0 {
+				t.Fatalf("group history after rollback = (%+v, %v), want empty", page, err)
+			}
+		})
 	}
 }

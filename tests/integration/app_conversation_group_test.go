@@ -360,9 +360,14 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
 		t.Fatal(err)
 	}
-	if len(ownerHistory.Messages) != 1+len(restoredHistory.Messages) || ownerHistory.Messages[0].SenderUserID != member.ID ||
-		ownerHistory.Messages[0].Text != "Снова в группе" || !slices.Equal(ownerHistory.Messages[1:], restoredHistory.Messages) {
+	if len(ownerHistory.Messages) != 2+len(restoredHistory.Messages) || ownerHistory.Messages[1].SenderUserID != member.ID ||
+		ownerHistory.Messages[1].Text != "Снова в группе" || !slices.Equal(ownerHistory.Messages[2:], restoredHistory.Messages) {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
+	}
+	removalRecord := ownerHistory.Messages[0]
+	if removalRecord.Kind != conversation.MessageKindRemovedFromGroup || removalRecord.SenderUserID != owner.ID ||
+		removalRecord.Text != "ivan исключил(а) anna из группы" {
+		t.Fatalf("unexpected member removal record: %+v", removalRecord)
 	}
 	var personal dto.ConversationResponse
 	data := request("POST", "/conversations/personal", "", firstCookie, 200)
@@ -437,7 +442,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		want  []dto.ConversationMessageResponse
 	}{
 		{"", ownerHistory.Messages},
-		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{leaveRecord, joinRecord, ownerHistory.Messages[0]}},
+		{"?after_id=" + strconv.FormatInt(previous.ID, 10), []dto.ConversationMessageResponse{leaveRecord, joinRecord, ownerHistory.Messages[1], removalRecord}},
 		{"?before_id=" + strconv.FormatInt(joinRecord.ID, 10), historyAfterLeave.Messages},
 	} {
 		var page dto.ConversationMessagePageResponse
