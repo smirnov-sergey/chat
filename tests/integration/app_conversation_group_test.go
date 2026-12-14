@@ -232,31 +232,28 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
 	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
 	eventsURL := baseURL + path + "/events"
-	assertStreamClosed := func(stream io.Reader) {
+	assertMemberRemovalEvents := func(actorCookie *http.Cookie) {
 		t.Helper()
-		if rest, err := io.ReadAll(stream); err != nil || len(rest) != 0 {
+		memberHistory := openConversationEventStream(t, ctx, eventClient, eventsURL, secondCookie)
+		defer memberHistory.Close()
+		ownerHistory := openConversationEventStream(t, ctx, eventClient, eventsURL, firstCookie)
+		defer ownerHistory.Close()
+		ownerList := openConversationEventStream(t, ctx, eventClient, listEventsURL, firstCookie)
+		defer ownerList.Close()
+		memberList := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
+		defer memberList.Close()
+
+		request("DELETE", memberPath, "", actorCookie, 204)
+		if rest, err := io.ReadAll(memberHistory); err != nil || len(rest) != 0 {
 			t.Fatalf("stream did not end after membership removal: data = %q, error = %v", rest, err)
 		}
+		assertEventFrame(t, ownerHistory, messagesChangedFrame)
+		assertEventFrame(t, ownerList, conversationsChangedFrame)
+		assertEventFrame(t, memberList, conversationsChangedFrame)
 	}
 	request("DELETE", ownerPath, "", firstCookie, 409)
 	request("DELETE", ownerPath, "", secondCookie, 403)
-	stream := openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
-	ownerHistoryAfterLeave := openConversationEventStream(t, ctx, eventClient, eventsURL, firstCookie)
-	defer ownerHistoryAfterLeave.Close()
-	ownerListAfterLeave := openConversationEventStream(t, ctx, eventClient, listEventsURL, firstCookie)
-	defer ownerListAfterLeave.Close()
-	memberListAfterLeave := openConversationEventStream(t, ctx, eventClient, listEventsURL, secondCookie)
-	defer memberListAfterLeave.Close()
-	request("DELETE", memberPath, "", secondCookie, 204)
-	assertStreamClosed(stream)
-	assertEventFrame(t, ownerHistoryAfterLeave, messagesChangedFrame)
-	assertEventFrame(t, ownerListAfterLeave, conversationsChangedFrame)
-	assertEventFrame(t, memberListAfterLeave, conversationsChangedFrame)
-	for _, stream := range []io.ReadCloser{ownerHistoryAfterLeave, ownerListAfterLeave, memberListAfterLeave} {
-		if err := stream.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
+	assertMemberRemovalEvents(secondCookie)
 
 	readHistoryAfterLeave := func() dto.ConversationMessagePageResponse {
 		t.Helper()
@@ -350,9 +347,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		t.Fatalf("unexpected join record: %+v", joinRecord)
 	}
 	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
-	stream = openConversationEventStream(t, ctx, client, eventsURL, secondCookie)
-	request("DELETE", memberPath, "", firstCookie, 204)
-	assertStreamClosed(stream)
+	assertMemberRemovalEvents(firstCookie)
 	request("DELETE", memberPath, "", firstCookie, 404)
 	assertMemberAccessRevoked()
 

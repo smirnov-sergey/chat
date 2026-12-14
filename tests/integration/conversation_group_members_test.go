@@ -89,8 +89,8 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if memberIDs, err := store.RespondToInvitation(ctx, group.ID, memberID, conversation.InvitationStatusAccepted); err != nil || !slices.Equal(memberIDs, ids[:2]) {
 		t.Fatalf("accept invitation = (%v, %v), want members %v", memberIDs, err, ids[:2])
 	}
-	if remaining, err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil || len(remaining) != 0 {
-		t.Fatalf("owner removal = (%v, %v), want no recipients for a leave event", remaining, err)
+	if remaining, err := store.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil || !slices.Equal(remaining, []int64{ownerID}) {
+		t.Fatalf("owner removal = (%v, %v), want remaining member %d", remaining, err, ownerID)
 	}
 	if _, err := store.RemoveMember(ctx, group.ID, ownerID, memberID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("repeated removal: got %v, want ErrNotFound", err)

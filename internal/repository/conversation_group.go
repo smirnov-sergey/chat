@@ -278,7 +278,7 @@ func (store *ConversationGroupStore) RespondToInvitation(ctx context.Context, co
 	return memberIDs, nil
 }
 
-// RemoveMember возвращает ID оставшихся участников, если записан самостоятельный выход.
+// RemoveMember возвращает ID оставшихся участников после фиксации выхода или исключения.
 func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) ([]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -316,15 +316,9 @@ func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversat
 		return nil, err
 	}
 
-	var remainingMemberIDs []int64
 	if currentUserID == memberUserID {
 		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, memberUserID,
 			conversation.MessageKindLeftGroup, " вышел(а) из группы"); err != nil {
-			return nil, err
-		}
-
-		remainingMemberIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
-		if err != nil {
 			return nil, err
 		}
 	} else {
@@ -337,6 +331,11 @@ func (store *ConversationGroupStore) RemoveMember(ctx context.Context, conversat
 			conversation.MessageKindRemovedFromGroup, " исключил(а) "+removedUsername+" из группы"); err != nil {
 			return nil, err
 		}
+	}
+
+	remainingMemberIDs, err := conversationRepository.listMemberIDs(ctx, conversationID)
+	if err != nil {
+		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {

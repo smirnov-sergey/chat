@@ -26,7 +26,7 @@ func TestConversationServiceRemoveMember(t *testing.T) {
 		storeErr  error
 	}{
 		{name: "leave", actorID: 20, memberID: 20, remaining: []int64{10, 30}},
-		{name: "remove another member", actorID: 10, memberID: 20},
+		{name: "remove another member", actorID: 10, memberID: 20, remaining: []int64{10, 30}},
 		{name: "owner cannot leave", actorID: 10, memberID: 10, storeErr: conversation.ErrOwnerCannotLeave},
 		{name: "owner required", actorID: 20, memberID: 30, storeErr: conversation.ErrOwnerRequired},
 		{name: "not found", actorID: 10, memberID: 30, storeErr: conversation.ErrNotFound},
