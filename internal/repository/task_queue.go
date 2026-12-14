@@ -1,0 +1,109 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+const taskKindNotifyUserMention = "notify_user_mention"
+
+type TaskQueueRepository struct {
+	tx *sql.Tx
+}
+
+func NewTaskQueueRepository(tx *sql.Tx) *TaskQueueRepository {
+	return &TaskQueueRepository{tx: tx}
+}
+
+// EnqueueUserMentions ставит задачи в транзакции вызывающего кода.
+func (repo *TaskQueueRepository) EnqueueUserMentions(ctx context.Context, conversationID, messageID int64, usernames []string) error {
+	if len(usernames) == 0 {
+		return nil
+	}
+
+	recipientUserIDs, err := repo.listMentionRecipientUserIDs(ctx, conversationID, messageID, usernames)
+	if err != nil {
+		return err
+	}
+
+	for _, recipientUserID := range recipientUserIDs {
+		if err := repo.enqueueUserMention(ctx, messageID, recipientUserID); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (repo *TaskQueueRepository) listMentionRecipientUserIDs(ctx context.Context, conversationID, messageID int64, usernames []string) ([]int64, error) {
+	rows, err := repo.tx.QueryContext(ctx, `
+		SELECT group_member.user_id
+		FROM conversations_messages original_message
+			JOIN conversations_group g ON g.conversation_id = original_message.conversation_id
+			JOIN conversations_members group_member ON group_member.conversation_id = original_message.conversation_id
+			JOIN users recipient ON recipient.id = group_member.user_id
+		WHERE original_message.conversation_id = $1
+		  AND original_message.id = $2
+		  AND group_member.user_id <> original_message.sender_user_id
+		  AND recipient.username = ANY($3::text[])
+		  AND NOT EXISTS (
+			  SELECT 1
+			  FROM task_queue_user_mentions m
+			  WHERE m.conversation_message_id = original_message.id
+			    AND m.recipient_user_id = group_member.user_id
+		  )
+		ORDER BY group_member.user_id`, conversationID, messageID, usernames)
+
+	if err != nil {
+		return nil, fmt.Errorf("list mention recipients: %w", err)
+	}
+	defer rows.Close()
+
+	var recipientUserIDs []int64
+	for rows.Next() {
+		var userID int64
+		if err := rows.Scan(&userID); err != nil {
+			return nil, fmt.Errorf("scan mention recipient: %w", err)
+		}
+		recipientUserIDs = append(recipientUserIDs, userID)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read mention recipients: %w", err)
+	}
+
+	return recipientUserIDs, nil
+}
+
+func (repo *TaskQueueRepository) enqueueUserMention(ctx context.Context, messageID, recipientUserID int64) error {
+	var taskID int64
+
+	if err := repo.tx.QueryRowContext(ctx, `
+		INSERT INTO task_queue (kind) VALUES ($1) RETURNING id`, taskKindNotifyUserMention).Scan(&taskID); err != nil {
+		return fmt.Errorf("create mention task: %w", err)
+	}
+
+	var storedTaskID int64
+
+	err := repo.tx.QueryRowContext(ctx, `
+		INSERT INTO task_queue_user_mentions (task_id, conversation_message_id, recipient_user_id)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (conversation_message_id, recipient_user_id) DO NOTHING
+		RETURNING task_id`, taskID, messageID, recipientUserID).Scan(&storedTaskID)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		// Параллельный вызов успел поставить задачу для этой пары. Удаляем свою строку без данных.
+		if _, err := repo.tx.ExecContext(ctx, "DELETE FROM task_queue WHERE id = $1", taskID); err != nil {
+			return fmt.Errorf("delete duplicate mention task: %w", err)
+		}
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("store mention task details: %w", err)
+	}
+
+	return nil
+}
