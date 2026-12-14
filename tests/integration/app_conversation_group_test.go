@@ -255,12 +255,12 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	request("DELETE", ownerPath, "", secondCookie, 403)
 	assertMemberRemovalEvents(secondCookie)
 
-	readHistoryAfterLeave := func() dto.ConversationMessagePageResponse {
+	readOwnerHistory := func() dto.ConversationMessagePageResponse {
 		t.Helper()
 		var page dto.ConversationMessagePageResponse
 		data := request("GET", path+"/messages", "", firstCookie, 200)
 		if err := json.Unmarshal(data, &page); err != nil || page.NextCursor != nil {
-			t.Fatalf("history after leaving = (%s, %v), want a single page", data, err)
+			t.Fatalf("owner history = (%s, %v), want a single page", data, err)
 		}
 		return page
 	}
@@ -273,7 +273,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		}
 	}
 
-	historyAfterLeave := readHistoryAfterLeave()
+	historyAfterLeave := readOwnerHistory()
 	if len(historyAfterLeave.Messages) != len(history.Messages)+1 || !slices.Equal(historyAfterLeave.Messages[1:], history.Messages) {
 		t.Fatalf("history after leaving = %+v, want the leave record followed by existing messages", historyAfterLeave)
 	}
@@ -286,7 +286,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	assertLastMessage(leaveRecord)
 
 	request("DELETE", memberPath, "", secondCookie, 404)
-	if page := readHistoryAfterLeave(); !slices.Equal(page.Messages, historyAfterLeave.Messages) {
+	if page := readOwnerHistory(); !slices.Equal(page.Messages, historyAfterLeave.Messages) {
 		t.Fatalf("history after leaving again = %+v, want unchanged history %+v", page, historyAfterLeave)
 	}
 	assertLastMessage(leaveRecord)
@@ -348,22 +348,27 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
 	assertMemberRemovalEvents(firstCookie)
-	request("DELETE", memberPath, "", firstCookie, 404)
 	assertMemberAccessRevoked()
 
-	var ownerHistory dto.ConversationMessagePageResponse
-	if err := json.Unmarshal(request("GET", path+"/messages", "", firstCookie, 200), &ownerHistory); err != nil {
-		t.Fatal(err)
-	}
+	ownerHistory := readOwnerHistory()
 	if len(ownerHistory.Messages) != 2+len(restoredHistory.Messages) || ownerHistory.Messages[1].SenderUserID != member.ID ||
 		ownerHistory.Messages[1].Text != "Снова в группе" || !slices.Equal(ownerHistory.Messages[2:], restoredHistory.Messages) {
 		t.Fatalf("former member's messages must remain available: %+v", ownerHistory)
 	}
 	removalRecord := ownerHistory.Messages[0]
-	if removalRecord.Kind != conversation.MessageKindRemovedFromGroup || removalRecord.SenderUserID != owner.ID ||
+	if removalRecord.ID <= 0 || removalRecord.ConversationID != created[0].ID || removalRecord.CreatedAt.IsZero() ||
+		removalRecord.Kind != conversation.MessageKindRemovedFromGroup || removalRecord.SenderUserID != owner.ID ||
 		removalRecord.Text != "ivan исключил(а) anna из группы" {
 		t.Fatalf("unexpected member removal record: %+v", removalRecord)
 	}
+	assertLastMessage(removalRecord)
+
+	request("DELETE", memberPath, "", firstCookie, 404)
+	if page := readOwnerHistory(); !slices.Equal(page.Messages, ownerHistory.Messages) {
+		t.Fatalf("history after removing again = %+v, want unchanged history %+v", page, ownerHistory)
+	}
+	assertLastMessage(removalRecord)
+
 	var personal dto.ConversationResponse
 	data := request("POST", "/conversations/personal", "", firstCookie, 200)
 	if err := json.Unmarshal(data, &personal); err != nil || personal.ID <= 0 {
