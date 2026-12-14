@@ -13,7 +13,19 @@ import (
 	"chat/internal/repository"
 )
 
-func TestNotificationRepositoryListByRecipient(t *testing.T) {
+func listTestNotifications(t *testing.T, ctx context.Context, repo *repository.NotificationRepository, userID int64) []notification.Notification {
+	t.Helper()
+	page, err := repo.ListPageByRecipient(ctx, userID, nil)
+	if err != nil {
+		t.Fatalf("list notifications for user %d: %v", userID, err)
+	}
+	if page.NextCursor != nil {
+		t.Fatalf("expected all notifications for user %d to fit on one page", userID)
+	}
+	return page.Notifications
+}
+
+func TestNotificationRepositoryListPageContents(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	db, userIDs := conversationTestDB(t, ctx)
@@ -45,9 +57,9 @@ func TestNotificationRepositoryListByRecipient(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := notifications.ListByRecipient(ctx, recipientID)
-	if err != nil || len(got) != 3 {
-		t.Fatalf("recipient notifications = (%+v, %v), want 3 rows", got, err)
+	got := listTestNotifications(t, ctx, notifications, recipientID)
+	if len(got) != 3 {
+		t.Fatalf("recipient notifications = %+v, want 3 rows", got)
 	}
 	for i, want := range []struct {
 		conversationID int64
@@ -68,13 +80,13 @@ func TestNotificationRepositoryListByRecipient(t *testing.T) {
 		t.Fatalf("unexpected notification order or read timestamps: %+v", got)
 	}
 
-	other, err := notifications.ListByRecipient(ctx, otherRecipientID)
-	if err != nil || len(other) != 1 || other[0].ConversationID != second.ID || other[0].ID == got[0].ID {
-		t.Fatalf("other recipient notifications = (%+v, %v), want their own invitation to conversation %d", other, err, second.ID)
+	other := listTestNotifications(t, ctx, notifications, otherRecipientID)
+	if len(other) != 1 || other[0].ConversationID != second.ID || other[0].ID == got[0].ID {
+		t.Fatalf("other recipient notifications = %+v, want their own invitation to conversation %d", other, second.ID)
 	}
-	empty, err := notifications.ListByRecipient(ctx, ownerID)
-	if err != nil || empty == nil || len(empty) != 0 {
-		t.Fatalf("owner notifications = (%+v, %v), want an empty list", empty, err)
+	empty := listTestNotifications(t, ctx, notifications, ownerID)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("owner notifications = %+v, want an empty list", empty)
 	}
 }
 
@@ -168,9 +180,9 @@ func TestNotificationRepositoryMarkRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	items, err := notifications.ListByRecipient(ctx, recipientID)
-	if err != nil || len(items) != 1 || items[0].ReadAt != nil {
-		t.Fatalf("recipient notifications = (%+v, %v), want one unread notification", items, err)
+	items := listTestNotifications(t, ctx, notifications, recipientID)
+	if len(items) != 1 || items[0].ReadAt != nil {
+		t.Fatalf("recipient notifications = %+v, want one unread notification", items)
 	}
 	notificationID := items[0].ID
 	firstReadAt := now.Add(time.Minute)
@@ -188,13 +200,13 @@ func TestNotificationRepositoryMarkRead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	items, err = notifications.ListByRecipient(ctx, recipientID)
-	if err != nil || len(items) != 1 || items[0].ReadAt == nil || !items[0].ReadAt.Equal(firstReadAt) {
-		t.Fatalf("recipient notifications = (%+v, %v), want first read time %v", items, err, firstReadAt)
+	items = listTestNotifications(t, ctx, notifications, recipientID)
+	if len(items) != 1 || items[0].ReadAt == nil || !items[0].ReadAt.Equal(firstReadAt) {
+		t.Fatalf("recipient notifications = %+v, want first read time %v", items, firstReadAt)
 	}
-	otherItems, err := notifications.ListByRecipient(ctx, otherRecipientID)
-	if err != nil || len(otherItems) != 1 || otherItems[0].ReadAt != nil {
-		t.Fatalf("other recipient notifications = (%+v, %v), want one unread notification", otherItems, err)
+	otherItems := listTestNotifications(t, ctx, notifications, otherRecipientID)
+	if len(otherItems) != 1 || otherItems[0].ReadAt != nil {
+		t.Fatalf("other recipient notifications = %+v, want one unread notification", otherItems)
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
 }

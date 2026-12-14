@@ -58,10 +58,6 @@ func (repo *NotificationRepository) CreateMentionNotifications(ctx context.Conte
 	return nil
 }
 
-func (repo *NotificationRepository) ListByRecipient(ctx context.Context, recipientUserID int64) ([]notification.Notification, error) {
-	return repo.listNotifications(ctx, notificationListQuery+notificationListOrder, recipientUserID)
-}
-
 func (repo *NotificationRepository) ListPageByRecipient(ctx context.Context, recipientUserID int64, before *notification.Cursor) (*notification.Page, error) {
 	if before != nil {
 		query := notificationListQuery + " AND (created_at, id) < ($2, $3)" + notificationListOrder + " LIMIT $4"
@@ -74,43 +70,33 @@ func (repo *NotificationRepository) ListPageByRecipient(ctx context.Context, rec
 }
 
 func (repo *NotificationRepository) listPage(ctx context.Context, query string, args ...any) (*notification.Page, error) {
-	items, err := repo.listNotifications(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-
-	page := &notification.Page{Notifications: items}
-	if len(items) > notificationPageSize {
-		page.Notifications = items[:notificationPageSize]
-		last := page.Notifications[len(page.Notifications)-1]
-		page.NextCursor = &notification.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
-	}
-
-	return page, nil
-}
-
-func (repo *NotificationRepository) listNotifications(ctx context.Context, query string, args ...any) ([]notification.Notification, error) {
 	rows, err := repo.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list notifications: %w", err)
 	}
 	defer rows.Close()
 
-	notifications := make([]notification.Notification, 0)
+	page := &notification.Page{Notifications: make([]notification.Notification, 0, notificationPageSize+1)}
 	for rows.Next() {
 		var item notification.Notification
 		if err := rows.Scan(&item.ID, &item.ConversationID, &item.ConversationMessageID,
 			&item.Kind, &item.ReadAt, &item.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan notification: %w", err)
 		}
-		notifications = append(notifications, item)
+		page.Notifications = append(page.Notifications, item)
 	}
 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read notifications: %w", err)
 	}
 
-	return notifications, nil
+	if len(page.Notifications) > notificationPageSize {
+		page.Notifications = page.Notifications[:notificationPageSize]
+		last := page.Notifications[len(page.Notifications)-1]
+		page.NextCursor = &notification.Cursor{CreatedAt: last.CreatedAt, ID: last.ID}
+	}
+
+	return page, nil
 }
 
 func (repo *NotificationRepository) MarkRead(ctx context.Context, recipientUserID, notificationID int64, readAt time.Time) error {

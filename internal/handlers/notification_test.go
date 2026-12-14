@@ -14,12 +14,12 @@ import (
 )
 
 type fakeNotificationService struct {
-	listByRecipient func(context.Context, int64) ([]notification.Notification, error)
-	markRead        func(context.Context, int64, int64) error
+	listPageByRecipient func(context.Context, int64, *notification.Cursor) (*notification.Page, error)
+	markRead            func(context.Context, int64, int64) error
 }
 
-func (s fakeNotificationService) ListByRecipient(ctx context.Context, currentUserID int64) ([]notification.Notification, error) {
-	return s.listByRecipient(ctx, currentUserID)
+func (s fakeNotificationService) ListPageByRecipient(ctx context.Context, currentUserID int64, before *notification.Cursor) (*notification.Page, error) {
+	return s.listPageByRecipient(ctx, currentUserID, before)
 }
 
 func (s fakeNotificationService) MarkRead(ctx context.Context, currentUserID, notificationID int64) error {
@@ -40,6 +40,7 @@ func TestNotificationHandlerListByRecipient(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		items []notification.Notification
+		next  *notification.Cursor
 		want  string
 	}{
 		{
@@ -48,18 +49,20 @@ func TestNotificationHandlerListByRecipient(t *testing.T) {
 				{ID: 8, ConversationID: 11, ConversationMessageID: &messageID, Kind: notification.KindUserMention, CreatedAt: createdAt},
 				{ID: 7, ConversationID: 10, Kind: "group_invitation", ReadAt: &readAt, CreatedAt: createdAt},
 			},
-			want: `[{"id":8,"conversation_id":11,"conversation_message_id":48,"kind":"user_mention","read_at":null,"created_at":"2026-12-14T12:00:00Z"},` +
-				`{"id":7,"conversation_id":10,"conversation_message_id":null,"kind":"group_invitation","read_at":"2026-12-14T12:01:00Z","created_at":"2026-12-14T12:00:00Z"}]`,
+			next: &notification.Cursor{ID: 7, CreatedAt: createdAt},
+			want: `{"notifications":[{"id":8,"conversation_id":11,"conversation_message_id":48,"kind":"user_mention","read_at":null,"created_at":"2026-12-14T12:00:00Z"},` +
+				`{"id":7,"conversation_id":10,"conversation_message_id":null,"kind":"group_invitation","read_at":"2026-12-14T12:01:00Z","created_at":"2026-12-14T12:00:00Z"}],` +
+				`"next_cursor":{"id":7,"created_at":"2026-12-14T12:00:00Z"}}`,
 		},
-		{name: "empty", want: "[]"},
+		{name: "empty", want: `{"notifications":[],"next_cursor":null}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			service := fakeNotificationService{
-				listByRecipient: func(_ context.Context, currentUserID int64) ([]notification.Notification, error) {
-					if currentUserID != 42 {
-						t.Fatalf("current user = %d, want the session user", currentUserID)
+				listPageByRecipient: func(_ context.Context, currentUserID int64, before *notification.Cursor) (*notification.Page, error) {
+					if currentUserID != 42 || before != nil {
+						t.Fatalf("user = %d, cursor = %+v, want the session user and first page", currentUserID, before)
 					}
-					return tt.items, nil
+					return &notification.Page{Notifications: tt.items, NextCursor: tt.next}, nil
 				},
 			}
 			handler := handlers.NewNotificationHandler(service)
@@ -70,6 +73,44 @@ func TestNotificationHandlerListByRecipient(t *testing.T) {
 				t.Fatalf("list = (%d, %s, %v), want JSON %s", rec.Code, rec.Body.String(), rec.Header(), tt.want)
 			}
 		})
+	}
+}
+
+func TestNotificationHandlerListByRecipientCursor(t *testing.T) {
+	const timestamp = "2026-12-14T15:00:00.123456%2B03:00"
+	calls := 0
+	service := fakeNotificationService{
+		listPageByRecipient: func(_ context.Context, currentUserID int64, before *notification.Cursor) (*notification.Page, error) {
+			calls++
+			want := time.Date(2026, 12, 14, 12, 0, 0, 123456000, time.UTC)
+			if currentUserID != 42 || before == nil || before.ID != 7 || !before.CreatedAt.Equal(want) {
+				t.Fatalf("user = %d, cursor = %+v, want user 42 and cursor (7, %v)", currentUserID, before, want)
+			}
+			return &notification.Page{}, nil
+		},
+	}
+	handler := handlers.NewNotificationHandler(service)
+	req := httptest.NewRequest(http.MethodGet, "/notifications?before_id=7&before_created_at="+timestamp, nil)
+	if rec := serveNotificationRequest(handler.ListByRecipient, req); rec.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("valid cursor = (%d, %s), calls = %d", rec.Code, rec.Body.String(), calls)
+	}
+
+	handler = handlers.NewNotificationHandler(nil)
+	for _, query := range []string{
+		"before_id=7",
+		"before_created_at=" + timestamp,
+		"before_id=0&before_created_at=" + timestamp,
+		"before_id=7&before_created_at=bad",
+		"before_id=7&before_created_at=0001-01-01T00:00:00Z",
+		"before_id=7&before_id=8&before_created_at=" + timestamp,
+		"before_id=7&before_created_at=" + timestamp + "&before_created_at=" + timestamp,
+		"before_id=7&before_created_at=%XX",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/notifications?"+query, nil)
+		rec := serveNotificationRequest(handler.ListByRecipient, req)
+		if rec.Code != http.StatusBadRequest || strings.TrimSpace(rec.Body.String()) != `{"error":"invalid notification cursor"}` {
+			t.Fatalf("query %q = (%d, %s), want invalid notification cursor", query, rec.Code, rec.Body.String())
+		}
 	}
 }
 
@@ -117,7 +158,7 @@ func TestNotificationHandlerErrors(t *testing.T) {
 
 	storageErr := errors.New("storage failed")
 	service := fakeNotificationService{
-		listByRecipient: func(context.Context, int64) ([]notification.Notification, error) {
+		listPageByRecipient: func(context.Context, int64, *notification.Cursor) (*notification.Page, error) {
 			return nil, storageErr
 		},
 		markRead: func(context.Context, int64, int64) error {

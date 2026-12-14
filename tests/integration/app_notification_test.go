@@ -42,12 +42,12 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 
 	readNotifications := func(cookie *http.Cookie) []dto.NotificationResponse {
 		t.Helper()
-		var items []dto.NotificationResponse
+		var page dto.NotificationPageResponse
 		data := request(http.MethodGet, listPath, "", cookie, http.StatusOK)
-		if err := json.Unmarshal(data, &items); err != nil || items == nil {
-			t.Fatalf("notification list = %s, error = %v, want an array", data, err)
+		if err := json.Unmarshal(data, &page); err != nil || page.Notifications == nil {
+			t.Fatalf("notification list = %s, error = %v, want a page", data, err)
 		}
-		return items
+		return page.Notifications
 	}
 
 	findGroupNotification := func(cookie *http.Cookie) *dto.NotificationResponse {

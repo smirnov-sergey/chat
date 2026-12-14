@@ -67,6 +67,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, conversation.ErrNotFound)
 	case errors.Is(err, notification.ErrNotFound):
 		writeError(w, http.StatusNotFound, notification.ErrNotFound)
+	case errors.Is(err, notification.ErrInvalidCursor):
+		writeError(w, http.StatusBadRequest, notification.ErrInvalidCursor)
 	case errors.Is(err, conversation.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidCursor)
 	case errors.Is(err, conversation.ErrInvalidAfterCursor):

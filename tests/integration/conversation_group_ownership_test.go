@@ -157,9 +157,9 @@ func TestConversationGroupStoreTransferOwnershipNotifications(t *testing.T) {
 		{memberID, 2},
 		{ids[2], 0},
 	} {
-		items, err := notifications.ListByRecipient(ctx, tt.userID)
-		if err != nil || len(items) != tt.count {
-			t.Fatalf("notifications for user %d = (%+v, %v), want %d", tt.userID, items, err, tt.count)
+		items := listTestNotifications(t, ctx, notifications, tt.userID)
+		if len(items) != tt.count {
+			t.Fatalf("notifications for user %d = %+v, want %d", tt.userID, items, tt.count)
 		}
 		for _, item := range items {
 			if item.ConversationID != group.ID || item.Kind != "group_transfer_ownership" ||
@@ -190,8 +190,8 @@ func TestConversationGroupStoreTransferOwnershipRollsBackWhenNotificationFails(t
 	if err != nil || stored == nil || stored.OwnerUserID != ids[0] {
 		t.Fatalf("group after rollback = (%+v, %v), want original owner %d", stored, err, ids[0])
 	}
-	items, err := repository.NewNotificationRepository(db).ListByRecipient(ctx, ids[1])
-	if err != nil || len(items) != 0 {
-		t.Fatalf("notifications after rollback = (%+v, %v), want an empty list", items, err)
+	items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), ids[1])
+	if len(items) != 0 {
+		t.Fatalf("notifications after rollback = %+v, want an empty list", items)
 	}
 }

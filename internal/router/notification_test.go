@@ -13,12 +13,12 @@ import (
 )
 
 type fakeNotificationService struct {
-	listByRecipient func(int64) ([]notification.Notification, error)
-	markRead        func(int64, int64) error
+	listPageByRecipient func(int64, *notification.Cursor) (*notification.Page, error)
+	markRead            func(int64, int64) error
 }
 
-func (s fakeNotificationService) ListByRecipient(_ context.Context, currentUserID int64) ([]notification.Notification, error) {
-	return s.listByRecipient(currentUserID)
+func (s fakeNotificationService) ListPageByRecipient(_ context.Context, currentUserID int64, before *notification.Cursor) (*notification.Page, error) {
+	return s.listPageByRecipient(currentUserID, before)
 }
 
 func (s fakeNotificationService) MarkRead(_ context.Context, currentUserID, notificationID int64) error {
@@ -43,12 +43,12 @@ func TestNotificationRoutes(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			listCalls, marks := 0, 0
 			notifications := fakeNotificationService{
-				listByRecipient: func(userID int64) ([]notification.Notification, error) {
+				listPageByRecipient: func(userID int64, _ *notification.Cursor) (*notification.Page, error) {
 					listCalls++
 					if userID != 42 {
 						t.Fatalf("list user = %d, want session user 42", userID)
 					}
-					return nil, nil
+					return &notification.Page{}, nil
 				},
 				markRead: func(userID, notificationID int64) error {
 					marks++

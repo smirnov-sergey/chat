@@ -75,12 +75,12 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 	readOwnershipNotifications := func(cookie *http.Cookie) []dto.NotificationResponse {
 		t.Helper()
 		data := request(http.MethodGet, "/notifications", "", cookie, http.StatusOK)
-		var items []dto.NotificationResponse
-		if err := json.Unmarshal(data, &items); err != nil || items == nil {
-			t.Fatalf("notification list = %s, error = %v, want an array", data, err)
+		var page dto.NotificationPageResponse
+		if err := json.Unmarshal(data, &page); err != nil || page.Notifications == nil {
+			t.Fatalf("notification list = %s, error = %v, want a page", data, err)
 		}
 		var transfers []dto.NotificationResponse
-		for _, item := range items {
+		for _, item := range page.Notifications {
 			if item.ConversationID == group.ID && item.Kind == "group_transfer_ownership" {
 				transfers = append(transfers, item)
 			}

@@ -36,18 +36,18 @@ func TestConversationMessageStoreCreatesMentionNotifications(t *testing.T) {
 	assertConversationMessage(t, ctx, db, *message)
 
 	notifications := repository.NewNotificationRepository(db)
-	items, err := notifications.ListByRecipient(ctx, ids[1])
-	if err != nil || len(items) != 1 || items[0].Kind != notification.KindUserMention ||
+	items := listTestNotifications(t, ctx, notifications, ids[1])
+	if len(items) != 1 || items[0].Kind != notification.KindUserMention ||
 		items[0].ConversationID != group.ID || items[0].ReadAt != nil {
-		t.Fatalf("recipient notifications = (%+v, %v), want one unread mention", items, err)
+		t.Fatalf("recipient notifications = %+v, want one unread mention", items)
 	}
 	if items[0].ConversationMessageID == nil || *items[0].ConversationMessageID != message.ID {
 		t.Fatalf("notification = %+v, want a reference to message %d", items[0], message.ID)
 	}
 	for _, notRecipientID := range []int64{ids[0], ids[2]} {
-		items, err := notifications.ListByRecipient(ctx, notRecipientID)
-		if err != nil || len(items) != 0 {
-			t.Fatalf("notifications for user %d = (%+v, %v), want empty", notRecipientID, items, err)
+		items := listTestNotifications(t, ctx, notifications, notRecipientID)
+		if len(items) != 0 {
+			t.Fatalf("notifications for user %d = %+v, want empty", notRecipientID, items)
 		}
 	}
 }
@@ -73,8 +73,8 @@ func TestConversationMessageStoreRollsBackWhenMentionNotificationFails(t *testin
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatalf("history after rollback = (%+v, %v), want empty", page, err)
 	}
-	items, err := repository.NewNotificationRepository(db).ListByRecipient(ctx, ids[1])
-	if err != nil || len(items) != 0 {
-		t.Fatalf("notifications after rollback = (%+v, %v), want empty", items, err)
+	items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), ids[1])
+	if len(items) != 0 {
+		t.Fatalf("notifications after rollback = %+v, want empty", items)
 	}
 }

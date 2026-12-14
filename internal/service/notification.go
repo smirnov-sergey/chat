@@ -10,7 +10,6 @@ import (
 )
 
 type NotificationRepository interface {
-	ListByRecipient(ctx context.Context, recipientUserID int64) ([]notification.Notification, error)
 	ListPageByRecipient(ctx context.Context, recipientUserID int64, before *notification.Cursor) (*notification.Page, error)
 	MarkRead(ctx context.Context, recipientUserID, notificationID int64, readAt time.Time) error
 }
@@ -21,23 +20,6 @@ type NotificationService struct {
 
 func NewNotificationService(repository NotificationRepository) *NotificationService {
 	return &NotificationService{repository: repository}
-}
-
-func (s *NotificationService) ListByRecipient(ctx context.Context, currentUserID int64) ([]notification.Notification, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	if currentUserID <= 0 {
-		return nil, user.ErrNotFound
-	}
-
-	notifications, err := s.repository.ListByRecipient(ctx, currentUserID)
-	if err != nil {
-		return nil, fmt.Errorf("list user notifications: %w", err)
-	}
-
-	return notifications, nil
 }
 
 func (s *NotificationService) ListPageByRecipient(ctx context.Context, currentUserID int64, before *notification.Cursor) (*notification.Page, error) {
