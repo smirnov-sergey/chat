@@ -1,6 +1,7 @@
 package handlers_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"chat/internal/handlers"
+	"chat/internal/logger"
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
 	"chat/internal/service"
@@ -78,6 +80,53 @@ func TestConversationMessageHandlerCreate(t *testing.T) {
 	if len(got) != 6 || got["id"] != float64(9) || got["conversation_id"] != float64(7) || got["sender_user_id"] != float64(42) ||
 		got["kind"] != "sent" || got["text"] != text || got["created_at"] != "2026-11-23T12:00:00Z" {
 		t.Fatalf("unexpected response: %s", rec.Body.String())
+	}
+}
+
+func TestConversationMessageHandlerLogsCreatedMessage(t *testing.T) {
+	const messageID int64 = 9
+	for _, tt := range []struct {
+		name    string
+		message *conversation.Message
+		err     error
+		status  int
+	}{
+		{name: "created", message: &conversation.Message{ID: messageID, ConversationID: 7}, status: http.StatusCreated},
+		{name: "not created", err: conversation.ErrNotFound, status: http.StatusNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			messages := fakeConversationMessageService{create: func(context.Context, int64, int64, string) (*conversation.Message, error) {
+				return tt.message, tt.err
+			}}
+			var output bytes.Buffer
+			handler := handlers.RequestIDMiddleware()(
+				handlers.LoggingMiddleware(logger.New(&output))(conversationMessageHandler(messages)),
+			)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, conversationMessageRequest(`{"text":"private-message-body"}`))
+
+			var entry struct {
+				RequestID             string `json:"request_id"`
+				Status                int    `json:"status"`
+				ConversationMessageID *int64 `json:"conversation_message_id"`
+			}
+			if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+				t.Fatalf("decode request log: %v", err)
+			}
+			if rec.Code != tt.status || entry.Status != tt.status || entry.RequestID == "" || entry.RequestID != rec.Header().Get("X-Request-ID") {
+				t.Fatalf("unexpected response status %d and request log: %s", rec.Code, output.Bytes())
+			}
+			if tt.message == nil {
+				if entry.ConversationMessageID != nil {
+					t.Fatalf("request log includes a message ID on failure: %s", output.Bytes())
+				}
+			} else if entry.ConversationMessageID == nil || *entry.ConversationMessageID != messageID {
+				t.Fatalf("request log is missing the created message ID: %s", output.Bytes())
+			}
+			if strings.Contains(output.String(), "private-message-body") {
+				t.Fatal("request log includes the message text")
+			}
+		})
 	}
 }
 

@@ -61,6 +61,10 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if writer, ok := w.(*statusResponseWriter); ok {
+		writer.conversationMessageID = message.ID
+	}
+
 	writeJSON(w, http.StatusCreated, dto.ToConversationMessageResponse(message))
 }
 
