@@ -1,13 +1,23 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import App from './App.vue'
 import AuthForm from './AuthForm.vue'
 import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
+import JoinGroupInvitation from './JoinGroupInvitation.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
+
+const group = {
+  id: 3,
+  type: 'group',
+  title: 'Команда',
+  created_at: '2026-12-14T10:00:00Z',
+  last_message: null,
+  has_unread: false,
+}
 
 function stubFetch({
   health = Response.json({ status: 'ok' }),
@@ -15,6 +25,7 @@ function stubFetch({
   conversations = Response.json([]),
   conversationsAfterAcceptance = Response.json([]),
   invitations = Response.json([]),
+  join = new Response(null, { status: 404 }),
   logout = new Response(null, { status: 204 }),
 } = {}) {
   let invitationAccepted = false
@@ -29,15 +40,22 @@ function stubFetch({
     if (path === '/api/conversations') {
       return invitationAccepted ? conversationsAfterAcceptance : conversations
     }
-    if (path === '/api/conversations/8/messages') {
+    if (path === '/api/conversations/8/messages' || path === '/api/conversations/3/messages') {
       return Response.json({ messages: [], next_cursor: null })
     }
+    if (path === '/api/conversations/3/group') {
+      return Response.json({ id: 3, type: 'group', name: 'Команда', owner_user_id: 2 })
+    }
     if (path === '/api/conversations/invitations') {
-      return invitations
+      return invitationAccepted ? Response.json([]) : invitations
     }
     if (path === '/api/conversations/invitations/3' && request.method === 'PATCH') {
       invitationAccepted = true
       return new Response(null, { status: 204 })
+    }
+    if (path === '/api/conversations/join' && request.method === 'POST') {
+      invitationAccepted = join.ok
+      return join
     }
     if (path === '/api/auth/logout') {
       return logout
@@ -133,7 +151,6 @@ test('refreshes conversations after accepting a group invitation and keeps the o
     last_message: null,
     has_unread: false,
   }
-  const group = { ...direct, id: 3, type: 'group', title: 'Команда' }
   stubFetch({
     profile: Response.json({ id: 1, username: 'boris' }),
     conversations: Response.json([direct]),
@@ -155,6 +172,121 @@ test('refreshes conversations after accepting a group invitation and keeps the o
 
   expect(list.findAll('li button').map((button) => button.text())).toEqual(['Команда', 'Алиса'])
   expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
+})
+
+describe('joining from a group invitation link', () => {
+  let previousUrl: string
+  const joinPath = '/api/conversations/join'
+  const token = 'A'.repeat(43)
+  const inviteHash = `#invite=${token}`
+
+  beforeEach(() => {
+    previousUrl = window.location.href
+    window.history.replaceState(null, '', `/?source=chat${inviteHash}`)
+  })
+  afterEach(() => window.history.replaceState(null, '', previousUrl))
+
+  test('keeps the invitation through login and opens the group after confirmation', async () => {
+    const fetchMock = stubFetch({
+      conversationsAfterAcceptance: Response.json([group]),
+      invitations: Response.json([
+        { conversation_id: group.id, group_name: group.title, created_at: group.created_at },
+      ]),
+      join: Response.json({ id: group.id, type: 'group', name: group.title, owner_user_id: 2 }),
+    })
+    const wrapper = mount(App)
+    const joinRequests = () => fetchMock.mock.calls
+      .map(([request]) => request)
+      .filter((request) => new URL(request.url).pathname === joinPath)
+
+    await flushPromises()
+    expect(wrapper.text()).toContain('Войдите или зарегистрируйтесь')
+    expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
+
+    wrapper.getComponent(AuthForm).vm.$emit('signed-in', { id: 1, username: 'alice' })
+    await flushPromises()
+    expect(wrapper.getComponent(GroupInvitations).text()).toContain(group.title)
+    const confirmation = wrapper.getComponent(JoinGroupInvitation)
+    expect(joinRequests()).toHaveLength(0)
+
+    await confirmation.get('button').trigger('click')
+    await flushPromises()
+
+    expect(joinRequests()).toHaveLength(1)
+    expect(await joinRequests()[0]?.json()).toEqual({ token })
+    expect(wrapper.getComponent(ConversationHistory).props('conversationId')).toBe(group.id)
+    expect(wrapper.getComponent(GroupInvitations).text()).toContain('Нет входящих приглашений.')
+    expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
+    expect(window.location.search).toBe('?source=chat')
+    expect(window.location.hash).toBe('')
+  })
+
+  test('returns to login and keeps the link when the join request returns 401', async () => {
+    stubFetch({
+      profile: Response.json({ id: 1, username: 'alice' }),
+      join: new Response(null, { status: 401 }),
+    })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    await wrapper.getComponent(JoinGroupInvitation).get('button').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findComponent(AuthForm).exists()).toBe(true)
+    expect(window.location.hash).toBe(inviteHash)
+  })
+
+  test.each([
+    { status: 404, message: 'Ссылка недействительна или отозвана.' },
+    { status: 409, message: 'В группе нет свободных мест.' },
+    { status: 503, message: 'Не удалось подтвердить вступление. Попробуйте ещё раз.' },
+  ])('shows the join error for HTTP $status', async ({ status, message }) => {
+    stubFetch({
+      profile: Response.json({ id: 1, username: 'alice' }),
+      join: new Response(null, { status }),
+    })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const confirmation = wrapper.getComponent(JoinGroupInvitation)
+    await confirmation.get('button').trigger('click')
+    await flushPromises()
+
+    expect(confirmation.get('[role="alert"]').text()).toBe(message)
+    expect(wrapper.findComponent(ConversationHistory).exists()).toBe(false)
+    expect(window.location.hash).toBe(inviteHash)
+  })
+
+  test('dismisses the link without making a join request', async () => {
+    const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+    const wrapper = mount(App)
+    await flushPromises()
+
+    const cancel = wrapper.getComponent(JoinGroupInvitation).findAll('button')
+      .find((button) => button.text() === 'Отмена')
+    expect(cancel).toBeDefined()
+    await cancel?.trigger('click')
+
+    expect(fetchMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ url: `${window.location.origin}${joinPath}` }),
+    )
+    expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
+    expect(window.location.hash).toBe('')
+  })
+
+  test('picks up a new invitation while Chat is already open', async () => {
+    window.history.replaceState(null, '', '/')
+    stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+    const wrapper = mount(App)
+    await flushPromises()
+    expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
+
+    window.history.replaceState(null, '', '/#invite=new-token')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await flushPromises()
+
+    expect(wrapper.getComponent(JoinGroupInvitation).props('token')).toBe('new-token')
+  })
 })
 
 test('reports a profile request failure while the session state is unknown', async () => {

@@ -65,6 +65,13 @@ async function openConversation(conversationId: number) {
   backButton.value?.focus()
 }
 
+async function openAfterRefresh(conversationId: number) {
+  await load()
+  if (!controller.signal.aborted) {
+    await openConversation(conversationId)
+  }
+}
+
 async function backToConversations() {
   showHistoryOnMobile.value = false
   await nextTick()
@@ -212,10 +219,7 @@ async function openNewConversation(action: 'favorites' | 'group') {
       groupName.value = ''
       groupInvitees.value = ''
     }
-    await load()
-    if (!controller.signal.aborted) {
-      await openConversation(result)
-    }
+    await openAfterRefresh(result)
   } catch {
     if (!controller.signal.aborted) {
       if (action === 'favorites') {
@@ -238,7 +242,7 @@ onUnmounted(() => {
   controller.abort()
   activeListRequest?.abort()
 })
-defineExpose({ refresh: load })
+defineExpose({ refresh: load, openAfterRefresh })
 </script>
 
 <template>

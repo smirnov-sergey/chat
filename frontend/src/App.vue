@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref, useTemplateRef } from 'vue'
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import AuthForm from './AuthForm.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
+import JoinGroupInvitation from './JoinGroupInvitation.vue'
 import { getCurrentUser, logout, type CurrentUser } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -12,6 +13,8 @@ type SessionState =
 
 const session = ref<SessionState>({ status: 'loading' })
 const conversationList = useTemplateRef('conversationList')
+const inviteToken = ref(readInviteToken())
+const invitationsVersion = ref(0)
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
 const status = ref<'loading' | 'ok' | 'error'>('loading')
@@ -51,6 +54,34 @@ function showLoginForm() {
   session.value = { status: 'guest' }
 }
 
+function readInviteToken() {
+  return new URLSearchParams(window.location.hash.slice(1)).get('invite') || null
+}
+
+function syncInviteToken() {
+  inviteToken.value = readInviteToken()
+}
+
+function clearInviteToken() {
+  if (readInviteToken() === inviteToken.value) {
+    const url = new URL(window.location.href)
+    const params = new URLSearchParams(url.hash.slice(1))
+    params.delete('invite')
+    url.hash = params.toString()
+    window.history.replaceState(window.history.state, '', url)
+  }
+  syncInviteToken()
+}
+
+function openJoinedGroup(conversationId: number) {
+  clearInviteToken()
+  invitationsVersion.value++
+  void conversationList.value?.openAfterRefresh(conversationId)
+}
+
+onMounted(() => window.addEventListener('hashchange', syncInviteToken))
+onUnmounted(() => window.removeEventListener('hashchange', syncInviteToken))
+
 async function signOut() {
   if (isLoggingOut.value) {
     return
@@ -76,7 +107,10 @@ async function signOut() {
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
     <template v-else-if="session.status === 'guest'">
       <p v-if="isLoggingOut" role="status">Выходим…</p>
-      <AuthForm v-else @signed-in="showSignedInUser" />
+      <template v-else>
+        <p v-if="inviteToken">Войдите или зарегистрируйтесь, чтобы вступить в группу по ссылке.</p>
+        <AuthForm @signed-in="showSignedInUser" />
+      </template>
     </template>
     <div v-else-if="session.status === 'signed-in'">
       <div class="session-controls">
@@ -86,8 +120,20 @@ async function signOut() {
         </button>
       </div>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
+      <JoinGroupInvitation
+        v-if="inviteToken"
+        :key="inviteToken"
+        :token="inviteToken"
+        @joined="openJoinedGroup"
+        @dismiss="clearInviteToken"
+        @session-expired="showLoginForm"
+      />
       <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
-        <GroupInvitations @accepted="conversationList?.refresh()" @session-expired="showLoginForm" />
+        <GroupInvitations
+          :key="invitationsVersion"
+          @accepted="conversationList?.refresh()"
+          @session-expired="showLoginForm"
+        />
       </ConversationList>
     </div>
     <p v-else role="alert">Не удалось проверить сессию. Обновите страницу.</p>

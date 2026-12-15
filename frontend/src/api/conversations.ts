@@ -201,6 +201,32 @@ export async function createGroupInvite(
   return { status: 'created', token: data.token }
 }
 
+export async function joinGroupByInvite(
+  token: string,
+  signal: AbortSignal,
+): Promise<{ status: 'joined'; conversationId: number } | { status: 'session-expired' | 'invalid-link' | 'full' }> {
+  const { data, response } = await apiClient.POST('/conversations/join', {
+    body: { token },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return { status: 'session-expired' }
+    case 400:
+    case 404:
+    case 413:
+      return { status: 'invalid-link' }
+    case 409:
+      return { status: 'full' }
+  }
+  if (response.status !== 200 || data?.type !== 'group' || typeof data.id !== 'number') {
+    throw new Error(`Unexpected group join response (HTTP ${response.status})`)
+  }
+
+  return { status: 'joined', conversationId: data.id }
+}
+
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,
