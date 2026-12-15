@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import GroupInviteLink from './GroupInviteLink.vue'
 import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
 import { parseInviteeUsernames } from './groupInvitees'
 
@@ -17,6 +18,11 @@ const invitationErrors = {
   forbidden: 'Приглашать пользователей может только владелец группы.',
   'not-found': 'Проверьте имена пользователей и доступ к группе.',
   invalid: 'Проверьте имена пользователей. Укажите от 1 до 50 имён.',
+}
+
+function showOwnerRequired() {
+  error.value = invitationErrors.forbidden
+  isOwner.value = false
 }
 
 async function loadOwner() {
@@ -65,9 +71,10 @@ async function submit() {
       input.value = ''
       processed.value = true
     } else {
-      error.value = invitationErrors[result]
       if (result === 'forbidden') {
-        isOwner.value = false
+        showOwnerRequired()
+      } else {
+        error.value = invitationErrors[result]
       }
     }
   } catch {
@@ -103,6 +110,12 @@ onUnmounted(() => controller.abort())
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
   <p v-if="processed" role="status">Запрос на приглашение обработан.</p>
+  <GroupInviteLink
+    v-if="isOwner"
+    :conversation-id="conversationId"
+    @session-expired="emit('session-expired')"
+    @forbidden="showOwnerRequired"
+  />
 </template>
 
 <style scoped>

@@ -179,6 +179,28 @@ export async function inviteGroupUsers(
   }
 }
 
+export async function createGroupInvite(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<{ status: 'created'; token: string } | { status: 'session-expired' | 'forbidden' }> {
+  const { data, response } = await apiClient.POST('/conversations/{id}/invite', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return { status: 'session-expired' }
+  }
+  if (response.status === 403) {
+    return { status: 'forbidden' }
+  }
+  if (!response.ok || typeof data?.token !== 'string' || data.token === '') {
+    throw new Error(`Group invite link request failed with HTTP ${response.status}`)
+  }
+
+  return { status: 'created', token: data.token }
+}
+
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,
