@@ -120,4 +120,14 @@ docker compose -f docker/docker-compose.swagger.yml up
 
 ## Production
 
-Пока не реализован. `Dockerfile.dev` предназначен только для разработки.
+Из корня репозитория соберите образ.
+
+```powershell
+docker build -f docker/Dockerfile -t chat:local .
+```
+
+Образ содержит сервер `chat`, команду `migrate` и SQL-миграции. Команда
+по умолчанию запускает сервер от UID/GID 10001. Для миграций контейнеру
+передают команду `migrate up` и ту же конфигурацию PostgreSQL.
+Конфигурация передаётся при запуске. Фото хранятся в `/app/storage/files`.
+Для сохранения фото между запусками подключите том к этому каталогу.

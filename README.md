@@ -103,7 +103,8 @@ Frontend
 
 ### Production
 
-Пока не реализован.
+Образ с HTTP-сервером и командой миграций собирается через
+[`docker/Dockerfile`](docker/README.md#production).
 
 ### Development
 
