@@ -15,6 +15,7 @@ type Config struct {
 	LogLevel            slog.Level
 	SessionCookieSecure bool
 	StorageDir          string
+	FrontendDir         string
 	MaxPhotoSize        int64
 	Postgres            PostgresConfig
 }
@@ -68,6 +69,7 @@ func Load() (Config, error) {
 		cfg.SessionCookieSecure = secure
 	}
 	cfg.StorageDir = os.Getenv("STORAGE_DIR")
+	cfg.FrontendDir = strings.TrimSpace(os.Getenv("FRONTEND_DIR"))
 	if strings.TrimSpace(cfg.StorageDir) == "" {
 		return Config{}, fmt.Errorf("STORAGE_DIR is required")
 	}

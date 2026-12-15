@@ -21,6 +21,7 @@ import (
 	"chat/internal/router"
 	"chat/internal/service"
 	"chat/internal/storage"
+	"chat/internal/webui"
 	"chat/internal/worker"
 )
 
@@ -144,6 +145,18 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	)
 
 	server.Handler = newHandler
+	if cfg.FrontendDir != "" {
+		root, err := os.OpenRoot(cfg.FrontendDir)
+		if err != nil {
+			return fmt.Errorf("open frontend directory: %w", err)
+		}
+		defer root.Close()
+
+		server.Handler, err = webui.NewHandler(newHandler, root.FS())
+		if err != nil {
+			return err
+		}
+	}
 
 	l.Info("PostgreSQL connected")
 	l.Info("HTTP server listening", "addr", listener.Addr().String())
