@@ -10,6 +10,7 @@ function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
   conversations = Response.json([]),
+  invitations = Response.json([]),
   logout = new Response(null, { status: 204 }),
 } = {}) {
   const fetchMock = vi.fn(async (request: Request) => {
@@ -22,6 +23,9 @@ function stubFetch({
     }
     if (path === '/api/conversations') {
       return conversations
+    }
+    if (path === '/api/conversations/invitations') {
+      return invitations
     }
     if (path === '/api/auth/logout') {
       return logout
@@ -95,6 +99,17 @@ test('returns to login if the session expires while loading conversations', asyn
 
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
   expect(wrapper.text()).not.toContain('Вы вошли как alice')
+})
+
+test('returns to login if the session expires while loading group invitations', async () => {
+  stubFetch({
+    profile: Response.json({ username: 'alice' }),
+    invitations: new Response(null, { status: 401 }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
 })
 
 test('reports a profile request failure while the session state is unknown', async () => {

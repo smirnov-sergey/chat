@@ -3,6 +3,7 @@ import type { components } from './schema'
 
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
+export type GroupInvitation = components['schemas']['ConversationGroupInvitationResponse']
 type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
@@ -20,6 +21,24 @@ export async function listConversations(signal: AbortSignal): Promise<Conversati
   }
   if (!Array.isArray(data)) {
     throw new Error('Unexpected conversation list response')
+  }
+
+  return data
+}
+
+export async function listPendingGroupInvitations(
+  signal: AbortSignal,
+): Promise<GroupInvitation[] | null> {
+  const { data, response } = await apiClient.GET('/conversations/invitations', { signal })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok) {
+    throw new Error(`Group invitations request failed with HTTP ${response.status}`)
+  }
+  if (!Array.isArray(data)) {
+    throw new Error('Unexpected group invitations response')
   }
 
   return data

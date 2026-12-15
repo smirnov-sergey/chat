@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue'
 import AuthForm from './AuthForm.vue'
 import ConversationList from './ConversationList.vue'
+import GroupInvitations from './GroupInvitations.vue'
 import { getCurrentUsername, logout } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -82,6 +83,7 @@ async function signOut() {
         {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
       </button>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
+      <GroupInvitations @session-expired="showLoginForm" />
       <ConversationList @session-expired="showLoginForm" />
     </div>
     <p v-else role="alert">Не удалось проверить сессию. Обновите страницу.</p>
