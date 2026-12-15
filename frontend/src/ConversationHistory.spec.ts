@@ -91,7 +91,7 @@ test('reads messages missed during a reconnect without waiting for a change even
       messages: [{ ...savedMessage, id: 13, text: 'До разрыва' }],
       next_cursor: null,
     }))
-    .mockResolvedValueOnce(Response.json({ username: 'alice' }))
+    .mockResolvedValueOnce(Response.json({ id: 1, username: 'alice' }))
     .mockResolvedValueOnce(Response.json({
       messages: [{ ...savedMessage, id: 14, text: 'Во время разрыва' }],
       next_cursor: null,

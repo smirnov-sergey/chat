@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
+import GroupInviteForm from './GroupInviteForm.vue'
+import { parseInviteeUsernames } from './groupInvitees'
 import {
   createDirectConversation,
   createGroupConversation,
@@ -14,6 +16,7 @@ type ListState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; conversations: ConversationSummary[] }
 
+defineProps<{ currentUserId: number }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
@@ -175,9 +178,7 @@ async function openNewConversation(action: 'favorites' | 'group') {
   }
 
   const usernames =
-    action === 'group'
-      ? groupInvitees.value.split(/[,\n]/).map((username) => username.trim()).filter(Boolean)
-      : []
+    action === 'group' ? parseInviteeUsernames(groupInvitees.value) : []
   if (action === 'group' && (usernames.length === 0 || usernames.length > 49)) {
     groupError.value = 'invitee-count'
     return
@@ -337,6 +338,13 @@ defineExpose({ refresh: load })
         :key="selectedConversation.id"
         :conversation-id="selectedConversation.id"
         :title="selectedConversation.title"
+        @session-expired="emit('session-expired')"
+      />
+      <GroupInviteForm
+        v-if="selectedConversation.type === 'group'"
+        :key="`invite-${selectedConversation.id}`"
+        :conversation-id="selectedConversation.id"
+        :current-user-id="currentUserId"
         @session-expired="emit('session-expired')"
       />
     </div>

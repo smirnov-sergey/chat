@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { getCurrentUsername } from './api/auth'
+import { getCurrentUser } from './api/auth'
 import {
   listConversationMessages,
   openConversationEvents,
@@ -195,8 +195,8 @@ async function handleStreamError() {
 
   checkingSession = true
   try {
-    const username = await getCurrentUsername(controller.signal)
-    if (username === null && !controller.signal.aborted) {
+    const user = await getCurrentUser(controller.signal)
+    if (user === null && !controller.signal.aborted) {
       events?.close()
       emit('session-expired')
     }

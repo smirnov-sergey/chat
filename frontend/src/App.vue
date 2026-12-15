@@ -3,12 +3,12 @@ import { onMounted, ref, useTemplateRef } from 'vue'
 import AuthForm from './AuthForm.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
-import { getCurrentUsername, logout } from './api/auth'
+import { getCurrentUser, logout, type CurrentUser } from './api/auth'
 import { getHealth } from './api/health'
 
 type SessionState =
   | { status: 'loading' | 'guest' | 'error' }
-  | { status: 'signed-in'; username: string }
+  | { status: 'signed-in'; user: CurrentUser }
 
 const session = ref<SessionState>({ status: 'loading' })
 const conversationList = useTemplateRef('conversationList')
@@ -31,20 +31,20 @@ onMounted(async () => {
 
 onMounted(async () => {
   try {
-    const username = await getCurrentUsername()
-    if (username === null) {
+    const user = await getCurrentUser()
+    if (user === null) {
       showLoginForm()
     } else {
-      showSignedInUser(username)
+      showSignedInUser(user)
     }
   } catch {
     session.value = { status: 'error' }
   }
 })
 
-function showSignedInUser(username: string) {
+function showSignedInUser(user: CurrentUser) {
   logoutFailed.value = false
-  session.value = { status: 'signed-in', username }
+  session.value = { status: 'signed-in', user }
 }
 
 function showLoginForm() {
@@ -80,13 +80,13 @@ async function signOut() {
     </template>
     <div v-else-if="session.status === 'signed-in'">
       <div class="session-controls">
-        <p role="status">Вы вошли как {{ session.username }}</p>
+        <p role="status">Вы вошли как {{ session.user.username }}</p>
         <button type="button" :disabled="isLoggingOut" @click="signOut">
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
       </div>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
-      <ConversationList ref="conversationList" @session-expired="showLoginForm">
+      <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
         <GroupInvitations @accepted="conversationList?.refresh()" @session-expired="showLoginForm" />
       </ConversationList>
     </div>

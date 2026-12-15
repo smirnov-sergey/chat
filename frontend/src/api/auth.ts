@@ -1,7 +1,8 @@
 import { apiClient } from './client'
 import type { components } from './schema'
 
-type SignedIn = { status: 'signed-in'; username: string }
+export type CurrentUser = Pick<components['schemas']['UserResponse'], 'id' | 'username'>
+type SignedIn = { status: 'signed-in'; user: CurrentUser }
 type LoginResult = SignedIn | { status: 'invalid-credentials' | 'rate-limited' }
 type RegistrationResult =
   | SignedIn
@@ -25,7 +26,7 @@ export async function register(
     throw new Error(`Registration request failed with HTTP ${response.status}`)
   }
 
-  return { status: 'signed-in', username: readUsername(data) }
+  return { status: 'signed-in', user: readUser(data) }
 }
 
 export async function login(username: string, password: string): Promise<LoginResult> {
@@ -43,10 +44,10 @@ export async function login(username: string, password: string): Promise<LoginRe
     throw new Error(`Login request failed with HTTP ${response.status}`)
   }
 
-  return { status: 'signed-in', username: readUsername(data) }
+  return { status: 'signed-in', user: readUser(data) }
 }
 
-export async function getCurrentUsername(signal?: AbortSignal): Promise<string | null> {
+export async function getCurrentUser(signal?: AbortSignal): Promise<CurrentUser | null> {
   const { data, response } = await apiClient.GET('/users/me', { signal })
   if (response.status === 401) {
     return null
@@ -55,7 +56,7 @@ export async function getCurrentUsername(signal?: AbortSignal): Promise<string |
     throw new Error(`Current user request failed with HTTP ${response.status}`)
   }
 
-  return readUsername(data)
+  return readUser(data)
 }
 
 export async function logout(): Promise<void> {
@@ -65,10 +66,10 @@ export async function logout(): Promise<void> {
   }
 }
 
-function readUsername(profile: components['schemas']['UserResponse'] | undefined): string {
-  if (typeof profile?.username !== 'string') {
+function readUser(profile: components['schemas']['UserResponse'] | undefined): CurrentUser {
+  if (typeof profile?.username !== 'string' || !Number.isInteger(profile.id) || profile.id <= 0) {
     throw new Error('Unexpected user profile response')
   }
 
-  return profile.username
+  return { id: profile.id, username: profile.username }
 }

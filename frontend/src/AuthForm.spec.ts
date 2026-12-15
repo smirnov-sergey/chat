@@ -20,7 +20,7 @@ async function submitAuth(mode: 'login' | 'register' = 'login') {
 
 test('submits the credentials and emits the username returned by the server', async () => {
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-  fetchMock.mockResolvedValue(Response.json({ username: 'alice' }))
+  fetchMock.mockResolvedValue(Response.json({ id: 1, username: 'alice' }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitAuth()
@@ -34,7 +34,7 @@ test('submits the credentials and emits the username returned by the server', as
     username: ' Alice ',
     password: ' sample password ',
   })
-  expect(wrapper.emitted('signed-in')).toEqual([['alice']])
+  expect(wrapper.emitted('signed-in')).toEqual([[{ id: 1, username: 'alice' }]])
 })
 
 test.each([
@@ -52,7 +52,7 @@ test.each([
 
 test('registers a user and emits the username from the created profile', async () => {
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-  fetchMock.mockResolvedValue(Response.json({ username: 'alice' }, { status: 201 }))
+  fetchMock.mockResolvedValue(Response.json({ id: 1, username: 'alice' }, { status: 201 }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitAuth('register')
@@ -66,7 +66,7 @@ test('registers a user and emits the username from the created profile', async (
     name: ' Alice Example ',
     password: ' sample password ',
   })
-  expect(wrapper.emitted('signed-in')).toEqual([['alice']])
+  expect(wrapper.emitted('signed-in')).toEqual([[{ id: 1, username: 'alice' }]])
 })
 
 test.each([

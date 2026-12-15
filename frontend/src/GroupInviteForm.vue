@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
+import { parseInviteeUsernames } from './groupInvitees'
+
+const props = defineProps<{ conversationId: number; currentUserId: number }>()
+const emit = defineEmits<{ 'session-expired': [] }>()
+const controller = new AbortController()
+const isOwner = ref(false)
+const loadFailed = ref(false)
+const isSubmitting = ref(false)
+const input = ref('')
+const error = ref('')
+const processed = ref(false)
+
+const invitationErrors = {
+  forbidden: 'Приглашать пользователей может только владелец группы.',
+  'not-found': 'Проверьте имена пользователей и доступ к группе.',
+  invalid: 'Проверьте имена пользователей. Укажите от 1 до 50 имён.',
+}
+
+async function loadOwner() {
+  loadFailed.value = false
+  try {
+    const ownerId = await getGroupOwnerId(props.conversationId, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (ownerId === null) {
+      emit('session-expired')
+      return
+    }
+    isOwner.value = ownerId === props.currentUserId
+  } catch {
+    if (!controller.signal.aborted) {
+      loadFailed.value = true
+    }
+  }
+}
+
+async function submit() {
+  if (!isOwner.value || isSubmitting.value) {
+    return
+  }
+
+  error.value = ''
+  processed.value = false
+  const usernames = parseInviteeUsernames(input.value)
+  if (usernames.length < 1 || usernames.length > 50) {
+    error.value = 'Укажите от 1 до 50 имён пользователей.'
+    return
+  }
+
+  isSubmitting.value = true
+  try {
+    const result = await inviteGroupUsers(props.conversationId, usernames, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      emit('session-expired')
+      return
+    }
+    if (result === 'processed') {
+      input.value = ''
+      processed.value = true
+    } else {
+      error.value = invitationErrors[result]
+      if (result === 'forbidden') {
+        isOwner.value = false
+      }
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      error.value = 'Не удалось обработать приглашения. Попробуйте ещё раз.'
+    }
+  } finally {
+    isSubmitting.value = false
+  }
+}
+
+onMounted(loadOwner)
+onUnmounted(() => controller.abort())
+</script>
+
+<template>
+  <div v-if="loadFailed">
+    <p role="alert">Не удалось загрузить данные группы.</p>
+    <button type="button" @click="loadOwner">Повторить</button>
+  </div>
+  <form v-if="isOwner" aria-labelledby="invite-group-title" @submit.prevent="submit">
+    <h3 id="invite-group-title">Пригласить в группу</h3>
+    <label for="existing-group-invitees">Имена пользователей</label>
+    <textarea
+      id="existing-group-invitees"
+      v-model="input"
+      aria-describedby="existing-group-invitees-hint"
+      :disabled="isSubmitting"
+      required
+    ></textarea>
+    <small id="existing-group-invitees-hint">От 1 до 50 имён через запятую или по одному на строку.</small>
+    <button type="submit" :disabled="isSubmitting">Пригласить</button>
+  </form>
+  <p v-if="error" role="alert">{{ error }}</p>
+  <p v-if="processed" role="status">Запрос на приглашение обработан.</p>
+</template>
+
+<style scoped>
+form {
+  display: grid;
+  gap: 0.375rem;
+  margin-block-start: 1.5rem;
+}
+
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+button {
+  justify-self: start;
+}
+</style>

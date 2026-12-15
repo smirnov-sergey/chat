@@ -134,6 +134,51 @@ export async function createGroupConversation(
   return data.id
 }
 
+export async function getGroupOwnerId(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<number | null> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/group', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok || data?.type !== 'group' || typeof data.owner_user_id !== 'number') {
+    throw new Error(`Group details request failed with HTTP ${response.status}`)
+  }
+
+  return data.owner_user_id
+}
+
+export async function inviteGroupUsers(
+  conversationId: number,
+  usernames: string[],
+  signal: AbortSignal,
+): Promise<'processed' | 'session-expired' | 'forbidden' | 'not-found' | 'invalid'> {
+  const { response } = await apiClient.POST('/conversations/{id}/invitations', {
+    params: { path: { id: conversationId } },
+    body: { usernames },
+    signal,
+  })
+  switch (response.status) {
+    case 204:
+      return 'processed'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+    case 400:
+    case 413:
+      return 'invalid'
+    default:
+      throw new Error(`Group invitations request failed with HTTP ${response.status}`)
+  }
+}
+
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,

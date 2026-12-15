@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { login, register } from './api/auth'
+import { login, register, type CurrentUser } from './api/auth'
 
-const emit = defineEmits<{ 'signed-in': [username: string] }>()
+const emit = defineEmits<{ 'signed-in': [user: CurrentUser] }>()
 const mode = ref<'login' | 'register'>('login')
 const username = ref('')
 const name = ref('')
@@ -50,7 +50,7 @@ async function submit() {
         : await login(username.value, password.value)
     if (result.status === 'signed-in') {
       password.value = ''
-      emit('signed-in', result.username)
+      emit('signed-in', result.user)
     } else {
       error.value = authErrors[result.status]
     }

@@ -77,7 +77,7 @@ test.each([
 })
 
 test('restores a signed-in user from the current profile', async () => {
-  const fetchMock = stubFetch({ profile: Response.json({ username: 'alice' }) })
+  const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
   const wrapper = mount(App)
 
   expect(wrapper.text()).toContain('Проверяем сессию…')
@@ -103,7 +103,7 @@ test('shows the login form when there is no active session', async () => {
 
 test('returns to login if the session expires while loading conversations', async () => {
   stubFetch({
-    profile: Response.json({ username: 'alice' }),
+    profile: Response.json({ id: 1, username: 'alice' }),
     conversations: new Response(null, { status: 401 }),
   })
   const wrapper = mount(App)
@@ -115,7 +115,7 @@ test('returns to login if the session expires while loading conversations', asyn
 
 test('returns to login if the session expires while loading group invitations', async () => {
   stubFetch({
-    profile: Response.json({ username: 'alice' }),
+    profile: Response.json({ id: 1, username: 'alice' }),
     invitations: new Response(null, { status: 401 }),
   })
   const wrapper = mount(App)
@@ -135,7 +135,7 @@ test('refreshes conversations after accepting a group invitation and keeps the o
   }
   const group = { ...direct, id: 3, type: 'group', title: 'Команда' }
   stubFetch({
-    profile: Response.json({ username: 'boris' }),
+    profile: Response.json({ id: 1, username: 'boris' }),
     conversations: Response.json([direct]),
     conversationsAfterAcceptance: Response.json([group, direct]),
     invitations: Response.json([
@@ -168,7 +168,7 @@ test('reports a profile request failure while the session state is unknown', asy
 })
 
 test('shows the login form after the server confirms logout', async () => {
-  const fetchMock = stubFetch({ profile: Response.json({ username: 'alice' }) })
+  const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
   const wrapper = mount(App)
   await flushPromises()
 
@@ -185,7 +185,7 @@ test('shows the login form after the server confirms logout', async () => {
 
 test('keeps the signed-in state and allows retry when logout fails', async () => {
   stubFetch({
-    profile: Response.json({ username: 'alice' }),
+    profile: Response.json({ id: 1, username: 'alice' }),
     logout: new Response(null, { status: 500 }),
   })
   const wrapper = mount(App)

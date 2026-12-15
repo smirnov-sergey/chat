@@ -8,6 +8,10 @@ import { stubEventSource } from './test/stubEventSource'
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 
+function mountList() {
+  return mount(ConversationList, { props: { currentUserId: 1 } })
+}
+
 const aliceConversation = {
   id: 8,
   type: 'direct',
@@ -35,7 +39,7 @@ test('refreshes the conversation list when the stream opens and reopens', async 
     .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   const [stream] = streams
   expect(stream.url).toBe('/api/conversations/events')
@@ -64,7 +68,7 @@ test('coalesces list signals while a refresh is pending and preserves the open d
     .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   await wrapper.get('li button').trigger('click')
   await flushPromises()
@@ -90,7 +94,7 @@ test('closes the list stream when a stream error is followed by HTTP 401', async
     .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
   vi.stubGlobal('fetch', fetchMock)
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
 
   streams[0].dispatchEvent(new Event('error'))
@@ -116,7 +120,7 @@ test('shows conversation titles in the order received from the server', async ()
   const fetchMock = vi.fn().mockResolvedValue(Response.json(conversations))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   expect(wrapper.get('[role="status"]').text()).toBe('Загружаем переписки…')
   expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/conversations` }),
@@ -128,7 +132,7 @@ test('shows conversation titles in the order received from the server', async ()
 
 test('shows an empty state when the account has no conversations', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])))
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
 
   expect(wrapper.get('[role="status"]').text()).toBe('У вас пока нет переписок.')
@@ -140,7 +144,7 @@ test('allows retrying a failed request', async () => {
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockResolvedValueOnce(Response.json([]))
   vi.stubGlobal('fetch', fetchMock)
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить переписки.')
@@ -152,7 +156,7 @@ test('allows retrying a failed request', async () => {
 })
 
 async function submitDirectDialog() {
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   await wrapper.get('input[name="recipient_username"]').setValue(' Alice ')
   await wrapper.get('form[aria-label="Начать прямой диалог"]').trigger('submit')
@@ -223,7 +227,7 @@ test('creates favorites on demand and opens its history after refreshing the lis
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   expect(fetchMock).toHaveBeenCalledTimes(1)
 
@@ -252,7 +256,7 @@ test('opens existing favorites from the list without creating another conversati
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   expect(wrapper.text()).not.toContain('Открыть «Избранное»')
 
@@ -270,7 +274,7 @@ test('allows retrying when favorites cannot be opened', async () => {
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   await wrapper.get('button[type="button"]').trigger('click')
   await flushPromises()
@@ -287,7 +291,7 @@ const groupConversation = {
 } satisfies ConversationSummary
 
 async function fillGroupForm(invitees: string) {
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   const form = wrapper.get('form[aria-labelledby="create-group-title"]')
   await form.get('input').setValue(' Команда ')
@@ -308,6 +312,7 @@ test('creates a group with invitations and opens its history after refreshing th
     .mockReturnValueOnce(pendingResponse)
     .mockResolvedValueOnce(Response.json([groupConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ id: 9, type: 'group', owner_user_id: 1 }))
   vi.stubGlobal('fetch', fetchMock)
 
   const { wrapper, form } = await fillGroupForm(' alice, bob\n carol ')
@@ -329,6 +334,7 @@ test('creates a group with invitations and opens its history after refreshing th
   expect(wrapper.get('li button').text()).toBe('Команда')
   expect(wrapper.get('li button').attributes('aria-current')).toBe('true')
   expect(wrapper.getComponent(ConversationHistory).get('h2').text()).toBe('Команда')
+  expect(wrapper.find('form[aria-labelledby="invite-group-title"]').exists()).toBe(true)
   expect(form.get('textarea').element.value).toBe('')
 })
 
@@ -389,7 +395,7 @@ test('opens the selected conversation and shows the latest page in chronological
     )
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   const conversation = wrapper.get('li button')
   await conversation.trigger('click')
@@ -418,7 +424,7 @@ test('preserves the open draft when returning to the list and reopening the same
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   const conversation = wrapper.get('li button')
   await conversation.trigger('click')
@@ -451,7 +457,7 @@ test('cancels the previous history request when another conversation is selected
     )
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   const [alice, boris] = wrapper.findAll('li button')
   await alice.trigger('click')
@@ -480,7 +486,7 @@ test('allows retrying a failed history request and shows an empty conversation',
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const wrapper = mount(ConversationList)
+  const wrapper = mountList()
   await flushPromises()
   await wrapper.get('li button').trigger('click')
   await flushPromises()
