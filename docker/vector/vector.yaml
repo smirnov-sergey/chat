@@ -1,5 +1,11 @@
 sources:
-  chat:
+  chat_dev:
+    type: docker_logs
+    include_labels:
+      - com.docker.compose.project=chat-dev
+      - com.docker.compose.service=app
+
+  chat_prod:
     type: docker_logs
     include_labels:
       - com.docker.compose.project=chat
@@ -9,14 +15,26 @@ transforms:
   parse_chat:
     type: remap
     inputs:
-      - chat
+      - chat_dev
+      - chat_prod
+    drop_on_abort: true
     source: |
+      project = .label."com.docker.compose.project"
+      stream_namespace = if project == "chat-dev" {
+        "dev"
+      } else if project == "chat" {
+        "prod"
+      } else {
+        abort
+      }
+
       parsed, err = parse_json(.message)
       if err == null && is_object(parsed) {
         docker_timestamp = .timestamp
         . = parsed
         .timestamp = docker_timestamp
       }
+      .data_stream.namespace = stream_namespace
 
 sinks:
   console:
@@ -35,18 +53,20 @@ sinks:
       - http://elasticsearch:9200
     mode: data_stream
     data_stream:
+      auto_routing: true
       type: logs
       dataset: chat
-      namespace: local
 
 tests:
-  - name: exposes Chat log fields
+  - name: parses development logs and routes them to the dev stream
     inputs:
       - insert_at: parse_chat
         type: log
         log_fields:
           message: '{"msg":"request","request_id":"req-1","conversation_message_id":42}'
           timestamp: "2026-12-15T10:00:00Z"
+          label:
+            com.docker.compose.project: chat-dev
     outputs:
       - extract_from: parse_chat
         conditions:
@@ -55,17 +75,21 @@ tests:
               assert_eq!(.msg, "request")
               assert_eq!(.request_id, "req-1")
               assert_eq!(.conversation_message_id, 42)
-                  assert_eq!(.timestamp, "2026-12-15T10:00:00Z")
+              assert_eq!(.timestamp, "2026-12-15T10:00:00Z")
+              assert_eq!(.data_stream.namespace, "dev")
 
-  - name: preserves plain text logs
+  - name: preserves plain text logs and routes them to the prod stream
     inputs:
       - insert_at: parse_chat
         type: log
         log_fields:
           message: 'unexpected process output'
+          label:
+            com.docker.compose.project: chat
     outputs:
       - extract_from: parse_chat
         conditions:
           - type: vrl
             source: |
               assert_eq!(.message, "unexpected process output")
+              assert_eq!(.data_stream.namespace, "prod")

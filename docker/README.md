@@ -19,7 +19,16 @@
 docker compose --env-file .env -f docker/docker-compose.dev.yml up --build --watch
 ```
 
-Проверка запуска из другого терминала.
+Для одновременного запуска с production-сборкой dev-сервер можно опубликовать
+на порту 8083. Без `CHAT_DEV_HTTP_PORT` используется порт 8080.
+
+```powershell
+$env:CHAT_DEV_HTTP_PORT = '8083'
+docker compose --env-file .env -f docker/docker-compose.dev.yml up --build --watch
+```
+
+Проверка запуска из другого терминала. При заданном `CHAT_DEV_HTTP_PORT`
+в URL используется этот порт.
 
 ```powershell
 curl.exe -i http://127.0.0.1:8080/health
@@ -134,9 +143,10 @@ Compose собирает образ `chat:local` с сервером и мигр
 образа. Сервер стартует после успешного завершения миграций. Ожидается,
 что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
 
-Сервер доступен на `127.0.0.1:8080`. Если порт занят development Compose,
-его нужно остановить перед запуском. Для локального HTTP у сессионной cookie
-отключён флаг `Secure`. PostgreSQL доступен контейнерам по `postgres:5432`.
+Сервер доступен на `127.0.0.1:8080`. При одновременном запуске другой порт
+задаётся для [development Compose](#development). Для локального HTTP
+у сессионной cookie отключён флаг `Secure`. PostgreSQL доступен контейнерам
+по `postgres:5432`.
 У проекта `chat` отдельные от `chat-dev` тома для базы и фото.
 
 Docker хранит логи `app`, `migrate` и `postgres` через драйвер `local`.
@@ -308,16 +318,18 @@ curl.exe -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http:/
 Vector запускается отдельно от Chat и читает логи контейнера через Docker API.
 В [конфигурации](vector/vector.yaml) три звена.
 
-1. `sources.chat` читает логи сервиса `app` из Compose-проекта `chat`.
-2. `transforms.parse_chat` разбирает JSON из строки лога. У обычной текстовой
-   строки сохраняется поле `message`.
+1. `sources.chat_dev` и `sources.chat_prod` читают логи сервиса `app`
+   из Compose-проектов `chat-dev` и `chat`.
+2. `transforms.parse_chat` разбирает JSON и определяет окружение по метке
+   проекта. У обычной текстовой строки сохраняется поле `message`.
 3. `sinks.console` выводит результат в stdout Vector, а `sinks.elasticsearch`
    отправляет те же записи в Elasticsearch.
 
 Доступ к Docker-сокету используем для локального сбора. Суффикс `:ro`
 относится к монтированию сокета. Права на вызовы Docker API он не ограничивает.
 
-Перед запуском сборщика должен работать [Chat](#production).
+Сборщик может работать с [development](#development) и [production](#production)
+одновременно.
 Команды выполняются из корня репозитория.
 
 ```powershell
@@ -326,10 +338,13 @@ docker compose -f docker/docker-compose.logs.yml up -d --wait
 docker compose -f docker/docker-compose.logs.yml logs -f --no-log-prefix vector
 ```
 
-После строки `Started watching for container logs` вызов
-`curl.exe -fsS http://127.0.0.1:8080/health` из другого терминала
-даёт в выводе Vector JSON-запись с `msg: "request"`, `route: "/health"`
-и `request_id`. При успешной отправке сообщения в записи запроса
+Работающий Vector перечитывает изменённую конфигурацию после
+`docker compose -f docker/docker-compose.logs.yml restart vector`.
+
+После строки `Started watching for container logs` запрос к `/health`
+на нужном порту даёт в выводе Vector JSON-запись с `msg: "request"`,
+`route: "/health"`, `request_id` и `data_stream.namespace`.
+При успешной отправке сообщения в записи запроса
 появится `conversation_message_id`. Если воркер обработает упоминание,
 по тому же ID можно найти и его запись.
 
@@ -341,20 +356,22 @@ docker compose -f docker/docker-compose.logs.yml down
 
 ### Поиск логов в Elasticsearch
 
-Elasticsearch хранит записи в `logs-chat-local`. Это поток данных
-(*data stream*) с одним именем для поиска по индексам логов. Vector
-сохраняет время записи от Docker, а при отправке передаёт его как
-`@timestamp`. Elasticsearch создаёт поток при первой записи по
+Elasticsearch хранит dev-логи в `logs-chat-dev`, а логи локальной
+production-сборки в `logs-chat-prod`. Поток данных (*data stream*)
+даёт одно имя для поиска по индексам логов. Vector сохраняет время записи
+от Docker и передаёт его как `@timestamp`. Elasticsearch создаёт каждый
+поток при первой записи по
 [встроенному шаблону `logs-*-*`](https://www.elastic.co/docs/solutions/observability/logs/logs-index-template-defaults).
 
 В локальном проекте сборки логов Elasticsearch работает без аутентификации.
 Порт 9200 доступен внутри сети Compose. Пример PowerShell отправляет запрос
-к Chat и ищет запись по ID запроса через контейнер Elasticsearch.
+к локальной production-сборке и ищет запись по ID запроса. Для dev используются
+порт development Compose и поток `logs-chat-dev`.
 
 ```powershell
 $response = Invoke-WebRequest http://127.0.0.1:8080/health
 $requestId = $response.Headers['X-Request-ID'][0]
-docker compose -f docker/docker-compose.logs.yml exec -T elasticsearch curl -fsS --get --data-urlencode "q=request_id:$requestId" 'http://127.0.0.1:9200/logs-chat-local/_search?pretty'
+docker compose -f docker/docker-compose.logs.yml exec -T elasticsearch curl -fsS --get --data-urlencode "q=request_id:$requestId" 'http://127.0.0.1:9200/logs-chat-prod/_search?pretty'
 ```
 
 Сразу после запроса результат может быть пустым. Поиск можно повторить через
@@ -380,16 +397,16 @@ docker compose -f docker/docker-compose.logs.yml up -d --wait
 нужна запись, например запрос к `/health` после начала сбора логов Vector.
 Поиск использует *data view* — настройку источника данных и поля времени.
 
-1. В **Stack Management → Data Views** создаётся представление `Chat logs`.
-   Значение **Index pattern** — `logs-chat-local`, **Timestamp field** —
-   `@timestamp`.
-2. В **Discover** используется представление `Chat logs` и интервал
-   **Last 15 minutes**.
+1. В **Stack Management → Data Views** создаются представления для
+   `logs-chat-dev` и `logs-chat-prod`. В каждом **Index pattern** содержит имя
+   потока, а **Timestamp field** — `@timestamp`.
+2. В **Discover** выбирается представление нужного окружения и интервал
+   **Last 15 minutes**. В режиме ES|QL поток указывается после `FROM`.
 3. Запрос KQL `route: "/health"` показывает записи с `request_id`.
    Для сообщения с упоминанием запрос `conversation_message_id: 42`,
    где `42` — ID сообщения, показывает HTTP-запись и результат обработки
    упоминания.
 
-Представление сохраняется в Elasticsearch и доступно после перезапуска
-стека с тем же томом.
+Представления сохраняются в Elasticsearch. Записи, ранее собранные в
+`logs-chat-local`, остаются в старом потоке.
 [Настройка data view в Kibana](https://www.elastic.co/docs/explore-analyze/find-and-organize/data-views)
