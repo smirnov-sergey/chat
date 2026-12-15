@@ -304,3 +304,37 @@ curl.exe -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http:/
 и проверьте причину через `docker compose @source logs migrate`.
 Для возврата к предыдущей версии после изменения схемы восстановите копию
 в чистом окружении с прежней версией приложения.
+
+## Сбор логов через Vector
+
+Vector запускается отдельно от Chat и читает логи контейнера через Docker API.
+В [конфигурации](vector/vector.yaml) три звена.
+
+1. `sources.chat` читает логи сервиса `app` из Compose-проекта `chat`.
+2. `transforms.parse_chat` разбирает JSON из строки лога. У обычной текстовой
+   строки сохраняется поле `message`.
+3. `sinks.console` выводит результат в stdout Vector.
+
+Доступ к Docker-сокету используем для локального сбора. Суффикс `:ro`
+относится к монтированию сокета. Права на вызовы Docker API он не ограничивает.
+
+Убедитесь, что [Chat запущен](#production), затем из корня репозитория
+выполните:
+
+```powershell
+docker compose -f docker/docker-compose.logs.yml run --rm vector test /etc/vector/vector.yaml
+docker compose -f docker/docker-compose.logs.yml up -d
+docker compose -f docker/docker-compose.logs.yml logs -f --no-log-prefix vector
+```
+
+В другом терминале вызовите `curl.exe -fsS http://127.0.0.1:8080/health`.
+В выводе Vector появится JSON-запись с `msg: "request"`, `route: "/health"`
+и `request_id`. При успешной отправке сообщения в записи запроса
+появится `conversation_message_id`. Если воркер обработает упоминание,
+по тому же ID можно найти и его запись.
+
+Для остановки сборщика нажмите `Ctrl+C` в окне просмотра логов и выполните:
+
+```powershell
+docker compose -f docker/docker-compose.logs.yml down
+```

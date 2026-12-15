@@ -1,0 +1,55 @@
+sources:
+  chat:
+    type: docker_logs
+    include_labels:
+      - com.docker.compose.project=chat
+      - com.docker.compose.service=app
+
+transforms:
+  parse_chat:
+    type: remap
+    inputs:
+      - chat
+    source: |
+      parsed, err = parse_json(.message)
+      if err == null && is_object(parsed) {
+        . = parsed
+      }
+
+sinks:
+  console:
+    type: console
+    inputs:
+      - parse_chat
+    target: stdout
+    encoding:
+      codec: json
+
+tests:
+  - name: exposes Chat log fields
+    inputs:
+      - insert_at: parse_chat
+        type: log
+        log_fields:
+          message: '{"msg":"request","request_id":"req-1","conversation_message_id":42}'
+    outputs:
+      - extract_from: parse_chat
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.msg, "request")
+              assert_eq!(.request_id, "req-1")
+              assert_eq!(.conversation_message_id, 42)
+
+  - name: preserves plain text logs
+    inputs:
+      - insert_at: parse_chat
+        type: log
+        log_fields:
+          message: 'unexpected process output'
+    outputs:
+      - extract_from: parse_chat
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.message, "unexpected process output")

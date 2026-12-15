@@ -1,0 +1,13 @@
+name: chat-logs
+
+services:
+  vector:
+    image: timberio/vector:0.64.0-debian
+    volumes:
+      - ./vector/vector.yaml:/etc/vector/vector.yaml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
