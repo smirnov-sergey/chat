@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { listConversations, type ConversationSummary } from './api/conversations'
+import {
+  createDirectConversation,
+  listConversations,
+  type ConversationSummary,
+} from './api/conversations'
 
 type ListState =
   | { status: 'loading' | 'error' }
@@ -9,6 +13,14 @@ type ListState =
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
+const recipientUsername = ref('')
+const isStartingDialog = ref(false)
+const dialogFeedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
+
+const directErrors = {
+  'invalid-recipient': 'Проверьте имя пользователя. Диалог с собой недоступен.',
+  'not-found': 'Диалог недоступен. Проверьте имя пользователя собеседника.',
+}
 
 async function load() {
   state.value = { status: 'loading' }
@@ -26,6 +38,39 @@ async function load() {
     if (!controller.signal.aborted) {
       state.value = { status: 'error' }
     }
+  }
+}
+
+async function startDialog() {
+  if (isStartingDialog.value || state.value.status !== 'ready') {
+    return
+  }
+
+  isStartingDialog.value = true
+  dialogFeedback.value = null
+  try {
+    const result = await createDirectConversation(recipientUsername.value, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      emit('session-expired')
+      return
+    }
+    if (result !== 'ready') {
+      dialogFeedback.value = { role: 'alert', message: directErrors[result] }
+      return
+    }
+
+    recipientUsername.value = ''
+    dialogFeedback.value = { role: 'status', message: 'Диалог готов.' }
+    await load()
+  } catch {
+    if (!controller.signal.aborted) {
+      dialogFeedback.value = { role: 'alert', message: 'Не удалось начать диалог. Попробуйте ещё раз.' }
+    }
+  } finally {
+    isStartingDialog.value = false
   }
 }
 
@@ -49,5 +94,19 @@ onUnmounted(() => controller.abort())
       </ul>
       <p v-else role="status">У вас пока нет переписок.</p>
     </template>
+    <form @submit.prevent="startDialog">
+      <label for="recipient-username">Имя пользователя собеседника</label>
+      <input
+        id="recipient-username"
+        v-model="recipientUsername"
+        name="recipient_username"
+        :disabled="isStartingDialog"
+        required
+      />
+      <button type="submit" :disabled="isStartingDialog || state.status !== 'ready'">
+        {{ isStartingDialog ? 'Открываем диалог…' : 'Начать диалог' }}
+      </button>
+      <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
+    </form>
   </section>
 </template>

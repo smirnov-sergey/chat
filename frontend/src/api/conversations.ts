@@ -3,6 +3,8 @@ import type { components } from './schema'
 
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 
+type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
+
 export async function listConversations(signal: AbortSignal): Promise<ConversationSummary[] | null> {
   const { data, response } = await apiClient.GET('/conversations', { signal })
   if (response.status === 401) {
@@ -16,4 +18,29 @@ export async function listConversations(signal: AbortSignal): Promise<Conversati
   }
 
   return data
+}
+
+export async function createDirectConversation(
+  recipientUsername: string,
+  signal: AbortSignal,
+): Promise<DirectConversationStatus> {
+  const { data, response } = await apiClient.POST('/conversations/direct', {
+    body: { recipient_username: recipientUsername },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 400) {
+    return 'invalid-recipient'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (!response.ok || data?.type !== 'direct') {
+    throw new Error(`Unexpected direct conversation response (HTTP ${response.status})`)
+  }
+
+  return 'ready'
 }
