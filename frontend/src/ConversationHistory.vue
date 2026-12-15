@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import { getCurrentUsername } from './api/auth'
 import {
   listConversationMessages,
   openConversationEvents,
@@ -21,11 +22,13 @@ const pendingAction = ref<'sending' | 'loading-older' | null>(null)
 const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
+const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 let lastReadId = 0
 let newMessagesRequested = false
+let checkingSession = false
 
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
@@ -180,10 +183,44 @@ async function send() {
   }
 }
 
-onMounted(() => {
+async function handleStreamError() {
+  if (controller.signal.aborted) {
+    return
+  }
+
+  streamStopped.value = events?.readyState === EventSource.CLOSED
+  if (checkingSession) {
+    return
+  }
+
+  checkingSession = true
+  try {
+    const username = await getCurrentUsername(controller.signal)
+    if (username === null && !controller.signal.aborted) {
+      events?.close()
+      emit('session-expired')
+    }
+  } catch {
+    // Keep the session until the server confirms that it expired.
+  } finally {
+    checkingSession = false
+  }
+}
+
+function connectToEvents() {
+  if (events && events.readyState !== EventSource.CLOSED) {
+    return
+  }
+
+  streamStopped.value = false
   events = openConversationEvents(props.conversationId)
-  events?.addEventListener('open', loadNewMessages, { once: true })
+  events?.addEventListener('open', loadNewMessages)
   events?.addEventListener('messages_changed', loadNewMessages)
+  events?.addEventListener('error', handleStreamError)
+}
+
+onMounted(() => {
+  connectToEvents()
   void load()
 })
 onUnmounted(() => {
@@ -195,6 +232,10 @@ onUnmounted(() => {
 <template>
   <section aria-labelledby="conversation-history-title">
     <h2 id="conversation-history-title">{{ title }}</h2>
+    <div v-if="streamStopped">
+      <p role="status">Поток новых сообщений закрыт.</p>
+      <button type="button" @click="connectToEvents">Подключиться снова</button>
+    </div>
     <p v-if="state.status === 'loading'" role="status">Загружаем сообщения…</p>
     <div v-else-if="state.status === 'error'">
       <p role="alert">Не удалось загрузить сообщения.</p>

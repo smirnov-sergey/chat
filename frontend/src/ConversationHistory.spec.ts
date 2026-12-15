@@ -34,7 +34,11 @@ async function openHistory() {
 function stubEventSource() {
   const streams: FakeEventSource[] = []
   class FakeEventSource extends EventTarget {
-    close = vi.fn()
+    static readonly CLOSED = 2
+    readyState = 0
+    close = vi.fn(() => {
+      this.readyState = FakeEventSource.CLOSED
+    })
 
     constructor(readonly url: string) {
       super()
@@ -96,6 +100,74 @@ test('a stream signal reads past the last history cursor without duplicating a s
   expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
     draft.trim(), 'Входящее', 'Исходящее',
   ])
+})
+
+test('reads messages missed during a reconnect without waiting for a change event', async () => {
+  const streams = stubEventSource()
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...savedMessage, id: 13, text: 'До разрыва' }],
+      next_cursor: null,
+    }))
+    .mockResolvedValueOnce(Response.json({ username: 'alice' }))
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...savedMessage, id: 14, text: 'Во время разрыва' }],
+      next_cursor: null,
+    }))
+  const wrapper = await openHistory()
+  const [stream] = streams
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  stream.dispatchEvent(new Event('error'))
+  await flushPromises()
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+
+  const paths = fetchMock.mock.calls.map(([request]) => new URL(request.url))
+  expect(paths[2].pathname).toBe('/api/users/me')
+  expect(paths[3].search).toBe('?after_id=13')
+  expect(streams).toHaveLength(1)
+  expect(wrapper.emitted('session-expired')).toBeUndefined()
+  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+    draft.trim(), 'До разрыва', 'Во время разрыва',
+  ])
+})
+
+test('checks the session once for concurrent stream errors and closes the stream on HTTP 401', async () => {
+  const streams = stubEventSource()
+  const fetchMock = stubFetch().mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openHistory()
+  const [stream] = streams
+
+  stream.dispatchEvent(new Event('error'))
+  stream.dispatchEvent(new Event('error'))
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(new URL(fetchMock.mock.calls[1][0].url).pathname).toBe('/api/users/me')
+  expect(stream.close).toHaveBeenCalledTimes(1)
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+})
+
+test('allows reconnecting a closed stream when the session check is unavailable', async () => {
+  const streams = stubEventSource()
+  const fetchMock = stubFetch([savedMessage])
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  const wrapper = await openHistory()
+  streams[0].readyState = EventSource.CLOSED
+  streams[0].dispatchEvent(new Event('error'))
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toBeUndefined()
+  expect(wrapper.get('[role="status"]').text()).toBe('Поток новых сообщений закрыт.')
+  await wrapper.get('button[type="button"]').trigger('click')
+  expect(streams).toHaveLength(2)
+  streams[1].dispatchEvent(new Event('open'))
+  await flushPromises()
+
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
 })
 
 test('shows the saved message and clears the draft after the server confirms the send', async () => {

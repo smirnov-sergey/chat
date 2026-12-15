@@ -46,8 +46,8 @@ export async function login(username: string, password: string): Promise<LoginRe
   return { status: 'signed-in', username: readUsername(data) }
 }
 
-export async function getCurrentUsername(): Promise<string | null> {
-  const { data, response } = await apiClient.GET('/users/me')
+export async function getCurrentUsername(signal?: AbortSignal): Promise<string | null> {
+  const { data, response } = await apiClient.GET('/users/me', { signal })
   if (response.status === 401) {
     return null
   }
