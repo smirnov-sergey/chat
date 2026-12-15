@@ -197,6 +197,47 @@ go test -tags=integration -run '^TestAppRunAuthentication$' -count=1 -v ./tests/
 дважды: первый запуск применяет миграции, повторный не вносит изменений.
 Для этого теста команда `go` должна быть доступна через PATH.
 
+## Браузерный сценарий переписки
+
+Playwright открывает две независимые сессии Chromium. Пользователи
+регистрируются через интерфейс, затем один отправляет сообщение в прямом
+диалоге, а второй открывает диалог и читает сообщение.
+
+Один раз установите Chromium для Playwright. Команды выполняются из корня
+репозитория.
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend exec -- playwright install chromium
+```
+
+Для каждого прогона откройте отдельный терминал PowerShell и создайте временный
+проект Compose. Он публикует HTTP на `18080`, PostgreSQL на `15432` и получает
+собственные тома. Для локального HTTP требуется `SESSION_COOKIE_SECURE=false`
+в `.env`, как при обычной разработке.
+
+```powershell
+$e2eProject = "chat-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$env:CHAT_DEV_HTTP_PORT = '18080'
+$env:POSTGRES_PORT = '15432'
+$e2eCompose = @('--env-file', '.env', '-f', 'docker/docker-compose.dev.yml', '-p', $e2eProject)
+docker compose @e2eCompose up -d --build --wait
+docker compose @e2eCompose exec -T app go run ./cmd/migrate up
+```
+
+После успешных миграций запустите сценарий. Playwright сам поднимет Vite
+на `15173` и дождётся ответа Go через `/api/health`.
+
+```powershell
+npm.cmd --prefix frontend run test:e2e
+```
+
+Удалите временные контейнеры и их тома из того же терминала.
+
+```powershell
+docker compose @e2eCompose down --volumes
+```
+
 ## Измерение покрытия
 
 После подготовки тестовой PostgreSQL можно собрать общий отчёт
