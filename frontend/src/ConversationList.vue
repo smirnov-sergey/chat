@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import {
   createDirectConversation,
@@ -19,6 +19,9 @@ const controller = new AbortController()
 let activeListRequest: AbortController | undefined
 const refreshFailed = ref(false)
 const selectedConversationId = ref<number | null>(null)
+const showHistoryOnMobile = ref(false)
+const sidebarHeading = useTemplateRef('sidebarHeading')
+const backButton = useTemplateRef('backButton')
 const selectedConversation = computed(() => {
   if (state.value.status === 'ready') {
     return state.value.conversations.find(
@@ -46,6 +49,19 @@ const groupErrors = {
   'invalid-group': 'Проверьте название и имена пользователей. Укажите каждого приглашённого один раз.',
   'invitee-not-found': 'Один или несколько приглашённых пользователей не найдены.',
   unconfirmed: 'Не удалось подтвердить создание группы. Перед повтором обновите список переписок.',
+}
+
+async function openConversation(conversationId: number) {
+  selectedConversationId.value = conversationId
+  showHistoryOnMobile.value = true
+  await nextTick()
+  backButton.value?.focus()
+}
+
+async function backToConversations() {
+  showHistoryOnMobile.value = false
+  await nextTick()
+  sidebarHeading.value?.focus()
 }
 
 async function load() {
@@ -154,8 +170,10 @@ async function openNewConversation(action: 'favorites' | 'group') {
       groupName.value = ''
       groupInvitees.value = ''
     }
-    selectedConversationId.value = result
     await load()
+    if (!controller.signal.aborted) {
+      await openConversation(result)
+    }
   } catch {
     if (!controller.signal.aborted) {
       if (action === 'favorites') {
@@ -178,90 +196,188 @@ defineExpose({ refresh: load })
 </script>
 
 <template>
-  <section aria-labelledby="conversations-title">
-    <h2 id="conversations-title">Переписки</h2>
-    <p v-if="state.status === 'loading'" role="status">Загружаем переписки…</p>
-    <div v-else-if="state.status === 'error'">
-      <p role="alert">Не удалось загрузить переписки.</p>
-      <button type="button" @click="load">Повторить</button>
-    </div>
-    <template v-else-if="state.status === 'ready'">
-      <div v-if="refreshFailed">
-        <p role="alert">Не удалось обновить переписки.</p>
+  <div
+    class="conversation-workspace"
+    :class="{ 'is-history-visible': showHistoryOnMobile && selectedConversation }"
+  >
+    <section class="conversation-sidebar" aria-labelledby="conversations-title">
+      <h2 id="conversations-title" ref="sidebarHeading" tabindex="-1">Переписки</h2>
+      <p v-if="state.status === 'loading'" role="status">Загружаем переписки…</p>
+      <div v-else-if="state.status === 'error'">
+        <p role="alert">Не удалось загрузить переписки.</p>
         <button type="button" @click="load">Повторить</button>
       </div>
-      <ul v-if="state.conversations.length">
-        <li v-for="conversation in state.conversations" :key="conversation.id">
+      <template v-else-if="state.status === 'ready'">
+        <div v-if="refreshFailed">
+          <p role="alert">Не удалось обновить переписки.</p>
+          <button type="button" @click="load">Повторить</button>
+        </div>
+        <ul v-if="state.conversations.length" class="conversation-list">
+          <li v-for="conversation in state.conversations" :key="conversation.id">
+            <button
+              type="button"
+              :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
+              :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
+              @click="openConversation(conversation.id)"
+            >
+              {{ conversation.title }}
+            </button>
+          </li>
+        </ul>
+        <p v-else role="status">У вас пока нет переписок.</p>
+        <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
           <button
             type="button"
-            :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
-            :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
-            @click="selectedConversationId = conversation.id"
+            :disabled="pendingAction !== null"
+            @click="openNewConversation('favorites')"
           >
-            {{ conversation.title }}
+            {{ pendingAction === 'favorites' ? 'Открываем «Избранное»…' : 'Открыть «Избранное»' }}
           </button>
-        </li>
-      </ul>
-      <p v-else role="status">У вас пока нет переписок.</p>
-      <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
+          <p v-if="favoritesOpenFailed" role="alert">
+            Не удалось открыть «Избранное». Попробуйте ещё раз.
+          </p>
+        </template>
+      </template>
+      <slot />
+      <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
+        <label for="recipient-username">Имя пользователя собеседника</label>
+        <input
+          id="recipient-username"
+          v-model="recipientUsername"
+          name="recipient_username"
+          :disabled="pendingAction === 'direct'"
+          required
+        />
+        <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+          {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
+        </button>
+        <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
+      </form>
+      <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
+        <h3 id="create-group-title">Новая группа</h3>
+        <label for="group-name">Название группы</label>
+        <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
+        <label for="group-invitees">Имена пользователей для приглашения</label>
+        <textarea
+          id="group-invitees"
+          v-model="groupInvitees"
+          aria-describedby="group-invitees-hint"
+          :disabled="pendingAction === 'group'"
+          required
+        ></textarea>
+        <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
+        <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+          {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
+        </button>
+        <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
         <button
+          v-if="groupError === 'unconfirmed' && state.status === 'ready'"
           type="button"
           :disabled="pendingAction !== null"
-          @click="openNewConversation('favorites')"
+          @click="load"
         >
-          {{ pendingAction === 'favorites' ? 'Открываем «Избранное»…' : 'Открыть «Избранное»' }}
+          Обновить список переписок
         </button>
-        <p v-if="favoritesOpenFailed" role="alert">
-          Не удалось открыть «Избранное». Попробуйте ещё раз.
-        </p>
-      </template>
-    </template>
-    <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
-      <label for="recipient-username">Имя пользователя собеседника</label>
-      <input
-        id="recipient-username"
-        v-model="recipientUsername"
-        name="recipient_username"
-        :disabled="pendingAction === 'direct'"
-        required
+      </form>
+    </section>
+    <div v-if="selectedConversation" class="conversation-pane">
+      <button ref="backButton" class="conversation-back" type="button" @click="backToConversations">
+        К списку переписок
+      </button>
+      <ConversationHistory
+        :key="selectedConversation.id"
+        :conversation-id="selectedConversation.id"
+        :title="selectedConversation.title"
+        @session-expired="emit('session-expired')"
       />
-      <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
-        {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
-      </button>
-      <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
-    </form>
-    <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
-      <h3 id="create-group-title">Новая группа</h3>
-      <label for="group-name">Название группы</label>
-      <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
-      <label for="group-invitees">Имена пользователей для приглашения</label>
-      <textarea
-        id="group-invitees"
-        v-model="groupInvitees"
-        aria-describedby="group-invitees-hint"
-        :disabled="pendingAction === 'group'"
-        required
-      ></textarea>
-      <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
-      <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
-        {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
-      </button>
-      <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
-      <button
-        v-if="groupError === 'unconfirmed' && state.status === 'ready'"
-        type="button"
-        :disabled="pendingAction !== null"
-        @click="load"
-      >
-        Обновить список переписок
-      </button>
-    </form>
-  </section>
-  <ConversationHistory
-    v-if="selectedConversation"
-    :key="selectedConversation.id"
-    :conversation-id="selectedConversation.id"
-    :title="selectedConversation.title"
-    @session-expired="emit('session-expired')"
-  />
+    </div>
+    <p v-else class="conversation-placeholder">Выберите переписку, чтобы прочитать сообщения.</p>
+  </div>
 </template>
+
+<style scoped>
+.conversation-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.conversation-sidebar,
+.conversation-pane,
+.conversation-placeholder {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.conversation-sidebar {
+  padding-inline-end: 1rem;
+  border-inline-end: 1px solid #cbd5e1;
+}
+
+.conversation-list {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation-list button {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 0.375rem;
+  background: #fff;
+  color: #172033;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.conversation-list button[aria-current='true'] {
+  border-color: #2563eb;
+  background: #eaf2ff;
+  font-weight: 600;
+}
+
+.conversation-sidebar form {
+  display: grid;
+  gap: 0.375rem;
+  margin-block-start: 1rem;
+}
+
+.conversation-sidebar form button {
+  justify-self: start;
+}
+
+.conversation-sidebar input,
+.conversation-sidebar textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.conversation-back {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .conversation-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conversation-sidebar {
+    padding-inline-end: 0;
+    border-inline-end: 0;
+  }
+
+  .conversation-workspace.is-history-visible .conversation-sidebar,
+  .conversation-workspace:not(.is-history-visible) .conversation-pane,
+  .conversation-placeholder {
+    display: none;
+  }
+
+  .conversation-back {
+    display: inline-block;
+  }
+}
+</style>

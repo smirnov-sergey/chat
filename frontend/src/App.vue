@@ -70,7 +70,7 @@ async function signOut() {
 </script>
 
 <template>
-  <main>
+  <main class="chat-app">
     <h1>Chat</h1>
     <p role="status">{{ statusText[status] }}</p>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
@@ -79,14 +79,47 @@ async function signOut() {
       <AuthForm v-else @signed-in="showSignedInUser" />
     </template>
     <div v-else-if="session.status === 'signed-in'">
-      <p role="status">Вы вошли как {{ session.username }}</p>
-      <button type="button" :disabled="isLoggingOut" @click="signOut">
-        {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
-      </button>
+      <div class="session-controls">
+        <p role="status">Вы вошли как {{ session.username }}</p>
+        <button type="button" :disabled="isLoggingOut" @click="signOut">
+          {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
+        </button>
+      </div>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
-      <GroupInvitations @accepted="conversationList?.refresh()" @session-expired="showLoginForm" />
-      <ConversationList ref="conversationList" @session-expired="showLoginForm" />
+      <ConversationList ref="conversationList" @session-expired="showLoginForm">
+        <GroupInvitations @accepted="conversationList?.refresh()" @session-expired="showLoginForm" />
+      </ConversationList>
     </div>
     <p v-else role="alert">Не удалось проверить сессию. Обновите страницу.</p>
   </main>
 </template>
+
+<style scoped>
+.chat-app {
+  box-sizing: border-box;
+  max-width: 76rem;
+  margin-inline: auto;
+  padding: 0.75rem clamp(0.5rem, 3vw, 1.5rem) 2rem;
+  color: #172033;
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+.session-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  margin-block: 0.5rem 1rem;
+}
+
+.session-controls p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-app :deep(button),
+.chat-app :deep(input),
+.chat-app :deep(textarea) {
+  font: inherit;
+}
+</style>

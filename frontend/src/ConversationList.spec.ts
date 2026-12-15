@@ -336,6 +336,31 @@ test('opens the selected conversation and shows the latest page in chronological
   ])
 })
 
+test('preserves the open draft when returning to the list and reopening the same conversation', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  const conversation = wrapper.get('li button')
+  await conversation.trigger('click')
+  await flushPromises()
+
+  expect(wrapper.classes()).toContain('is-history-visible')
+  await wrapper.getComponent(ConversationHistory).get('textarea').setValue('Черновик')
+  await wrapper.get('button.conversation-back').trigger('click')
+
+  expect(wrapper.classes()).not.toContain('is-history-visible')
+  await conversation.trigger('click')
+
+  expect(wrapper.classes()).toContain('is-history-visible')
+  expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
 test('cancels the previous history request when another conversation is selected', async () => {
   let finishFirstRequest: ((response: Response) => void) | undefined
   const firstRequest = new Promise<Response>((resolve) => {

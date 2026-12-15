@@ -177,4 +177,21 @@ onUnmounted(() => controller.abort())
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+form {
+  display: grid;
+  gap: 0.5rem;
+}
+
+textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 5rem;
+  resize: vertical;
+}
+
+form button {
+  justify-self: start;
+}
 </style>
