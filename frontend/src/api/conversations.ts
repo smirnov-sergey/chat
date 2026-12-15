@@ -50,6 +50,19 @@ export async function createDirectConversation(
   return 'ready'
 }
 
+export async function createPersonalConversation(signal: AbortSignal): Promise<number | null> {
+  const { data, response } = await apiClient.POST('/conversations/personal', { signal })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok || data?.type !== 'personal' || typeof data.id !== 'number') {
+    throw new Error(`Unexpected personal conversation response (HTTP ${response.status})`)
+  }
+
+  return data.id
+}
+
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,

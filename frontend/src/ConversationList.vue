@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import {
   createDirectConversation,
+  createPersonalConversation,
   listConversations,
   type ConversationSummary,
 } from './api/conversations'
@@ -23,8 +24,9 @@ const selectedConversation = computed(() => {
   }
 })
 const recipientUsername = ref('')
-const isStartingDialog = ref(false)
+const pendingAction = ref<'direct' | 'favorites' | null>(null)
 const dialogFeedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
+const favoritesOpenFailed = ref(false)
 
 const directErrors = {
   'invalid-recipient': 'Проверьте имя пользователя. Диалог с собой недоступен.',
@@ -51,11 +53,11 @@ async function load() {
 }
 
 async function startDialog() {
-  if (isStartingDialog.value || state.value.status !== 'ready') {
+  if (pendingAction.value !== null || state.value.status !== 'ready') {
     return
   }
 
-  isStartingDialog.value = true
+  pendingAction.value = 'direct'
   dialogFeedback.value = null
   try {
     const result = await createDirectConversation(recipientUsername.value, controller.signal)
@@ -79,7 +81,35 @@ async function startDialog() {
       dialogFeedback.value = { role: 'alert', message: 'Не удалось начать диалог. Попробуйте ещё раз.' }
     }
   } finally {
-    isStartingDialog.value = false
+    pendingAction.value = null
+  }
+}
+
+async function openFavorites() {
+  if (pendingAction.value !== null || state.value.status !== 'ready') {
+    return
+  }
+
+  pendingAction.value = 'favorites'
+  favoritesOpenFailed.value = false
+  try {
+    const conversationId = await createPersonalConversation(controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (conversationId === null) {
+      emit('session-expired')
+      return
+    }
+
+    selectedConversationId.value = conversationId
+    await load()
+  } catch {
+    if (!controller.signal.aborted) {
+      favoritesOpenFailed.value = true
+    }
+  } finally {
+    pendingAction.value = null
   }
 }
 
@@ -101,6 +131,7 @@ onUnmounted(() => controller.abort())
           <button
             type="button"
             :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
+            :disabled="pendingAction === 'favorites'"
             @click="selectedConversationId = conversation.id"
           >
             {{ conversation.title }}
@@ -108,6 +139,14 @@ onUnmounted(() => controller.abort())
         </li>
       </ul>
       <p v-else role="status">У вас пока нет переписок.</p>
+      <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
+        <button type="button" :disabled="pendingAction !== null" @click="openFavorites">
+          {{ pendingAction === 'favorites' ? 'Открываем «Избранное»…' : 'Открыть «Избранное»' }}
+        </button>
+        <p v-if="favoritesOpenFailed" role="alert">
+          Не удалось открыть «Избранное». Попробуйте ещё раз.
+        </p>
+      </template>
     </template>
     <form @submit.prevent="startDialog">
       <label for="recipient-username">Имя пользователя собеседника</label>
@@ -115,11 +154,11 @@ onUnmounted(() => controller.abort())
         id="recipient-username"
         v-model="recipientUsername"
         name="recipient_username"
-        :disabled="isStartingDialog"
+        :disabled="pendingAction === 'direct'"
         required
       />
-      <button type="submit" :disabled="isStartingDialog || state.status !== 'ready'">
-        {{ isStartingDialog ? 'Открываем диалог…' : 'Начать диалог' }}
+      <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+        {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
       </button>
       <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
     </form>

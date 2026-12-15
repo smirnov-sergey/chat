@@ -16,6 +16,15 @@ const aliceConversation = {
   has_unread: false,
 } satisfies ConversationSummary
 
+const favoritesConversation = {
+  id: 6,
+  type: 'personal',
+  title: 'Избранное',
+  created_at: '2026-12-13T10:00:00Z',
+  last_message: null,
+  has_unread: false,
+} satisfies ConversationSummary
+
 test('shows conversation titles in the order received from the server', async () => {
   const conversations = [
     {
@@ -27,14 +36,7 @@ test('shows conversation titles in the order received from the server', async ()
       has_unread: false,
     },
     aliceConversation,
-    {
-      id: 6,
-      type: 'personal',
-      title: 'Избранное',
-      created_at: '2026-12-13T10:00:00Z',
-      last_message: null,
-      has_unread: false,
-    },
+    favoritesConversation,
   ] satisfies ConversationSummary[]
   const fetchMock = vi.fn().mockResolvedValue(Response.json(conversations))
   vi.stubGlobal('fetch', fetchMock)
@@ -133,6 +135,72 @@ test('reports an expired session when starting a direct dialogue returns HTTP 40
   const wrapper = await submitDirectDialog()
 
   expect(wrapper.emitted('session-expired')).toEqual([[]])
+})
+
+test('creates favorites on demand and opens its history after refreshing the list', async () => {
+  const { id, type, created_at } = favoritesConversation
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json({ id, type, created_at }))
+    .mockResolvedValueOnce(Response.json([favoritesConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  const openButton = wrapper.get('button[type="button"]')
+  expect(openButton.text()).toBe('Открыть «Избранное»')
+  await openButton.trigger('click')
+  await flushPromises()
+
+  const requests = fetchMock.mock.calls.map(([request]) => [request.method, new URL(request.url).pathname])
+  expect(requests).toEqual([
+    ['GET', '/api/conversations'],
+    ['POST', '/api/conversations/personal'],
+    ['GET', '/api/conversations'],
+    ['GET', '/api/conversations/6/messages'],
+  ])
+  expect(fetchMock.mock.calls[1][0].body).toBeNull()
+  expect(wrapper.get('li button').attributes('aria-current')).toBe('true')
+  expect(wrapper.getComponent(ConversationHistory).get('h2').text()).toBe('Избранное')
+  expect(wrapper.text()).not.toContain('Открыть «Избранное»')
+})
+
+test('opens existing favorites from the list without creating another conversation', async () => {
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([favoritesConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Открыть «Избранное»')
+
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'GET'])
+  expect(wrapper.getComponent(ConversationHistory).get('h2').text()).toBe('Избранное')
+})
+
+test('allows retrying when favorites cannot be opened', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  await wrapper.get('button[type="button"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось открыть «Избранное». Попробуйте ещё раз.')
+  expect(wrapper.get('button[type="button"]').attributes('disabled')).toBeUndefined()
 })
 
 function message(id: number, conversationId: number, text: string): ConversationMessage {
