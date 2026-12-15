@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
+import AuthForm from './AuthForm.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -64,7 +65,7 @@ test('restores a signed-in user from the current profile', async () => {
   const wrapper = mount(App)
 
   expect(wrapper.text()).toContain('Проверяем сессию…')
-  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.findComponent(AuthForm).exists()).toBe(false)
   expect(fetchMock).toHaveBeenCalledWith(
     expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/users/me` }),
   )
@@ -72,7 +73,7 @@ test('restores a signed-in user from the current profile', async () => {
   await flushPromises()
 
   expect(wrapper.text()).toContain('Вы вошли как alice')
-  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.findComponent(AuthForm).exists()).toBe(false)
 })
 
 test('shows the login form when there is no active session', async () => {
@@ -81,7 +82,7 @@ test('shows the login form when there is no active session', async () => {
 
   await flushPromises()
 
-  expect(wrapper.get('form').get('button').text()).toBe('Войти')
+  expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
 })
 
 test('returns to login if the session expires while loading conversations', async () => {
@@ -92,7 +93,7 @@ test('returns to login if the session expires while loading conversations', asyn
   const wrapper = mount(App)
   await flushPromises()
 
-  expect(wrapper.get('form button').text()).toBe('Войти')
+  expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
   expect(wrapper.text()).not.toContain('Вы вошли как alice')
 })
 
@@ -103,7 +104,7 @@ test('reports a profile request failure while the session state is unknown', asy
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось проверить сессию')
-  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.findComponent(AuthForm).exists()).toBe(false)
 })
 
 test('shows the login form after the server confirms logout', async () => {
@@ -119,7 +120,7 @@ test('shows the login form after the server confirms logout', async () => {
   expect(fetchMock).toHaveBeenCalledWith(
     expect.objectContaining({ method: 'POST', url: `${window.location.origin}/api/auth/logout` }),
   )
-  expect(wrapper.get('form button').text()).toBe('Войти')
+  expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
 })
 
 test('keeps the signed-in state and allows retry when logout fails', async () => {
