@@ -5,15 +5,13 @@
 Требуются Docker Desktop с Linux containers, BuildKit и Compose 2.23+.
 Команды выполняются из корня репозитория.
 
-Если `.env` ещё нет: `Copy-Item .env-example .env`.
-Заполните `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` и
-`POSTGRES_PORT` (например, `5432`).
-Для локального Go-запуска задайте `POSTGRES_HOST=127.0.0.1` и
-`POSTGRES_SSLMODE=disable` (соединение без TLS в development).
-Для локального HTTP задайте `SESSION_COOKIE_SECURE=false`;
-иначе сессионная cookie предназначена для HTTPS.
-Также заполните обязательные параметры хранилища; пример значений и их смысл —
-в [конфигурации README](../README.md#конфигурация).
+Если `.env` ещё нет, его можно создать командой `Copy-Item .env-example .env`.
+Для запуска нужны `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` и
+`POSTGRES_PORT` (например, `5432`). При локальном запуске Go используются
+`POSTGRES_HOST=127.0.0.1` и `POSTGRES_SSLMODE=disable`. Для HTTP нужна настройка
+`SESSION_COOKIE_SECURE=false`, поскольку по умолчанию сессионная cookie
+предназначена для HTTPS. Параметры хранилища описаны в
+[конфигурации README](../README.md#конфигурация).
 
 Запуск приложения и PostgreSQL с обновлением Go-кода:
 
@@ -32,14 +30,13 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml ps
 При уровне `INFO` или `DEBUG` приложение также пишет `PostgreSQL connected`
 и `HTTP server listening` с адресом контейнера в поле `addr`.
 Проверка `/health` не подтверждает наличие прикладных таблиц.
-Перед запросами регистрации и входа отдельно примените миграции:
+Миграции для регистрации и входа применяются отдельной командой.
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.dev.yml exec app go run ./cmd/migrate up
 ```
 
-Миграции не выполняются автоматически при запуске приложения.
-Сохраните изменение в Go-файле: приложение должно пересобраться и перезапуститься.
+Сохранение изменения в Go-файле запускает пересборку и перезапуск приложения.
 Изменения `.env` применяются повторным `up --build --watch` после остановки.
 При пересоздании приложения счётчики ограничителя запросов обнуляются;
 сессии сохраняются в PostgreSQL.
@@ -50,8 +47,8 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml exec app go run 
 - `env_file` передаёт `.env` контейнеру; `environment` переопределяет
   `HTTP_ADDR` на `:8080`, чтобы сервер принимал подключения извне контейнера.
 - PostgreSQL также читает `.env` через `env_file`. Compose публикует порт хоста
-  `5432`, если `POSTGRES_PORT` не задан или пуст. Для другого порта передайте
-  корневой `.env` через `--env-file .env`. При запуске из GoLand укажите его
+  `5432`, если `POSTGRES_PORT` не задан или пуст. Другой порт берётся из
+  корневого `.env`, переданного через `--env-file .env`. В GoLand он задаётся
   как файл переменных Compose.
 - `develop.watch` пересобирает образ при изменении кода или файлов сборки.
   Ошибка компиляции не останавливает уже работающий контейнер.
@@ -75,14 +72,17 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml exec app go run 
 переопределяются на `postgres` и `5432`: опубликованный порт хоста здесь не используется.
 `POSTGRES_USER` — superuser; это только development-окружение.
 
-SQL-проверка (замените `chat`, если меняли пользователя или имя базы):
+SQL-проверка для пользователя и базы `chat`. Значения `-U` и `-d`
+соответствуют настройкам в `.env`.
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.dev.yml exec postgres psql -h 127.0.0.1 -U chat -d chat -W
 ```
 
-Введите пароль из `.env`, затем `SELECT current_database(), current_user;`.
-Выход — `\q`. Healthcheck проверяет готовность базы, но не пароль.
+При входе через `psql` используется пароль из `.env`. Текущую базу и
+пользователя показывает `SELECT current_database(), current_user;`.
+Для выхода из `psql` используется `\q`. Успешный healthcheck подтверждает
+готовность PostgreSQL к подключениям.
 
 ## Остановка и данные
 
@@ -99,11 +99,11 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml down
 должна включать и базу, и файловое хранилище.
 Параметры пользователя, пароля и базы применяются только при первом создании
 пустого PostgreSQL volume. Изменение `.env` не меняет их в существующей базе.
-Не обновляйте major-версию PostgreSQL поверх старого volume без миграции.
+Смена major-версии PostgreSQL требует миграции данных.
 
-Проверка сохранности: создайте обычную тестовую таблицу со строкой через `psql`,
-выполните `down`, запустите Compose снова и убедитесь, что строка сохранилась.
-После проверки удалите тестовую таблицу.
+Для проверки сохранности через `psql` создаётся тестовая таблица с одной
+строкой. После `down` и повторного запуска Compose строка должна сохраниться.
+Проверка заканчивается удалением тестовой таблицы.
 
 ## Тестирование
 
@@ -120,9 +120,8 @@ docker compose -f docker/docker-compose.swagger.yml up
 
 ## Production
 
-Для локального запуска заполните в корневом `.env` параметры `POSTGRES_DB`,
-`POSTGRES_USER`, `POSTGRES_PASSWORD` и `MAX_PHOTO_SIZE`. Выполните из корня
-репозитория:
+Локальный запуск требует `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
+и `MAX_PHOTO_SIZE` в корневом `.env`. Команды выполняются из корня репозитория.
 
 ```powershell
 docker compose -f docker/docker-compose.yml up --build -d
@@ -135,8 +134,8 @@ Compose собирает образ `chat:local` с сервером и мигр
 образа. Сервер стартует после успешного завершения миграций. Ожидается,
 что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
 
-Сервер доступен на `127.0.0.1:8080`. Если работает development Compose,
-сначала освободите этот порт. Для локального HTTP у сессионной cookie
+Сервер доступен на `127.0.0.1:8080`. Если порт занят development Compose,
+его нужно остановить перед запуском. Для локального HTTP у сессионной cookie
 отключён флаг `Secure`. PostgreSQL доступен контейнерам по `postgres:5432`.
 У проекта `chat` отдельные от `chat-dev` тома для базы и фото.
 
@@ -162,7 +161,7 @@ docker compose -f docker/docker-compose.yml down
 
 ### Резервное копирование
 
-Выполняйте команды из корня проекта в PowerShell 7.4 или новее.
+Команды выполняются из корня проекта в PowerShell 7.4 или новее.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -174,9 +173,9 @@ New-Item -ItemType Directory -Path $backupDir | Out-Null
 $keepAppStopped = $false
 ```
 
-Для пробного восстановления перед бэкапом отправьте свежее контрольное
-сообщение, запишите ID переписки и загрузите аватар. Сохраните хеш аватара,
-который отдаёт API. При обычном бэкапе этот блок можно пропустить.
+Для пробного восстановления нужны свежее контрольное сообщение, его ID
+переписки и загруженный аватар. Блок ниже сохраняет хеш аватара, который отдаёт
+API. При обычном бэкапе этот блок можно пропустить.
 
 ```powershell
 $credential = Get-Credential -Message 'Пользователь Chat с контрольным сообщением и аватаром'
@@ -192,7 +191,7 @@ Invoke-WebRequest "http://127.0.0.1:8080$photoPath" -WebSession $sourceSession -
 $photoHash = (Get-FileHash $samplePhoto -Algorithm SHA256).Hash
 ```
 
-Остановите сервер на время копирования. PostgreSQL продолжает работать.
+На время копирования сервер останавливается. PostgreSQL продолжает работать.
 Одноразовые контейнеры пишут `chat.dump` и `avatars.tar.gz` прямо в папку
 на хосте. Том аватаров при чтении подключается только для чтения.
 
@@ -215,12 +214,12 @@ try {
 }
 ```
 
-Считайте резервную копию готовой, когда обе команды создания файлов
-завершились успешно. Храните дамп и архив аватаров вместе.
+Резервная копия готова после успешного выполнения обеих команд. Дамп и
+архив аватаров хранятся вместе.
 
 ### Пробное восстановление
 
-Продолжайте в той же сессии PowerShell с тем же `.env`. Отдельное имя
+Восстановление выполняется в той же сессии PowerShell с тем же `.env`. Отдельное имя
 Compose-проекта создаёт пустые тома. Временный файл конфигурации публикует
 HTTP на `127.0.0.1:8082`, пока исходный Chat работает на порту 8080.
 
@@ -247,9 +246,9 @@ docker compose @restore run --rm --no-deps -T --user 0:0 `
 docker compose @restore up -d
 ```
 
-После запуска войдите тем же пользователем. Подставьте ID переписки и текст
-контрольного сообщения. Проверьте, что сообщение вернулось из истории,
-а хеш скачанного аватара совпал.
+Для проверки используются тот же пользователь, ID переписки и текст
+контрольного сообщения. Команды проверяют наличие сообщения в истории
+и сравнивают хеш скачанного аватара с сохранённым.
 
 ```powershell
 $conversationID = 123
@@ -270,8 +269,8 @@ if ((Get-FileHash $restoredPhoto -Algorithm SHA256).Hash -ne $photoHash) {
 }
 ```
 
-После проверки удалите контейнеры и тома пробного проекта. Используйте
-тот же массив `$restore` с именем `chat-restore-...`.
+Очистка после проверки выполняется с тем же массивом `$restore` и удаляет
+контейнеры и тома проекта `chat-restore-...`.
 
 ```powershell
 docker compose @restore down --volumes
@@ -282,14 +281,13 @@ Remove-Item -LiteralPath $override.FullName
 
 Этот порядок рассчитан на обновление Chat с той же major-версией PostgreSQL.
 
-1. Создайте [резервную копию](#резервное-копирование) на текущей версии.
-   Перед блоком с `stop app` задайте `$keepAppStopped = $true`. После успешного
-   бэкапа сервер останется остановлен до завершения обновления.
-2. В той же сессии PowerShell обновите код до нужной версии. Если нужные
-   изменения уже опубликованы в текущей ветке, выполните `git pull --ff-only`.
-3. Соберите новый образ и запустите Compose. Сервис `migrate` применит новые
-   миграции из образа, после чего запустится `app`. База и аватары останутся
-   в прежних томах.
+1. [Резервная копия](#резервное-копирование) создаётся на текущей версии.
+   Перед блоком с `stop app` используется `$keepAppStopped = $true`, чтобы
+   после успешного бэкапа сервер остался остановлен до завершения обновления.
+2. Код обновляется до нужной версии в той же сессии PowerShell. Если изменения
+   уже опубликованы в текущей ветке, подходит команда `git pull --ff-only`.
+3. Compose собирает новый образ. Сервис `migrate` применяет миграции из образа,
+   после чего запускается `app`. База и аватары остаются в прежних томах.
 
 ```powershell
 docker compose @source up --build -d
@@ -299,11 +297,11 @@ curl.exe -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http:/
 ```
 
 Ожидается, что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
-Затем войдите под существующим пользователем и проверьте историю переписки.
-Если миграция завершилась с ошибкой, оставьте сервер остановленным
-и проверьте причину через `docker compose @source logs migrate`.
-Для возврата к предыдущей версии после изменения схемы восстановите копию
-в чистом окружении с прежней версией приложения.
+Затем проверяются вход под существующим пользователем и история переписки.
+При ошибке миграции сервер остаётся остановленным. Причина доступна в
+`docker compose @source logs migrate`. Для возврата к предыдущей версии
+после изменения схемы резервная копия восстанавливается в чистом окружении
+с прежней версией приложения.
 
 ## Сбор логов через Vector
 
@@ -319,8 +317,8 @@ Vector запускается отдельно от Chat и читает лог�
 Доступ к Docker-сокету используем для локального сбора. Суффикс `:ro`
 относится к монтированию сокета. Права на вызовы Docker API он не ограничивает.
 
-Убедитесь, что [Chat запущен](#production), затем из корня репозитория
-выполните:
+Перед запуском сборщика должен работать [Chat](#production).
+Команды выполняются из корня репозитория.
 
 ```powershell
 docker compose -f docker/docker-compose.logs.yml run --rm --no-deps vector test /etc/vector/vector.yaml
@@ -328,14 +326,14 @@ docker compose -f docker/docker-compose.logs.yml up -d --wait
 docker compose -f docker/docker-compose.logs.yml logs -f --no-log-prefix vector
 ```
 
-Дождитесь `Started watching for container logs` и в другом терминале
-вызовите `curl.exe -fsS http://127.0.0.1:8080/health`.
-В выводе Vector появится JSON-запись с `msg: "request"`, `route: "/health"`
+После строки `Started watching for container logs` вызов
+`curl.exe -fsS http://127.0.0.1:8080/health` из другого терминала
+даёт в выводе Vector JSON-запись с `msg: "request"`, `route: "/health"`
 и `request_id`. При успешной отправке сообщения в записи запроса
 появится `conversation_message_id`. Если воркер обработает упоминание,
 по тому же ID можно найти и его запись.
 
-Для остановки сборщика нажмите `Ctrl+C` в окне просмотра логов и выполните:
+Просмотр логов завершается через `Ctrl+C`. Стек останавливается отдельной командой.
 
 ```powershell
 docker compose -f docker/docker-compose.logs.yml down
@@ -350,8 +348,8 @@ Elasticsearch хранит записи в `logs-chat-local`. Это поток 
 [встроенному шаблону `logs-*-*`](https://www.elastic.co/docs/solutions/observability/logs/logs-index-template-defaults).
 
 В локальном проекте сборки логов Elasticsearch работает без аутентификации.
-Порт 9200 доступен внутри сети Compose. Из PowerShell отправьте новый
-запрос к Chat и через контейнер Elasticsearch найдите запись по ID запроса.
+Порт 9200 доступен внутри сети Compose. Пример PowerShell отправляет запрос
+к Chat и ищет запись по ID запроса через контейнер Elasticsearch.
 
 ```powershell
 $response = Invoke-WebRequest http://127.0.0.1:8080/health
@@ -359,12 +357,39 @@ $requestId = $response.Headers['X-Request-ID'][0]
 docker compose -f docker/docker-compose.logs.yml exec -T elasticsearch curl -fsS --get --data-urlencode "q=request_id:$requestId" 'http://127.0.0.1:9200/logs-chat-local/_search?pretty'
 ```
 
-Если результат пуст, повторите поиск через несколько секунд. В
-`hits.hits[]._source` ожидаются `request_id`, `route: "/health"` и
-`@timestamp`. Для группового сообщения с упоминанием замените запрос
-по ID запроса на `q=conversation_message_id:42` с ID своего сообщения.
-Так находятся и HTTP-запись, и запись фонового обработчика.
+Сразу после запроса результат может быть пустым. Поиск можно повторить через
+несколько секунд. В `hits.hits[]._source` ожидаются `request_id`,
+`route: "/health"` и `@timestamp`. Поиск по `q=conversation_message_id:42`,
+где `42` — ID сообщения с упоминанием, возвращает HTTP-запись и запись
+фонового обработчика.
 
 Данные Elasticsearch хранятся в томе `elasticsearch_data` и сохраняются
-после `down`. Если Docker сообщает об ошибке `vm.max_map_count`, см.
-[настройку памяти Elasticsearch для Docker Desktop](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/vm-max-map-count).
+после `down`. Ошибка `vm.max_map_count` разбирается в
+[настройке памяти Elasticsearch для Docker Desktop](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/vm-max-map-count).
+
+### Поиск логов в Kibana
+
+Kibana — веб-интерфейс для поиска и просмотра записей в Elasticsearch.
+Команда запуска локального стека выполняется из корня проекта.
+
+```powershell
+docker compose -f docker/docker-compose.logs.yml up -d --wait
+```
+
+После запуска Kibana доступна на <http://127.0.0.1:5601>. Для первого поиска
+нужна запись, например запрос к `/health` после начала сбора логов Vector.
+Поиск использует *data view* — настройку источника данных и поля времени.
+
+1. В **Stack Management → Data Views** создаётся представление `Chat logs`.
+   Значение **Index pattern** — `logs-chat-local`, **Timestamp field** —
+   `@timestamp`.
+2. В **Discover** используется представление `Chat logs` и интервал
+   **Last 15 minutes**.
+3. Запрос KQL `route: "/health"` показывает записи с `request_id`.
+   Для сообщения с упоминанием запрос `conversation_message_id: 42`,
+   где `42` — ID сообщения, показывает HTTP-запись и результат обработки
+   упоминания.
+
+Представление сохраняется в Elasticsearch и доступно после перезапуска
+стека с тем же томом.
+[Настройка data view в Kibana](https://www.elastic.co/docs/explore-analyze/find-and-organize/data-views)

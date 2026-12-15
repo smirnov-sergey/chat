@@ -36,5 +36,27 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.6.0
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5601:5601"
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:5601/api/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "5"
+
 volumes:
   elasticsearch_data:
