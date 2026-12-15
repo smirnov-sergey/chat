@@ -243,6 +243,31 @@ npm.cmd --prefix frontend run test:e2e
 docker compose @e2eCompose down --volumes
 ```
 
+### Проверка production Compose в браузере
+
+Задача **Production Compose** в GitHub Actions поднимает чистую базу, применяет
+миграции и запускает сценарий прямого диалога против собранного приложения.
+Сценарий включает выход, повторный вход и обмен сообщениями в двух сессиях.
+
+Локально после установки Chromium выполните в отдельном терминале PowerShell
+из корня репозитория. Выберите свободный порт, например `18081`.
+
+```powershell
+$prodTestProject = "chat-prod-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$env:CHAT_PROD_HTTP_PORT = '18081'
+$env:CHAT_E2E_BASE_URL = "http://127.0.0.1:$env:CHAT_PROD_HTTP_PORT"
+$prodTestCompose = @('-f', 'docker/docker-compose.yml', '-p', $prodTestProject)
+docker compose @prodTestCompose up --build -d
+curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$env:CHAT_E2E_BASE_URL/api/health"
+npm.cmd --prefix frontend run test:e2e -- direct-conversation
+```
+
+Удалите временные контейнеры и их тома из того же терминала.
+
+```powershell
+docker compose @prodTestCompose down --volumes
+```
+
 ## Измерение покрытия
 
 После подготовки тестовой PostgreSQL можно собрать общий отчёт

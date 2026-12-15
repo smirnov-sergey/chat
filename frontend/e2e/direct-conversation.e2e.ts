@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Response } from '@playwright/test'
-import { narrowViewport, registerUser, sendMessage } from './support/chat'
+import { narrowViewport, registerUser, sendMessage, signIn } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 
 function isConversationStream(response: Response) {
@@ -17,7 +17,7 @@ function isCatchUp(response: Response) {
 
 test('delivers direct messages live and reads missed messages after reconnecting', async ({ page: alice, browser, baseURL }) => {
   if (!baseURL) {
-    throw new Error('The browser scenario requires a Vite base URL')
+    throw new Error('The browser scenario requires a base URL')
   }
   const suffix = randomBytes(8).toString('hex')
   const aliceUsername = `alice_${suffix}`
@@ -35,6 +35,8 @@ test('delivers direct messages live and reads missed messages after reconnecting
     const boris = await borisContext.newPage()
     await registerUser(alice, aliceUsername, 'Алиса')
     await registerUser(boris, borisUsername, 'Борис')
+    await alice.getByRole('button', { name: 'Выйти', exact: true }).click()
+    await signIn(alice, aliceUsername)
 
     await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
     await alice.getByRole('button', { name: 'Начать диалог' }).click()
