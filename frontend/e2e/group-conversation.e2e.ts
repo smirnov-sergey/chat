@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import { registerUser, sendMessage } from './support/chat'
+import { narrowViewport, registerUser, sendMessage } from './support/chat'
 
 test('group members exchange messages after the invitation is accepted', async ({
   page: owner,
@@ -12,7 +12,7 @@ test('group members exchange messages after the invitation is accepted', async (
   const groupName = 'Команда'
   const ownerMessage = 'Добро пожаловать в группу!'
   const inviteeMessage = 'Спасибо за приглашение!'
-  const inviteeContext = await browser.newContext({ baseURL })
+  const inviteeContext = await browser.newContext({ baseURL, viewport: narrowViewport })
 
   try {
     const invitee = await inviteeContext.newPage()
@@ -31,19 +31,23 @@ test('group members exchange messages after the invitation is accepted', async (
     const invitation = invitee
       .getByRole('region', { name: 'Приглашения в группы', exact: true })
       .getByRole('button', { name: `Принять приглашение в «${groupName}»`, exact: true })
-    await invitation.click()
+    await expect(invitation).toBeVisible()
+    await invitation.focus()
+    await invitee.keyboard.press('Space')
     await expect(invitation).toHaveCount(0)
 
-    const inviteeGroup = invitee
-      .getByRole('region', { name: 'Переписки', exact: true })
-      .getByRole('button', { name: groupName, exact: true })
+    const inviteeList = invitee.getByRole('region', { name: 'Переписки', exact: true })
+    const inviteeGroup = inviteeList.getByRole('button', { name: groupName, exact: true })
     await expect(inviteeGroup).toBeVisible()
     await sendMessage(ownerHistory, ownerMessage)
 
     await invitee.reload()
-    await inviteeGroup.click()
+    await expect(inviteeGroup).toBeVisible()
+    await inviteeGroup.focus()
+    await invitee.keyboard.press('Enter')
     const inviteeHistory = invitee.getByRole('region', { name: groupName, exact: true })
     await expect(inviteeHistory.getByText(ownerMessage, { exact: true })).toBeVisible()
+    await expect(inviteeList).toBeHidden()
     await sendMessage(inviteeHistory, inviteeMessage)
 
     await owner.reload()

@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 
+export const narrowViewport = { width: 360, height: 800 }
+
 export async function registerUser(page: Page, username: string, name: string) {
   await page.goto('/')
   await page.getByRole('button', { name: 'Создать аккаунт' }).click()
