@@ -215,6 +215,16 @@ jobs:
             jq -e --argjson id "$user_id" \
               '.id == $id and .username == "compose_user" and .name == "Compose User"'
 
+      - name: Verify production frontend files
+        run: |
+          base_url=http://127.0.0.1:8080
+          page=$(curl --fail --silent --show-error --max-time 10 "$base_url/")
+          asset=$(sed -n 's|.*src="\(/assets/[^"]*\.js\)".*|\1|p' <<< "$page")
+          test -n "$asset"
+          curl --fail --silent --show-error --max-time 10 --output /dev/null "$base_url$asset"
+          curl --fail --silent --show-error --max-time 10 "$base_url/api/health" |
+            jq -e '.status == "ok"'
+
       - name: Show production Compose logs
         if: failure()
         run: docker compose -f docker/docker-compose.yml logs postgres migrate app

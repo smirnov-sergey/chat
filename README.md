@@ -133,8 +133,9 @@ go run ./cmd/chat
 
 ### Production
 
-Образ с HTTP-сервером и командой миграций собирается через
-[`docker/Dockerfile`](docker/README.md#production).
+Production Compose собирает Go и веб-интерфейс в одном образе. После миграций
+Chat доступен по `http://127.0.0.1:8080/`.
+[Запуск и обновление](docker/README.md#production)
 
 ### Development
 

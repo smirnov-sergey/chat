@@ -18,6 +18,7 @@ x-chat: &chat
     POSTGRES_PORT: "5432"
     POSTGRES_SSLMODE: disable
     STORAGE_DIR: /app/storage/files
+    FRONTEND_DIR: /app/frontend
 
 services:
   app:
@@ -29,7 +30,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${CHAT_PROD_HTTP_PORT:-8080}:8080"
     volumes:
       - storage:/app/storage/files
     stop_grace_period: 15s

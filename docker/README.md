@@ -136,15 +136,28 @@ docker compose -f docker/docker-compose.swagger.yml up
 docker compose -f docker/docker-compose.yml up --build -d
 docker compose -f docker/docker-compose.yml ps -a
 curl.exe -fsS http://127.0.0.1:8080/health
+curl.exe -fsS http://127.0.0.1:8080/api/health
 ```
 
-Compose собирает образ `chat:local` с сервером и миграциями. После проверки
-готовности PostgreSQL сервис `migrate` запускает `migrate up` из того же
-образа. Сервер стартует после успешного завершения миграций. Ожидается,
-что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
+Compose собирает образ `chat:local` с сервером, миграциями и готовым фронтендом.
+Node.js используется на этапе сборки. После готовности PostgreSQL сервис `migrate`
+запускает `migrate up` из того же образа. Сервер стартует после успешного завершения
+миграций. Ожидается, что `migrate` завершится с кодом 0, а оба запроса вернут HTTP 200.
 
-Сервер доступен на `127.0.0.1:8080`. При одновременном запуске другой порт
-задаётся для [development Compose](#development). Для локального HTTP
+Откройте веб-интерфейс по `http://127.0.0.1:8080/`. Go отдаёт файлы из
+`/app/frontend`, а браузер отправляет API-запросы через `/api/` на том же адресе.
+Compose задаёт путь внутри контейнера через `FRONTEND_DIR`.
+Порт production по умолчанию — `8080`. Если он занят, задайте другой порт
+через `CHAT_PROD_HTTP_PORT` в терминале или в корневом `.env`. Например, для
+одновременного запуска с development на `8080`:
+
+```powershell
+$env:CHAT_PROD_HTTP_PORT = '8084'
+docker compose -f docker/docker-compose.yml up --build -d
+curl.exe -fsS http://127.0.0.1:8084/api/health
+```
+
+Используйте выбранный порт в адресе браузера и HTTP-командах ниже. Для локального HTTP
 у сессионной cookie отключён флаг `Secure`. PostgreSQL доступен контейнерам
 по `postgres:5432`.
 У проекта `chat` отдельные от `chat-dev` тома для базы и фото.
@@ -296,18 +309,21 @@ Remove-Item -LiteralPath $override.FullName
    после успешного бэкапа сервер остался остановлен до завершения обновления.
 2. Код обновляется до нужной версии в той же сессии PowerShell. Если изменения
    уже опубликованы в текущей ветке, подходит команда `git pull --ff-only`.
-3. Compose собирает новый образ. Сервис `migrate` применяет миграции из образа,
-   после чего запускается `app`. База и аватары остаются в прежних томах.
+3. Compose собирает новый образ с Go и фронтендом. Сервис `migrate` применяет
+   миграции из образа, после чего запускается `app`. База и аватары остаются
+   в прежних томах.
 
 ```powershell
 docker compose @source up --build -d
 docker compose @source ps -a
 docker compose @source logs --tail 30 migrate app
 curl.exe -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8080/health
+curl.exe -fsS http://127.0.0.1:8080/api/health
 ```
 
 Ожидается, что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
-Затем проверяются вход под существующим пользователем и история переписки.
+Затем откройте `http://127.0.0.1:8080/` и проверьте вход под существующим
+пользователем и историю переписки.
 При ошибке миграции сервер остаётся остановленным. Причина доступна в
 `docker compose @source logs migrate`. Для возврата к предыдущей версии
 после изменения схемы резервная копия восстанавливается в чистом окружении

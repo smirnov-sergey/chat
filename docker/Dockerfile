@@ -1,4 +1,13 @@
 # syntax=docker/dockerfile:1
+FROM node:24.24.0-bookworm-slim AS frontend-build
+
+WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+
+COPY frontend/ ./
+RUN npm run build
+
 FROM golang:1.26.12-bookworm AS build
 
 WORKDIR /src
@@ -21,10 +30,12 @@ RUN apt-get update \
 
 WORKDIR /app
 COPY --from=build /out/chat /out/migrate /usr/local/bin/
+COPY --from=frontend-build /src/frontend/dist/ /app/frontend/
 COPY migrations/*.sql ./migrations/
 
 ENV HTTP_ADDR=:8080 \
-    STORAGE_DIR=/app/storage/files
+    STORAGE_DIR=/app/storage/files \
+    FRONTEND_DIR=/app/frontend
 
 USER 10001:10001
 EXPOSE 8080
