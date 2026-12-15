@@ -161,9 +161,15 @@ export async function listConversationMessages(
 }
 
 export function openConversationEvents(conversationId: number): EventSource | null {
-  return typeof EventSource === 'undefined'
-    ? null
-    : new EventSource(`/api/conversations/${conversationId}/events`)
+  return openEventStream(`/api/conversations/${conversationId}/events`)
+}
+
+export function openConversationListEvents(): EventSource | null {
+  return openEventStream('/api/conversations/events')
+}
+
+function openEventStream(path: string): EventSource | null {
+  return typeof EventSource === 'undefined' ? null : new EventSource(path)
 }
 
 export async function sendConversationMessage(

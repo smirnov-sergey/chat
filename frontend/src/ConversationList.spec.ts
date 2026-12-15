@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
 import type { ConversationMessage, ConversationSummary } from './api/conversations'
+import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -24,6 +25,80 @@ const favoritesConversation = {
   last_message: null,
   has_unread: false,
 } satisfies ConversationSummary
+
+test('refreshes the conversation list when the stream opens and reopens', async () => {
+  const streams = stubEventSource()
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  const [stream] = streams
+  expect(stream.url).toBe('/api/conversations/events')
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.get('li button').text()).toBe('Алиса')
+
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.findAll('li button').map((button) => button.text())).toEqual(['Избранное', 'Алиса'])
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test('coalesces list signals while a refresh is pending and preserves the open draft', async () => {
+  const streams = stubEventSource()
+  let finishRefresh: ((response: Response) => void) | undefined
+  const pendingResponse = new Promise<Response>((resolve) => {
+    finishRefresh = resolve
+  })
+  const initialList = [aliceConversation, favoritesConversation]
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(initialList))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockReturnValueOnce(pendingResponse)
+    .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  await wrapper.getComponent(ConversationHistory).get('textarea').setValue('Черновик')
+
+  const [listStream] = streams
+  listStream.dispatchEvent(new Event('conversations_changed'))
+  listStream.dispatchEvent(new Event('conversations_changed'))
+  listStream.dispatchEvent(new Event('conversations_changed'))
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  finishRefresh?.(Response.json(initialList))
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(wrapper.findAll('li button').map((button) => button.text())).toEqual(['Избранное', 'Алиса'])
+  expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
+})
+
+test('closes the list stream when a stream error is followed by HTTP 401', async () => {
+  const streams = stubEventSource()
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+
+  streams[0].dispatchEvent(new Event('error'))
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+  expect(streams[0].close).toHaveBeenCalledTimes(1)
+})
 
 test('shows conversation titles in the order received from the server', async () => {
   const conversations = [

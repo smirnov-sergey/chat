@@ -6,6 +6,7 @@ import {
   createGroupConversation,
   createPersonalConversation,
   listConversations,
+  openConversationListEvents,
   type ConversationSummary,
 } from './api/conversations'
 
@@ -17,7 +18,10 @@ const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
 let activeListRequest: AbortController | undefined
+let listEvents: EventSource | null = null
+let refreshRequested = false
 const refreshFailed = ref(false)
+const streamStopped = ref(false)
 const selectedConversationId = ref<number | null>(null)
 const showHistoryOnMobile = ref(false)
 const sidebarHeading = useTemplateRef('sidebarHeading')
@@ -68,6 +72,7 @@ async function load() {
   activeListRequest?.abort()
   const request = new AbortController()
   activeListRequest = request
+  refreshRequested = false
   refreshFailed.value = false
   if (state.value.status !== 'ready') {
     state.value = { status: 'loading' }
@@ -79,6 +84,8 @@ async function load() {
       return
     }
     if (conversations === null) {
+      refreshRequested = false
+      listEvents?.close()
       emit('session-expired')
       return
     }
@@ -92,7 +99,41 @@ async function load() {
     } else {
       state.value = { status: 'error' }
     }
+  } finally {
+    if (activeListRequest === request) {
+      activeListRequest = undefined
+      if (refreshRequested && !controller.signal.aborted) {
+        void load()
+      }
+    }
   }
+}
+
+function requestListRefresh() {
+  if (controller.signal.aborted) {
+    return
+  }
+
+  if (activeListRequest) {
+    refreshRequested = true
+  } else {
+    void load()
+  }
+}
+
+function connectToListEvents() {
+  if (listEvents && listEvents.readyState !== EventSource.CLOSED) {
+    return
+  }
+
+  streamStopped.value = false
+  listEvents = openConversationListEvents()
+  listEvents?.addEventListener('open', requestListRefresh)
+  listEvents?.addEventListener('conversations_changed', requestListRefresh)
+  listEvents?.addEventListener('error', () => {
+    streamStopped.value = listEvents?.readyState === EventSource.CLOSED
+    requestListRefresh()
+  })
 }
 
 async function startDialog() {
@@ -187,8 +228,12 @@ async function openNewConversation(action: 'favorites' | 'group') {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  connectToListEvents()
+  void load()
+})
 onUnmounted(() => {
+  listEvents?.close()
   controller.abort()
   activeListRequest?.abort()
 })
@@ -202,6 +247,10 @@ defineExpose({ refresh: load })
   >
     <section class="conversation-sidebar" aria-labelledby="conversations-title">
       <h2 id="conversations-title" ref="sidebarHeading" tabindex="-1">Переписки</h2>
+      <div v-if="streamStopped">
+        <p role="status">Поток обновлений списка закрыт.</p>
+        <button type="button" @click="connectToListEvents">Подключить обновления списка</button>
+      </div>
       <p v-if="state.status === 'loading'" role="status">Загружаем переписки…</p>
       <div v-else-if="state.status === 'error'">
         <p role="alert">Не удалось загрузить переписки.</p>

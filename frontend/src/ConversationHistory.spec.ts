@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import type { ConversationMessage } from './api/conversations'
+import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -29,25 +30,6 @@ async function openHistory() {
   const wrapper = mount(ConversationHistory, { props: { conversationId: 8, title: 'Алиса' } })
   await flushPromises()
   return wrapper
-}
-
-function stubEventSource() {
-  const streams: FakeEventSource[] = []
-  class FakeEventSource extends EventTarget {
-    static readonly CLOSED = 2
-    readyState = 0
-    close = vi.fn(() => {
-      this.readyState = FakeEventSource.CLOSED
-    })
-
-    constructor(readonly url: string) {
-      super()
-      streams.push(this)
-    }
-  }
-
-  vi.stubGlobal('EventSource', FakeEventSource)
-  return streams
 }
 
 test('catches up from the initial history on stream open and follows the next cursor', async () => {
