@@ -2,8 +2,10 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import {
   listConversationMessages,
+  openConversationEvents,
   sendConversationMessage,
   type ConversationMessage,
+  type MessageHistoryCursor,
 } from './api/conversations'
 
 type HistoryState =
@@ -17,7 +19,13 @@ const controller = new AbortController()
 const draft = ref('')
 const pendingAction = ref<'sending' | 'loading-older' | null>(null)
 const olderLoadFailed = ref(false)
+const newLoadFailed = ref(false)
+const isLoadingNew = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
+let events: EventSource | null = null
+// Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
+let lastReadId = 0
+let newMessagesRequested = false
 
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
@@ -25,8 +33,8 @@ const sendErrors = {
   unconfirmed: 'Не удалось подтвердить отправку. Перед повтором обновите историю.',
 }
 
-async function requestPage(beforeId?: number) {
-  const page = await listConversationMessages(props.conversationId, controller.signal, beforeId)
+async function requestPage(cursor?: MessageHistoryCursor) {
+  const page = await listConversationMessages(props.conversationId, controller.signal, cursor)
   if (controller.signal.aborted) {
     return null
   }
@@ -47,16 +55,68 @@ async function load() {
   try {
     const page = await requestPage()
     if (page !== null) {
+      lastReadId = page.messages[0]?.id ?? 0
       state.value = {
         status: 'ready',
         messages: [...page.messages].reverse(),
         nextCursor: page.next_cursor,
+      }
+      if (newMessagesRequested) {
+        void loadNewMessages()
       }
     }
   } catch {
     if (!controller.signal.aborted) {
       state.value = { status: 'error' }
     }
+  }
+}
+
+function mergeMessages(messages: ConversationMessage[]) {
+  const history = state.value
+  if (history.status !== 'ready' || messages.length === 0) {
+    return
+  }
+
+  const byId = new Map(history.messages.map((message) => [message.id, message]))
+  for (const message of messages) {
+    byId.set(message.id, message)
+  }
+  state.value = { ...history, messages: [...byId.values()].sort((a, b) => a.id - b.id) }
+}
+
+async function loadNewMessages() {
+  newMessagesRequested = true
+  if (isLoadingNew.value || state.value.status !== 'ready' || controller.signal.aborted) {
+    return
+  }
+
+  isLoadingNew.value = true
+  newLoadFailed.value = false
+  try {
+    while (newMessagesRequested) {
+      newMessagesRequested = false
+      const page = await requestPage({ after_id: lastReadId })
+      if (page === null) {
+        return
+      }
+
+      if (page.next_cursor !== null && page.next_cursor <= lastReadId) {
+        throw new Error('Message history cursor did not advance')
+      }
+      lastReadId = page.next_cursor ?? page.messages.at(-1)?.id ?? lastReadId
+      mergeMessages(page.messages)
+
+      if (page.next_cursor !== null) {
+        newMessagesRequested = true
+      }
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      newLoadFailed.value = true
+    }
+  } finally {
+    isLoadingNew.value = false
   }
 }
 
@@ -69,12 +129,13 @@ async function loadOlder() {
   pendingAction.value = 'loading-older'
   olderLoadFailed.value = false
   try {
-    const page = await requestPage(history.nextCursor)
-    if (page !== null) {
+    const page = await requestPage({ before_id: history.nextCursor })
+    const current = state.value
+    if (page !== null && current.status === 'ready') {
       const olderMessages = [...page.messages].reverse()
       state.value = {
         status: 'ready',
-        messages: [...olderMessages, ...history.messages],
+        messages: [...olderMessages, ...current.messages],
         nextCursor: page.next_cursor,
       }
     }
@@ -105,7 +166,7 @@ async function send() {
       return
     }
     if (result.status === 'sent') {
-      state.value = { ...history, messages: [...history.messages, result.message] }
+      mergeMessages([result.message])
       draft.value = ''
     } else {
       sendError.value = result.status
@@ -119,8 +180,16 @@ async function send() {
   }
 }
 
-onMounted(load)
-onUnmounted(() => controller.abort())
+onMounted(() => {
+  events = openConversationEvents(props.conversationId)
+  events?.addEventListener('open', loadNewMessages, { once: true })
+  events?.addEventListener('messages_changed', loadNewMessages)
+  void load()
+})
+onUnmounted(() => {
+  events?.close()
+  controller.abort()
+})
 </script>
 
 <template>
@@ -141,6 +210,7 @@ onUnmounted(() => controller.abort())
         {{ pendingAction === 'loading-older' ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
       </button>
       <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
+      <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
       <ul v-if="state.messages.length">
         <li v-for="message in state.messages" :key="message.id" class="message">
           {{ message.text }}
@@ -160,10 +230,10 @@ onUnmounted(() => controller.abort())
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
         <button
-          v-if="sendError === 'unconfirmed'"
+          v-if="sendError === 'unconfirmed' || newLoadFailed"
           type="button"
-          :disabled="pendingAction !== null"
-          @click="load"
+          :disabled="isLoadingNew"
+          @click="loadNewMessages"
         >
           Обновить историю
         </button>

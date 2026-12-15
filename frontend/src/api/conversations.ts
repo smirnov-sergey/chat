@@ -7,6 +7,7 @@ export type GroupInvitation = components['schemas']['ConversationGroupInvitation
 export type GroupInvitationAnswer =
   components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
 type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
+export type MessageHistoryCursor = { before_id: number } | { after_id: number }
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 type SendMessageResult =
@@ -136,10 +137,10 @@ export async function createGroupConversation(
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,
-  beforeId?: number,
+  cursor?: MessageHistoryCursor,
 ): Promise<ConversationMessagePage | null> {
   const { data, response } = await apiClient.GET('/conversations/{id}/messages', {
-    params: { path: { id: conversationId }, query: { before_id: beforeId } },
+    params: { path: { id: conversationId }, query: cursor },
     signal,
   })
 
@@ -157,6 +158,12 @@ export async function listConversationMessages(
   }
 
   return data
+}
+
+export function openConversationEvents(conversationId: number): EventSource | null {
+  return typeof EventSource === 'undefined'
+    ? null
+    : new EventSource(`/api/conversations/${conversationId}/events`)
 }
 
 export async function sendConversationMessage(

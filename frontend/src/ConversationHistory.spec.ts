@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
+import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import type { ConversationMessage } from './api/conversations'
 
@@ -29,6 +30,73 @@ async function openHistory() {
   await flushPromises()
   return wrapper
 }
+
+function stubEventSource() {
+  const streams: FakeEventSource[] = []
+  class FakeEventSource extends EventTarget {
+    close = vi.fn()
+
+    constructor(readonly url: string) {
+      super()
+      streams.push(this)
+    }
+  }
+
+  vi.stubGlobal('EventSource', FakeEventSource)
+  return streams
+}
+
+test('catches up from the initial history on stream open and follows the next cursor', async () => {
+  const streams = stubEventSource()
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...savedMessage, id: 13, text: 'Первое новое' }],
+      next_cursor: 13,
+    }))
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...savedMessage, id: 14, text: 'Второе новое' }],
+      next_cursor: null,
+    }))
+  const visible = ref(true)
+  const wrapper = mount({
+    setup: () => () => visible.value ? h(ConversationHistory, { conversationId: 8, title: 'Алиса' }) : null,
+  })
+  const stream = streams[0]
+  expect(stream.url).toBe('/api/conversations/8/events')
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '', '?after_id=12', '?after_id=13',
+  ])
+  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+    draft.trim(), 'Первое новое', 'Второе новое',
+  ])
+  visible.value = false
+  await flushPromises()
+  expect(stream.close).toHaveBeenCalledTimes(1)
+})
+
+test('a stream signal reads past the last history cursor without duplicating a sent message', async () => {
+  const streams = stubEventSource()
+  const incoming = { ...savedMessage, id: 13, text: 'Входящее' }
+  const sent = { ...savedMessage, id: 14, text: 'Исходящее' }
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json(sent, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ messages: [incoming, sent], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(sent.text)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  streams[0].dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
+  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+    draft.trim(), 'Входящее', 'Исходящее',
+  ])
+})
 
 test('shows the saved message and clears the draft after the server confirms the send', async () => {
   let confirmSend: (response: Response) => void = () => {
