@@ -3,13 +3,16 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"chat/internal/logger"
 	"chat/internal/model/conversation"
 	"chat/internal/model/notification"
 	"chat/internal/repository"
@@ -80,11 +83,39 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 				)`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.ExecContext(ctx, "INSERT INTO mention_task_delete_guard SELECT id FROM task_queue"); err != nil {
+			var taskID int64
+			if err := db.QueryRowContext(ctx, `
+				INSERT INTO mention_task_delete_guard
+				SELECT id FROM task_queue
+				RETURNING task_id`).Scan(&taskID); err != nil {
 				t.Fatal(err)
 			}
 
-			mentionWorker := worker.NewUserMentionWorker(db, slog.New(slog.DiscardHandler))
+			var output bytes.Buffer
+			mentionWorker := worker.NewUserMentionWorker(db, logger.New(&output))
+			assertLog := func(level slog.Level, logMessage string, attempt int) {
+				t.Helper()
+				var entry struct {
+					Level                 string `json:"level"`
+					Message               string `json:"msg"`
+					TaskID                int64  `json:"task_id"`
+					ConversationMessageID int64  `json:"conversation_message_id"`
+					Attempt               int    `json:"attempt"`
+					Error                 string `json:"error"`
+				}
+				if err := json.Unmarshal(output.Bytes(), &entry); err != nil {
+					t.Fatalf("read worker log %q: %v", output.String(), err)
+				}
+				output.Reset()
+				if entry.Level != level.String() || entry.Message != logMessage ||
+					entry.TaskID != taskID || entry.ConversationMessageID != message.ID || entry.Attempt != attempt {
+					t.Fatalf("worker log = %+v, want %s %q for task %d, message %d, attempt %d",
+						entry, level, logMessage, taskID, message.ID, attempt)
+				}
+				if (entry.Error != "") != (level == slog.LevelWarn) {
+					t.Fatalf("worker log error = %q for level %s", entry.Error, level)
+				}
+			}
 			delays := []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute, 5 * time.Minute}
 			for attempt := 1; attempt <= tt.failures; attempt++ {
 				readyAt := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
@@ -97,6 +128,7 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 				if err != nil || !processed {
 					t.Fatalf("process attempt %d = (%v, %v), want a saved failure", attempt, processed, err)
 				}
+				assertLog(slog.LevelWarn, "user mention task failed", attempt)
 
 				var attempts, notifications int
 				var lastError string
@@ -132,6 +164,7 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 				if processed, err := mentionWorker.ProcessNext(ctx); err != nil || !processed {
 					t.Fatalf("process recovered task = (%v, %v), want success", processed, err)
 				}
+				assertLog(slog.LevelInfo, "user mention task completed", tt.failures+1)
 				items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), recipientID)
 				if len(items) != 1 || items[0].ConversationMessageID == nil ||
 					*items[0].ConversationMessageID != message.ID || !items[0].CreatedAt.Equal(message.CreatedAt) {
@@ -141,6 +174,9 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 
 			if processed, err := mentionWorker.ProcessNext(ctx); err != nil || processed {
 				t.Fatalf("process next task = (%v, %v), want no ready tasks", processed, err)
+			}
+			if output.Len() != 0 {
+				t.Fatalf("worker logged with no ready tasks: %s", output.String())
 			}
 		})
 	}

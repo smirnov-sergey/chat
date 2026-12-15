@@ -79,8 +79,15 @@ func (worker *UserMentionWorker) ProcessNext(ctx context.Context) (bool, error) 
 		return false, fmt.Errorf("commit mention task transaction: %w", err)
 	}
 
+	taskLogger := worker.logger.With(
+		"task_id", task.ID,
+		"conversation_message_id", task.ConversationMessageID,
+		"attempt", task.Attempts+1,
+	)
 	if completionErr != nil {
-		worker.logger.WarnContext(ctx, "user mention task failed", "task_id", task.ID, "attempt", task.Attempts+1, "error", completionErr)
+		taskLogger.WarnContext(ctx, "user mention task failed", "error", completionErr)
+	} else {
+		taskLogger.InfoContext(ctx, "user mention task completed")
 	}
 
 	return true, nil
