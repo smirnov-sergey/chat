@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import ConversationHistory from './ConversationHistory.vue'
 import {
   createDirectConversation,
   listConversations,
@@ -13,6 +14,14 @@ type ListState =
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
+const selectedConversationId = ref<number | null>(null)
+const selectedConversation = computed(() => {
+  if (state.value.status === 'ready') {
+    return state.value.conversations.find(
+      (conversation) => conversation.id === selectedConversationId.value,
+    )
+  }
+})
 const recipientUsername = ref('')
 const isStartingDialog = ref(false)
 const dialogFeedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
@@ -89,7 +98,13 @@ onUnmounted(() => controller.abort())
     <template v-else-if="state.status === 'ready'">
       <ul v-if="state.conversations.length">
         <li v-for="conversation in state.conversations" :key="conversation.id">
-          {{ conversation.title }}
+          <button
+            type="button"
+            :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
+            @click="selectedConversationId = conversation.id"
+          >
+            {{ conversation.title }}
+          </button>
         </li>
       </ul>
       <p v-else role="status">У вас пока нет переписок.</p>
@@ -109,4 +124,11 @@ onUnmounted(() => controller.abort())
       <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
     </form>
   </section>
+  <ConversationHistory
+    v-if="selectedConversation"
+    :key="selectedConversation.id"
+    :conversation-id="selectedConversation.id"
+    :title="selectedConversation.title"
+    @session-expired="emit('session-expired')"
+  />
 </template>

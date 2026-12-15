@@ -2,6 +2,8 @@ import { apiClient } from './client'
 import type { components } from './schema'
 
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
+export type ConversationMessage = components['schemas']['ConversationMessageResponse']
+type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 
@@ -43,4 +45,26 @@ export async function createDirectConversation(
   }
 
   return 'ready'
+}
+
+export async function listConversationMessages(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<ConversationMessagePage | null> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/messages', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok) {
+    throw new Error(`Conversation history request failed with HTTP ${response.status}`)
+  }
+  if (!Array.isArray(data?.messages)) {
+    throw new Error('Unexpected conversation history response')
+  }
+
+  return data
 }
