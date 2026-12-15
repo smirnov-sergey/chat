@@ -85,6 +85,90 @@ jobs:
       - name: Run govulncheck
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'
 
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      COMPOSE_PROJECT_NAME: chat-ci-frontend
+      CHAT_DEV_HTTP_PORT: "18080"
+      POSTGRES_PORT: "15432"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version-file: frontend/.node-version
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Audit frontend production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Check generated API types
+        run: npm run api:check
+
+      - name: Run frontend component tests
+        run: npm test
+
+      - name: Check types and build frontend
+        run: npm run build
+
+      - name: Install Chromium
+        run: npm exec -- playwright install --with-deps chromium
+
+      - name: Start backend for browser tests
+        working-directory: .
+        run: |
+          cat > .env <<'EOF'
+          SESSION_COOKIE_SECURE=false
+          POSTGRES_DB=chat
+          POSTGRES_USER=chat
+          POSTGRES_PASSWORD=chat_ci_password
+          POSTGRES_SSLMODE=disable
+          EOF
+          docker compose -f docker/docker-compose.dev.yml up -d --build --wait
+          docker compose -f docker/docker-compose.dev.yml exec -T app go run ./cmd/migrate up
+
+      - name: Run browser tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright results
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: playwright-results
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Show browser test backend logs
+        if: failure()
+        working-directory: .
+        run: |
+          if [ -f .env ]; then
+            docker compose -f docker/docker-compose.dev.yml logs postgres app
+          fi
+
+      - name: Remove browser test containers and volumes
+        if: always()
+        working-directory: .
+        run: |
+          if [ -f .env ]; then
+            docker compose -f docker/docker-compose.dev.yml down --volumes
+          fi
+
   production:
     name: Production Compose
     runs-on: ubuntu-24.04
