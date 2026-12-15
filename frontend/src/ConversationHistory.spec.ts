@@ -1,0 +1,95 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, expect, test, vi } from 'vitest'
+import ConversationHistory from './ConversationHistory.vue'
+import type { ConversationMessage } from './api/conversations'
+
+enableAutoUnmount(afterEach)
+afterEach(() => vi.unstubAllGlobals())
+
+const draft = ' Привет!\nКак дела? '
+const savedMessage = {
+  id: 12,
+  conversation_id: 8,
+  sender_user_id: 1,
+  kind: 'sent',
+  text: draft,
+  created_at: '2026-12-15T10:00:00Z',
+} satisfies ConversationMessage
+
+function stubFetch() {
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+async function openHistory() {
+  const wrapper = mount(ConversationHistory, { props: { conversationId: 8, title: 'Алиса' } })
+  await flushPromises()
+  return wrapper
+}
+
+test('shows the saved message and clears the draft after the server confirms the send', async () => {
+  let confirmSend: (response: Response) => void = () => {
+    throw new Error('Send response is not pending')
+  }
+  const pendingResponse = new Promise<Response>((resolve) => {
+    confirmSend = resolve
+  })
+  const fetchMock = stubFetch().mockReturnValueOnce(pendingResponse)
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+
+  await wrapper.get('form').trigger('submit')
+  await wrapper.get('form').trigger('submit')
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.url).toBe(`${window.location.origin}/api/conversations/8/messages`)
+  expect(request.method).toBe('POST')
+  expect(await request.json()).toEqual({ text: draft })
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.find('li').exists()).toBe(false)
+
+  confirmSend(Response.json(savedMessage, { status: 201 }))
+  await flushPromises()
+
+  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('textarea').element.value).toBe('')
+})
+
+test('can refresh history without losing the draft when the send response is lost', async () => {
+  const fetchMock = stubFetch()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  await wrapper.get('button[type="button"]').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET'])
+  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+})
+
+test.each([
+  { status: 400, message: 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.' },
+  { status: 404, message: 'Переписка недоступна.' },
+])('keeps the draft and displays an error on HTTP $status', async ({ status, message }) => {
+  stubFetch().mockResolvedValueOnce(new Response(null, { status }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+})

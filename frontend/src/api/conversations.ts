@@ -6,6 +6,9 @@ export type ConversationMessage = components['schemas']['ConversationMessageResp
 type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
+type SendMessageResult =
+  | { status: 'sent'; message: ConversationMessage }
+  | { status: 'session-expired' | 'invalid-message' | 'unavailable' }
 
 export async function listConversations(signal: AbortSignal): Promise<ConversationSummary[] | null> {
   const { data, response } = await apiClient.GET('/conversations', { signal })
@@ -67,4 +70,31 @@ export async function listConversationMessages(
   }
 
   return data
+}
+
+export async function sendConversationMessage(
+  conversationId: number,
+  text: string,
+  signal: AbortSignal,
+): Promise<SendMessageResult> {
+  const { data, response } = await apiClient.POST('/conversations/{id}/messages', {
+    params: { path: { id: conversationId } },
+    body: { text },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return { status: 'session-expired' }
+  }
+  if (response.status === 400 || response.status === 413) {
+    return { status: 'invalid-message' }
+  }
+  if (response.status === 404) {
+    return { status: 'unavailable' }
+  }
+  if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId) {
+    throw new Error(`Unexpected message response (HTTP ${response.status})`)
+  }
+
+  return { status: 'sent', message: data }
 }
