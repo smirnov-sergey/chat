@@ -15,15 +15,20 @@ async function submitLogin() {
 }
 
 test('submits the credentials and emits the username returned by the server', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(Response.json({ username: 'alice' }))
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+  fetchMock.mockResolvedValue(Response.json({ username: 'alice' }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitLogin()
 
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: ' Alice ', password: ' sample password ' }),
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const request = fetchMock.mock.calls[0][0]
+  expect(request.url).toBe(`${window.location.origin}/api/auth/login`)
+  expect(request.method).toBe('POST')
+  expect(request.headers.get('Content-Type')).toBe('application/json')
+  expect(await request.json()).toEqual({
+    username: ' Alice ',
+    password: ' sample password ',
   })
   expect(wrapper.emitted('signed-in')).toEqual([['alice']])
 })

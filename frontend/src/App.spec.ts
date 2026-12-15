@@ -9,7 +9,8 @@ function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
 } = {}) {
-  const fetchMock = vi.fn(async (path: string) => {
+  const fetchMock = vi.fn(async (request: Request) => {
+    const path = new URL(request.url).pathname
     if (path === '/api/health') {
       return health
     }
@@ -29,7 +30,9 @@ test('shows the Chat heading and reports the server status after loading', async
 
   expect(wrapper.get('main h1').text()).toBe('Chat')
   expect(wrapper.text()).toContain('Проверяем ответ сервера…')
-  expect(fetchMock).toHaveBeenCalledWith('/api/health')
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/health` }),
+  )
 
   await flushPromises()
 
@@ -54,7 +57,9 @@ test('restores a signed-in user from the current profile', async () => {
 
   expect(wrapper.text()).toContain('Проверяем сессию…')
   expect(wrapper.find('form').exists()).toBe(false)
-  expect(fetchMock).toHaveBeenCalledWith('/api/users/me')
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/users/me` }),
+  )
 
   await flushPromises()
 

@@ -15,6 +15,7 @@
     "api:check": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts --check"
   },
   "dependencies": {
+    "openapi-fetch": "0.17.0",
     "vue": "3.5.43"
   },
   "devDependencies": {
