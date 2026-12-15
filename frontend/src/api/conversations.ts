@@ -63,6 +63,28 @@ export async function createPersonalConversation(signal: AbortSignal): Promise<n
   return data.id
 }
 
+export async function createGroupConversation(
+  body: components['schemas']['ConversationGroupRequest'],
+  signal: AbortSignal,
+): Promise<number | null | 'invalid-group' | 'invitee-not-found'> {
+  const { data, response } = await apiClient.POST('/conversations/group', { body, signal })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (response.status === 400 || response.status === 413) {
+    return 'invalid-group'
+  }
+  if (response.status === 404) {
+    return 'invitee-not-found'
+  }
+  if (response.status !== 201 || data?.type !== 'group' || typeof data.id !== 'number') {
+    throw new Error(`Unexpected group conversation response (HTTP ${response.status})`)
+  }
+
+  return data.id
+}
+
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import {
   createDirectConversation,
+  createGroupConversation,
   createPersonalConversation,
   listConversations,
   type ConversationSummary,
@@ -24,13 +25,25 @@ const selectedConversation = computed(() => {
   }
 })
 const recipientUsername = ref('')
-const pendingAction = ref<'direct' | 'favorites' | null>(null)
+const pendingAction = ref<'direct' | 'favorites' | 'group' | null>(null)
 const dialogFeedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
 const favoritesOpenFailed = ref(false)
+const groupName = ref('')
+const groupInvitees = ref('')
+const groupError = ref<
+  'invitee-count' | 'invalid-group' | 'invitee-not-found' | 'unconfirmed' | null
+>(null)
 
 const directErrors = {
   'invalid-recipient': 'Проверьте имя пользователя. Диалог с собой недоступен.',
   'not-found': 'Диалог недоступен. Проверьте имя пользователя собеседника.',
+}
+
+const groupErrors = {
+  'invitee-count': 'Укажите от 1 до 49 приглашённых пользователей.',
+  'invalid-group': 'Проверьте название и имена пользователей. Укажите каждого приглашённого один раз.',
+  'invitee-not-found': 'Один или несколько приглашённых пользователей не найдены.',
+  unconfirmed: 'Не удалось подтвердить создание группы. Перед повтором обновите список переписок.',
 }
 
 async function load() {
@@ -85,28 +98,57 @@ async function startDialog() {
   }
 }
 
-async function openFavorites() {
+async function openNewConversation(action: 'favorites' | 'group') {
   if (pendingAction.value !== null || state.value.status !== 'ready') {
     return
   }
 
-  pendingAction.value = 'favorites'
-  favoritesOpenFailed.value = false
+  const usernames =
+    action === 'group'
+      ? groupInvitees.value.split(/[,\n]/).map((username) => username.trim()).filter(Boolean)
+      : []
+  if (action === 'group' && (usernames.length === 0 || usernames.length > 49)) {
+    groupError.value = 'invitee-count'
+    return
+  }
+
+  pendingAction.value = action
+  if (action === 'favorites') {
+    favoritesOpenFailed.value = false
+  } else {
+    groupError.value = null
+  }
+
   try {
-    const conversationId = await createPersonalConversation(controller.signal)
+    const result =
+      action === 'favorites'
+        ? await createPersonalConversation(controller.signal)
+        : await createGroupConversation({ name: groupName.value, usernames }, controller.signal)
     if (controller.signal.aborted) {
       return
     }
-    if (conversationId === null) {
+    if (result === null) {
       emit('session-expired')
       return
     }
+    if (typeof result === 'string') {
+      groupError.value = result
+      return
+    }
 
-    selectedConversationId.value = conversationId
+    if (action === 'group') {
+      groupName.value = ''
+      groupInvitees.value = ''
+    }
+    selectedConversationId.value = result
     await load()
   } catch {
     if (!controller.signal.aborted) {
-      favoritesOpenFailed.value = true
+      if (action === 'favorites') {
+        favoritesOpenFailed.value = true
+      } else {
+        groupError.value = 'unconfirmed'
+      }
     }
   } finally {
     pendingAction.value = null
@@ -131,7 +173,7 @@ onUnmounted(() => controller.abort())
           <button
             type="button"
             :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
-            :disabled="pendingAction === 'favorites'"
+            :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
             @click="selectedConversationId = conversation.id"
           >
             {{ conversation.title }}
@@ -140,7 +182,11 @@ onUnmounted(() => controller.abort())
       </ul>
       <p v-else role="status">У вас пока нет переписок.</p>
       <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
-        <button type="button" :disabled="pendingAction !== null" @click="openFavorites">
+        <button
+          type="button"
+          :disabled="pendingAction !== null"
+          @click="openNewConversation('favorites')"
+        >
           {{ pendingAction === 'favorites' ? 'Открываем «Избранное»…' : 'Открыть «Избранное»' }}
         </button>
         <p v-if="favoritesOpenFailed" role="alert">
@@ -148,7 +194,7 @@ onUnmounted(() => controller.abort())
         </p>
       </template>
     </template>
-    <form @submit.prevent="startDialog">
+    <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
       <label for="recipient-username">Имя пользователя собеседника</label>
       <input
         id="recipient-username"
@@ -161,6 +207,32 @@ onUnmounted(() => controller.abort())
         {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
       </button>
       <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
+    </form>
+    <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
+      <h3 id="create-group-title">Новая группа</h3>
+      <label for="group-name">Название группы</label>
+      <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
+      <label for="group-invitees">Имена пользователей для приглашения</label>
+      <textarea
+        id="group-invitees"
+        v-model="groupInvitees"
+        aria-describedby="group-invitees-hint"
+        :disabled="pendingAction === 'group'"
+        required
+      ></textarea>
+      <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
+      <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+        {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
+      </button>
+      <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
+      <button
+        v-if="groupError === 'unconfirmed' && state.status === 'ready'"
+        type="button"
+        :disabled="pendingAction !== null"
+        @click="load"
+      >
+        Обновить список переписок
+      </button>
     </form>
   </section>
   <ConversationHistory

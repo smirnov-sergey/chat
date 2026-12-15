@@ -80,7 +80,7 @@ async function submitDirectDialog() {
   const wrapper = mount(ConversationList)
   await flushPromises()
   await wrapper.get('input[name="recipient_username"]').setValue(' Alice ')
-  await wrapper.get('form').trigger('submit')
+  await wrapper.get('form[aria-label="Начать прямой диалог"]').trigger('submit')
   await flushPromises()
   return wrapper
 }
@@ -120,8 +120,9 @@ test.each([
 
   const wrapper = await submitDirectDialog()
 
-  expect(wrapper.get('form [role="alert"]').text()).toBe(message)
-  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  const form = wrapper.get('form[aria-label="Начать прямой диалог"]')
+  expect(form.get('[role="alert"]').text()).toBe(message)
+  expect(form.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
@@ -201,6 +202,93 @@ test('allows retrying when favorites cannot be opened', async () => {
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось открыть «Избранное». Попробуйте ещё раз.')
   expect(wrapper.get('button[type="button"]').attributes('disabled')).toBeUndefined()
+})
+
+const groupConversation = {
+  ...favoritesConversation,
+  id: 9,
+  type: 'group',
+  title: 'Команда',
+} satisfies ConversationSummary
+
+async function fillGroupForm(invitees: string) {
+  const wrapper = mount(ConversationList)
+  await flushPromises()
+  const form = wrapper.get('form[aria-labelledby="create-group-title"]')
+  await form.get('input').setValue(' Команда ')
+  await form.get('textarea').setValue(invitees)
+  return { wrapper, form }
+}
+
+test('creates a group with invitations and opens its history after refreshing the list', async () => {
+  let confirmCreation: (response: Response) => void = () => {
+    throw new Error('Group creation response is not pending')
+  }
+  const pendingResponse = new Promise<Response>((resolve) => {
+    confirmCreation = resolve
+  })
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockReturnValueOnce(pendingResponse)
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const { wrapper, form } = await fillGroupForm(' alice, bob\n carol ')
+  await form.trigger('submit')
+  await form.trigger('submit')
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.url).toBe(`${window.location.origin}/api/conversations/group`)
+  expect(request.method).toBe('POST')
+  expect(await request.json()).toEqual({ name: ' Команда ', usernames: ['alice', 'bob', 'carol'] })
+
+  const { id, type, created_at, title } = groupConversation
+  confirmCreation(
+    Response.json({ id, type, created_at, name: title, owner_user_id: 1 }, { status: 201 }),
+  )
+  await flushPromises()
+
+  expect(wrapper.get('li button').text()).toBe('Команда')
+  expect(wrapper.get('li button').attributes('aria-current')).toBe('true')
+  expect(wrapper.getComponent(ConversationHistory).get('h2').text()).toBe('Команда')
+  expect(form.get('textarea').element.value).toBe('')
+})
+
+test('requires at least one invitee before sending a group creation request', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([]))
+  vi.stubGlobal('fetch', fetchMock)
+  const { form } = await fillGroupForm(' , \n ')
+
+  await form.trigger('submit')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(form.get('[role="alert"]').text()).toBe('Укажите от 1 до 49 приглашённых пользователей.')
+})
+
+test.each([
+  {
+    status: 400,
+    message: 'Проверьте название и имена пользователей. Укажите каждого приглашённого один раз.',
+  },
+  { status: 404, message: 'Один или несколько приглашённых пользователей не найдены.' },
+])('keeps the group form after HTTP $status', async ({ status, message }) => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status }))
+  vi.stubGlobal('fetch', fetchMock)
+  const { form } = await fillGroupForm('alice')
+
+  await form.trigger('submit')
+  await flushPromises()
+
+  expect(form.get('[role="alert"]').text()).toBe(message)
+  expect(form.get('input').element.value).toBe(' Команда ')
+  expect(form.get('textarea').element.value).toBe('alice')
 })
 
 function message(id: number, conversationId: number, text: string): ConversationMessage {
