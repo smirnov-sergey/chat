@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import LoginForm from './LoginForm.vue'
+import AuthForm from './AuthForm.vue'
 import { getCurrentUsername, logout } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -66,7 +66,7 @@ async function signOut() {
     <h1>Chat</h1>
     <p role="status">{{ statusText[status] }}</p>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
-    <LoginForm v-else-if="session.status === 'guest'" @signed-in="showSignedInUser" />
+    <AuthForm v-else-if="session.status === 'guest'" @signed-in="showSignedInUser" />
     <div v-else-if="session.status === 'signed-in'">
       <p role="status">Вы вошли как {{ session.username }}</p>
       <button type="button" :disabled="isLoggingOut" @click="signOut">
