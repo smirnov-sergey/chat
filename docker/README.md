@@ -140,9 +140,22 @@ Compose собирает образ `chat:local` с сервером и мигр
 отключён флаг `Secure`. PostgreSQL доступен контейнерам по `postgres:5432`.
 У проекта `chat` отдельные от `chat-dev` тома для базы и фото.
 
+Docker хранит логи `app`, `migrate` и `postgres` через драйвер `local`.
+Лимит на контейнер — пять файлов по 10 МБ. При ротации Docker удаляет
+самый старый файл. Настройки применяются при создании контейнера.
+
 ```powershell
+docker compose -f docker/docker-compose.yml up -d
+docker inspect --format '{{json .HostConfig.LogConfig}}' (docker compose -f docker/docker-compose.yml ps -aq)
 docker compose -f docker/docker-compose.yml logs postgres migrate app
-docker compose -f docker/docker-compose.yml down
 ```
 
-`down` сохраняет тома с данными.
+В выводе `inspect` для каждого контейнера ожидается драйвер `local`
+с параметрами `max-size=10m` и `max-file=5`. Сервер и миграции пишут
+JSON-логи.
+
+Остановка с сохранением томов:
+
+```powershell
+docker compose -f docker/docker-compose.yml down
+```
