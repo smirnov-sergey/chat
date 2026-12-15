@@ -16,6 +16,8 @@ type ListState =
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
+let activeListRequest: AbortController | undefined
+const refreshFailed = ref(false)
 const selectedConversationId = ref<number | null>(null)
 const selectedConversation = computed(() => {
   if (state.value.status === 'ready') {
@@ -47,10 +49,17 @@ const groupErrors = {
 }
 
 async function load() {
-  state.value = { status: 'loading' }
+  activeListRequest?.abort()
+  const request = new AbortController()
+  activeListRequest = request
+  refreshFailed.value = false
+  if (state.value.status !== 'ready') {
+    state.value = { status: 'loading' }
+  }
+
   try {
-    const conversations = await listConversations(controller.signal)
-    if (controller.signal.aborted) {
+    const conversations = await listConversations(request.signal)
+    if (request.signal.aborted) {
       return
     }
     if (conversations === null) {
@@ -59,7 +68,12 @@ async function load() {
     }
     state.value = { status: 'ready', conversations }
   } catch {
-    if (!controller.signal.aborted) {
+    if (request.signal.aborted) {
+      return
+    }
+    if (state.value.status === 'ready') {
+      refreshFailed.value = true
+    } else {
       state.value = { status: 'error' }
     }
   }
@@ -156,7 +170,11 @@ async function openNewConversation(action: 'favorites' | 'group') {
 }
 
 onMounted(load)
-onUnmounted(() => controller.abort())
+onUnmounted(() => {
+  controller.abort()
+  activeListRequest?.abort()
+})
+defineExpose({ refresh: load })
 </script>
 
 <template>
@@ -168,6 +186,10 @@ onUnmounted(() => controller.abort())
       <button type="button" @click="load">Повторить</button>
     </div>
     <template v-else-if="state.status === 'ready'">
+      <div v-if="refreshFailed">
+        <p role="alert">Не удалось обновить переписки.</p>
+        <button type="button" @click="load">Повторить</button>
+      </div>
       <ul v-if="state.conversations.length">
         <li v-for="conversation in state.conversations" :key="conversation.id">
           <button

@@ -2,6 +2,9 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import App from './App.vue'
 import AuthForm from './AuthForm.vue'
+import ConversationHistory from './ConversationHistory.vue'
+import ConversationList from './ConversationList.vue'
+import GroupInvitations from './GroupInvitations.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -10,9 +13,11 @@ function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
   conversations = Response.json([]),
+  conversationsAfterAcceptance = Response.json([]),
   invitations = Response.json([]),
   logout = new Response(null, { status: 204 }),
 } = {}) {
+  let invitationAccepted = false
   const fetchMock = vi.fn(async (request: Request) => {
     const path = new URL(request.url).pathname
     if (path === '/api/health') {
@@ -22,10 +27,17 @@ function stubFetch({
       return profile
     }
     if (path === '/api/conversations') {
-      return conversations
+      return invitationAccepted ? conversationsAfterAcceptance : conversations
+    }
+    if (path === '/api/conversations/8/messages') {
+      return Response.json({ messages: [], next_cursor: null })
     }
     if (path === '/api/conversations/invitations') {
       return invitations
+    }
+    if (path === '/api/conversations/invitations/3' && request.method === 'PATCH') {
+      invitationAccepted = true
+      return new Response(null, { status: 204 })
     }
     if (path === '/api/auth/logout') {
       return logout
@@ -110,6 +122,39 @@ test('returns to login if the session expires while loading group invitations', 
   await flushPromises()
 
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
+})
+
+test('refreshes conversations after accepting a group invitation and keeps the open draft', async () => {
+  const direct = {
+    id: 8,
+    type: 'direct',
+    title: 'Алиса',
+    created_at: '2026-12-14T10:00:00Z',
+    last_message: null,
+    has_unread: false,
+  }
+  const group = { ...direct, id: 3, type: 'group', title: 'Команда' }
+  stubFetch({
+    profile: Response.json({ username: 'boris' }),
+    conversations: Response.json([direct]),
+    conversationsAfterAcceptance: Response.json([group, direct]),
+    invitations: Response.json([
+      { conversation_id: 3, group_name: 'Команда', created_at: '2026-12-15T10:00:00Z' },
+    ]),
+  })
+
+  const wrapper = mount(App)
+  await flushPromises()
+  const list = wrapper.getComponent(ConversationList)
+  await list.get('li button').trigger('click')
+  await flushPromises()
+  await wrapper.getComponent(ConversationHistory).get('textarea').setValue('Черновик')
+
+  await wrapper.getComponent(GroupInvitations).get('li button').trigger('click')
+  await flushPromises()
+
+  expect(list.findAll('li button').map((button) => button.text())).toEqual(['Команда', 'Алиса'])
+  expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
 })
 
 test('reports a profile request failure while the session state is unknown', async () => {

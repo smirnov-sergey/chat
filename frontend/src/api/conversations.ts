@@ -4,6 +4,8 @@ import type { components } from './schema'
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
 export type GroupInvitation = components['schemas']['ConversationGroupInvitationResponse']
+export type GroupInvitationAnswer =
+  components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
 type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
@@ -42,6 +44,33 @@ export async function listPendingGroupInvitations(
   }
 
   return data
+}
+
+export async function respondToGroupInvitation(
+  conversationId: number,
+  answer: GroupInvitationAnswer,
+  signal: AbortSignal,
+): Promise<'saved' | 'session-expired' | 'not-found' | 'conflict'> {
+  const { response } = await apiClient.PATCH('/conversations/invitations/{id}', {
+    params: { path: { id: conversationId } },
+    body: { status: answer },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status === 409) {
+    return 'conflict'
+  }
+  if (response.status !== 204) {
+    throw new Error(`Group invitation response failed with HTTP ${response.status}`)
+  }
+
+  return 'saved'
 }
 
 export async function createDirectConversation(

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, useTemplateRef } from 'vue'
 import AuthForm from './AuthForm.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
@@ -11,6 +11,7 @@ type SessionState =
   | { status: 'signed-in'; username: string }
 
 const session = ref<SessionState>({ status: 'loading' })
+const conversationList = useTemplateRef('conversationList')
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
 const status = ref<'loading' | 'ok' | 'error'>('loading')
@@ -83,8 +84,8 @@ async function signOut() {
         {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
       </button>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
-      <GroupInvitations @session-expired="showLoginForm" />
-      <ConversationList @session-expired="showLoginForm" />
+      <GroupInvitations @accepted="conversationList?.refresh()" @session-expired="showLoginForm" />
+      <ConversationList ref="conversationList" @session-expired="showLoginForm" />
     </div>
     <p v-else role="alert">Не удалось проверить сессию. Обновите страницу.</p>
   </main>
