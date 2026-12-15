@@ -35,6 +35,13 @@ export async function getCurrentUsername(): Promise<string | null> {
   return readUsername(data)
 }
 
+export async function logout(): Promise<void> {
+  const { response } = await apiClient.POST('/auth/logout')
+  if (response.status !== 204) {
+    throw new Error(`Logout request failed with HTTP ${response.status}`)
+  }
+}
+
 function readUsername(profile: components['schemas']['UserResponse'] | undefined): string {
   if (typeof profile?.username !== 'string') {
     throw new Error('Unexpected user profile response')

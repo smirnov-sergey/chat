@@ -8,6 +8,7 @@ afterEach(() => vi.unstubAllGlobals())
 function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
+  logout = new Response(null, { status: 204 }),
 } = {}) {
   const fetchMock = vi.fn(async (request: Request) => {
     const path = new URL(request.url).pathname
@@ -16,6 +17,9 @@ function stubFetch({
     }
     if (path === '/api/users/me') {
       return profile
+    }
+    if (path === '/api/auth/logout') {
+      return logout
     }
     throw new Error(`Unexpected request: ${path}`)
   })
@@ -84,4 +88,36 @@ test('reports a profile request failure while the session state is unknown', asy
 
   expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось проверить сессию')
   expect(wrapper.find('form').exists()).toBe(false)
+})
+
+test('shows the login form after the server confirms logout', async () => {
+  const fetchMock = stubFetch({ profile: Response.json({ username: 'alice' }) })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  const logoutButton = wrapper.get('button')
+  expect(logoutButton.text()).toBe('Выйти')
+  await logoutButton.trigger('click')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    expect.objectContaining({ method: 'POST', url: `${window.location.origin}/api/auth/logout` }),
+  )
+  expect(wrapper.get('form button').text()).toBe('Войти')
+})
+
+test('keeps the signed-in state and allows retry when logout fails', async () => {
+  stubFetch({
+    profile: Response.json({ username: 'alice' }),
+    logout: new Response(null, { status: 500 }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  await wrapper.get('button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('Вы вошли как alice')
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось выйти. Попробуйте ещё раз.')
+  expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
 })
