@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import LoginForm from './LoginForm.vue'
 import { getHealth } from './api/health'
 
 const status = ref<'loading' | 'ok' | 'error'>('loading')
@@ -22,5 +23,6 @@ onMounted(async () => {
   <main>
     <h1>Chat</h1>
     <p role="status">{{ statusText[status] }}</p>
+    <LoginForm />
   </main>
 </template>
