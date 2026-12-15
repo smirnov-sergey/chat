@@ -53,9 +53,10 @@ export async function createDirectConversation(
 export async function listConversationMessages(
   conversationId: number,
   signal: AbortSignal,
+  beforeId?: number,
 ): Promise<ConversationMessagePage | null> {
   const { data, response } = await apiClient.GET('/conversations/{id}/messages', {
-    params: { path: { id: conversationId } },
+    params: { path: { id: conversationId }, query: { before_id: beforeId } },
     signal,
   })
 
@@ -65,7 +66,10 @@ export async function listConversationMessages(
   if (!response.ok) {
     throw new Error(`Conversation history request failed with HTTP ${response.status}`)
   }
-  if (!Array.isArray(data?.messages)) {
+  if (
+    !Array.isArray(data?.messages) ||
+    (data.next_cursor !== null && (!Number.isInteger(data.next_cursor) || data.next_cursor <= 0))
+  ) {
     throw new Error('Unexpected conversation history response')
   }
 

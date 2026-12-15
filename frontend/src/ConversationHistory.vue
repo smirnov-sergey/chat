@@ -8,14 +8,15 @@ import {
 
 type HistoryState =
   | { status: 'loading' | 'error' }
-  | { status: 'ready'; messages: ConversationMessage[] }
+  | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
 const props = defineProps<{ conversationId: number; title: string }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<HistoryState>({ status: 'loading' })
 const controller = new AbortController()
 const draft = ref('')
-const isSending = ref(false)
+const pendingAction = ref<'sending' | 'loading-older' | null>(null)
+const olderLoadFailed = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
 
 const sendErrors = {
@@ -24,19 +25,34 @@ const sendErrors = {
   unconfirmed: 'Не удалось подтвердить отправку. Перед повтором обновите историю.',
 }
 
-async function load() {
-  state.value = { status: 'loading' }
-  try {
-    const page = await listConversationMessages(props.conversationId, controller.signal)
-    if (controller.signal.aborted) {
-      return
-    }
-    if (page === null) {
-      emit('session-expired')
-      return
-    }
+async function requestPage(beforeId?: number) {
+  const page = await listConversationMessages(props.conversationId, controller.signal, beforeId)
+  if (controller.signal.aborted) {
+    return null
+  }
+  if (page === null) {
+    emit('session-expired')
+  }
 
-    state.value = { status: 'ready', messages: [...page.messages].reverse() }
+  return page
+}
+
+async function load() {
+  if (pendingAction.value !== null) {
+    return
+  }
+
+  state.value = { status: 'loading' }
+  olderLoadFailed.value = false
+  try {
+    const page = await requestPage()
+    if (page !== null) {
+      state.value = {
+        status: 'ready',
+        messages: [...page.messages].reverse(),
+        nextCursor: page.next_cursor,
+      }
+    }
   } catch {
     if (!controller.signal.aborted) {
       state.value = { status: 'error' }
@@ -44,13 +60,40 @@ async function load() {
   }
 }
 
-async function send() {
+async function loadOlder() {
   const history = state.value
-  if (history.status !== 'ready' || draft.value === '' || isSending.value) {
+  if (history.status !== 'ready' || history.nextCursor === null || pendingAction.value !== null) {
     return
   }
 
-  isSending.value = true
+  pendingAction.value = 'loading-older'
+  olderLoadFailed.value = false
+  try {
+    const page = await requestPage(history.nextCursor)
+    if (page !== null) {
+      const olderMessages = [...page.messages].reverse()
+      state.value = {
+        status: 'ready',
+        messages: [...olderMessages, ...history.messages],
+        nextCursor: page.next_cursor,
+      }
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      olderLoadFailed.value = true
+    }
+  } finally {
+    pendingAction.value = null
+  }
+}
+
+async function send() {
+  const history = state.value
+  if (history.status !== 'ready' || draft.value === '' || pendingAction.value !== null) {
+    return
+  }
+
+  pendingAction.value = 'sending'
   sendError.value = null
   try {
     const result = await sendConversationMessage(props.conversationId, draft.value, controller.signal)
@@ -62,7 +105,7 @@ async function send() {
       return
     }
     if (result.status === 'sent') {
-      state.value = { status: 'ready', messages: [...history.messages, result.message] }
+      state.value = { ...history, messages: [...history.messages, result.message] }
       draft.value = ''
     } else {
       sendError.value = result.status
@@ -72,7 +115,7 @@ async function send() {
       sendError.value = 'unconfirmed'
     }
   } finally {
-    isSending.value = false
+    pendingAction.value = null
   }
 }
 
@@ -89,6 +132,15 @@ onUnmounted(() => controller.abort())
       <button type="button" @click="load">Повторить</button>
     </div>
     <template v-else-if="state.status === 'ready'">
+      <button
+        v-if="state.nextCursor !== null"
+        type="button"
+        :disabled="pendingAction !== null"
+        @click="loadOlder"
+      >
+        {{ pendingAction === 'loading-older' ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
+      </button>
+      <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
       <ul v-if="state.messages.length">
         <li v-for="message in state.messages" :key="message.id" class="message">
           {{ message.text }}
@@ -97,12 +149,22 @@ onUnmounted(() => controller.abort())
       <p v-else role="status">В этой переписке пока нет сообщений.</p>
       <form @submit.prevent="send">
         <label for="message-draft">Сообщение</label>
-        <textarea id="message-draft" v-model="draft" :disabled="isSending" required></textarea>
-        <button type="submit" :disabled="isSending || draft === ''">
-          {{ isSending ? 'Отправляем…' : 'Отправить' }}
+        <textarea
+          id="message-draft"
+          v-model="draft"
+          :disabled="pendingAction === 'sending'"
+          required
+        ></textarea>
+        <button type="submit" :disabled="pendingAction !== null || draft === ''">
+          {{ pendingAction === 'sending' ? 'Отправляем…' : 'Отправить' }}
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
-        <button v-if="sendError === 'unconfirmed'" type="button" @click="load">
+        <button
+          v-if="sendError === 'unconfirmed'"
+          type="button"
+          :disabled="pendingAction !== null"
+          @click="load"
+        >
           Обновить историю
         </button>
       </form>

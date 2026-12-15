@@ -16,10 +16,10 @@ const savedMessage = {
   created_at: '2026-12-15T10:00:00Z',
 } satisfies ConversationMessage
 
-function stubFetch() {
+function stubFetch(messages: ConversationMessage[] = [], nextCursor: number | null = null) {
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages, next_cursor: nextCursor }))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -92,4 +92,62 @@ test.each([
 
   expect(wrapper.get('[role="alert"]').text()).toBe(message)
   expect(wrapper.get('textarea').element.value).toBe(draft)
+})
+
+test('prepends older messages using each returned cursor until the history ends', async () => {
+  const fetchMock = stubFetch([{ ...savedMessage, text: 'Четвёртое' }], 12)
+    .mockResolvedValueOnce(Response.json({
+      messages: [
+        { ...savedMessage, id: 11, text: 'Третье' },
+        { ...savedMessage, id: 10, text: 'Второе' },
+      ],
+      next_cursor: 10,
+    }))
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...savedMessage, id: 9, text: 'Первое' }],
+      next_cursor: null,
+    }))
+  const wrapper = await openHistory()
+
+  for (let page = 0; page < 2; page++) {
+    await wrapper.get('button[type="button"]').trigger('click')
+    await flushPromises()
+  }
+
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '',
+    '?before_id=12',
+    '?before_id=10',
+  ])
+  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+    'Первое',
+    'Второе',
+    'Третье',
+    'Четвёртое',
+  ])
+  expect(wrapper.find('button[type="button"]').exists()).toBe(false)
+})
+
+test('keeps visible messages and retries the same cursor after an older page fails', async () => {
+  const fetchMock = stubFetch([savedMessage], savedMessage.id)
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  const wrapper = await openHistory()
+
+  await wrapper.get('button[type="button"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить более ранние сообщения.')
+  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+
+  await wrapper.get('button[type="button"]').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '',
+    '?before_id=12',
+    '?before_id=12',
+  ])
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
 })
