@@ -1,0 +1,53 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { listConversations, type ConversationSummary } from './api/conversations'
+
+type ListState =
+  | { status: 'loading' | 'error' }
+  | { status: 'ready'; conversations: ConversationSummary[] }
+
+const emit = defineEmits<{ 'session-expired': [] }>()
+const state = ref<ListState>({ status: 'loading' })
+const controller = new AbortController()
+
+async function load() {
+  state.value = { status: 'loading' }
+  try {
+    const conversations = await listConversations(controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (conversations === null) {
+      emit('session-expired')
+      return
+    }
+    state.value = { status: 'ready', conversations }
+  } catch {
+    if (!controller.signal.aborted) {
+      state.value = { status: 'error' }
+    }
+  }
+}
+
+onMounted(load)
+onUnmounted(() => controller.abort())
+</script>
+
+<template>
+  <section aria-labelledby="conversations-title">
+    <h2 id="conversations-title">Переписки</h2>
+    <p v-if="state.status === 'loading'" role="status">Загружаем переписки…</p>
+    <div v-else-if="state.status === 'error'">
+      <p role="alert">Не удалось загрузить переписки.</p>
+      <button type="button" @click="load">Повторить</button>
+    </div>
+    <template v-else-if="state.status === 'ready'">
+      <ul v-if="state.conversations.length">
+        <li v-for="conversation in state.conversations" :key="conversation.id">
+          {{ conversation.title }}
+        </li>
+      </ul>
+      <p v-else role="status">У вас пока нет переписок.</p>
+    </template>
+  </section>
+</template>

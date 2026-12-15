@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import AuthForm from './AuthForm.vue'
+import ConversationList from './ConversationList.vue'
 import { getCurrentUsername, logout } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -30,7 +31,7 @@ onMounted(async () => {
   try {
     const username = await getCurrentUsername()
     if (username === null) {
-      session.value = { status: 'guest' }
+      showLoginForm()
     } else {
       showSignedInUser(username)
     }
@@ -40,7 +41,12 @@ onMounted(async () => {
 })
 
 function showSignedInUser(username: string) {
+  logoutFailed.value = false
   session.value = { status: 'signed-in', username }
+}
+
+function showLoginForm() {
+  session.value = { status: 'guest' }
 }
 
 async function signOut() {
@@ -52,7 +58,7 @@ async function signOut() {
   logoutFailed.value = false
   try {
     await logout()
-    session.value = { status: 'guest' }
+    showLoginForm()
   } catch {
     logoutFailed.value = true
   } finally {
@@ -66,13 +72,17 @@ async function signOut() {
     <h1>Chat</h1>
     <p role="status">{{ statusText[status] }}</p>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
-    <AuthForm v-else-if="session.status === 'guest'" @signed-in="showSignedInUser" />
+    <template v-else-if="session.status === 'guest'">
+      <p v-if="isLoggingOut" role="status">Выходим…</p>
+      <AuthForm v-else @signed-in="showSignedInUser" />
+    </template>
     <div v-else-if="session.status === 'signed-in'">
       <p role="status">Вы вошли как {{ session.username }}</p>
       <button type="button" :disabled="isLoggingOut" @click="signOut">
         {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
       </button>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
+      <ConversationList @session-expired="showLoginForm" />
     </div>
     <p v-else role="alert">Не удалось проверить сессию. Обновите страницу.</p>
   </main>

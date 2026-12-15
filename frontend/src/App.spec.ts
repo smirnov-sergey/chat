@@ -8,6 +8,7 @@ afterEach(() => vi.unstubAllGlobals())
 function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
+  conversations = Response.json([]),
   logout = new Response(null, { status: 204 }),
 } = {}) {
   const fetchMock = vi.fn(async (request: Request) => {
@@ -17,6 +18,9 @@ function stubFetch({
     }
     if (path === '/api/users/me') {
       return profile
+    }
+    if (path === '/api/conversations') {
+      return conversations
     }
     if (path === '/api/auth/logout') {
       return logout
@@ -78,6 +82,18 @@ test('shows the login form when there is no active session', async () => {
   await flushPromises()
 
   expect(wrapper.get('form').get('button').text()).toBe('Войти')
+})
+
+test('returns to login if the session expires while loading conversations', async () => {
+  stubFetch({
+    profile: Response.json({ username: 'alice' }),
+    conversations: new Response(null, { status: 401 }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+
+  expect(wrapper.get('form button').text()).toBe('Войти')
+  expect(wrapper.text()).not.toContain('Вы вошли как alice')
 })
 
 test('reports a profile request failure while the session state is unknown', async () => {
