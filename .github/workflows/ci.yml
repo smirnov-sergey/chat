@@ -137,6 +137,7 @@ jobs:
           POSTGRES_USER=chat
           POSTGRES_PASSWORD=chat_ci_password
           POSTGRES_SSLMODE=disable
+          MAX_PHOTO_SIZE=5242880
           EOF
           docker compose -f docker/docker-compose.dev.yml up -d --build --wait
           docker compose -f docker/docker-compose.dev.yml exec -T app go run ./cmd/migrate up
