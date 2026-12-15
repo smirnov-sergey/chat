@@ -120,14 +120,29 @@ docker compose -f docker/docker-compose.swagger.yml up
 
 ## Production
 
-Из корня репозитория соберите образ.
+Для локального запуска заполните в корневом `.env` параметры `POSTGRES_DB`,
+`POSTGRES_USER`, `POSTGRES_PASSWORD` и `MAX_PHOTO_SIZE`. Выполните из корня
+репозитория:
 
 ```powershell
-docker build -f docker/Dockerfile -t chat:local .
+docker compose -f docker/docker-compose.yml up --build -d
+docker compose -f docker/docker-compose.yml ps -a
+curl.exe -fsS http://127.0.0.1:8080/health
 ```
 
-Образ содержит сервер `chat`, команду `migrate` и SQL-миграции. Команда
-по умолчанию запускает сервер от UID/GID 10001. Для миграций контейнеру
-передают команду `migrate up` и ту же конфигурацию PostgreSQL.
-Конфигурация передаётся при запуске. Фото хранятся в `/app/storage/files`.
-Для сохранения фото между запусками подключите том к этому каталогу.
+Compose собирает образ `chat:local` с сервером и миграциями. После проверки
+готовности PostgreSQL сервис `migrate` запускает `migrate up` из того же
+образа. Сервер стартует после успешного завершения миграций. Ожидается,
+что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
+
+Сервер доступен на `127.0.0.1:8080`. Если работает development Compose,
+сначала освободите этот порт. Для локального HTTP у сессионной cookie
+отключён флаг `Secure`. PostgreSQL доступен контейнерам по `postgres:5432`.
+У проекта `chat` отдельные от `chat-dev` тома для базы и фото.
+
+```powershell
+docker compose -f docker/docker-compose.yml logs postgres migrate app
+docker compose -f docker/docker-compose.yml down
+```
+
+`down` сохраняет тома с данными.
