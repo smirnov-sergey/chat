@@ -313,7 +313,8 @@ Vector запускается отдельно от Chat и читает лог�
 1. `sources.chat` читает логи сервиса `app` из Compose-проекта `chat`.
 2. `transforms.parse_chat` разбирает JSON из строки лога. У обычной текстовой
    строки сохраняется поле `message`.
-3. `sinks.console` выводит результат в stdout Vector.
+3. `sinks.console` выводит результат в stdout Vector, а `sinks.elasticsearch`
+   отправляет те же записи в Elasticsearch.
 
 Доступ к Docker-сокету используем для локального сбора. Суффикс `:ro`
 относится к монтированию сокета. Права на вызовы Docker API он не ограничивает.
@@ -322,12 +323,13 @@ Vector запускается отдельно от Chat и читает лог�
 выполните:
 
 ```powershell
-docker compose -f docker/docker-compose.logs.yml run --rm vector test /etc/vector/vector.yaml
-docker compose -f docker/docker-compose.logs.yml up -d
+docker compose -f docker/docker-compose.logs.yml run --rm --no-deps vector test /etc/vector/vector.yaml
+docker compose -f docker/docker-compose.logs.yml up -d --wait
 docker compose -f docker/docker-compose.logs.yml logs -f --no-log-prefix vector
 ```
 
-В другом терминале вызовите `curl.exe -fsS http://127.0.0.1:8080/health`.
+Дождитесь `Started watching for container logs` и в другом терминале
+вызовите `curl.exe -fsS http://127.0.0.1:8080/health`.
 В выводе Vector появится JSON-запись с `msg: "request"`, `route: "/health"`
 и `request_id`. При успешной отправке сообщения в записи запроса
 появится `conversation_message_id`. Если воркер обработает упоминание,
@@ -338,3 +340,31 @@ docker compose -f docker/docker-compose.logs.yml logs -f --no-log-prefix vector
 ```powershell
 docker compose -f docker/docker-compose.logs.yml down
 ```
+
+### Поиск логов в Elasticsearch
+
+Elasticsearch хранит записи в `logs-chat-local`. Это поток данных
+(*data stream*) с одним именем для поиска по индексам логов. Vector
+сохраняет время записи от Docker, а при отправке передаёт его как
+`@timestamp`. Elasticsearch создаёт поток при первой записи по
+[встроенному шаблону `logs-*-*`](https://www.elastic.co/docs/solutions/observability/logs/logs-index-template-defaults).
+
+В локальном проекте сборки логов Elasticsearch работает без аутентификации.
+Порт 9200 доступен внутри сети Compose. Из PowerShell отправьте новый
+запрос к Chat и через контейнер Elasticsearch найдите запись по ID запроса.
+
+```powershell
+$response = Invoke-WebRequest http://127.0.0.1:8080/health
+$requestId = $response.Headers['X-Request-ID'][0]
+docker compose -f docker/docker-compose.logs.yml exec -T elasticsearch curl -fsS --get --data-urlencode "q=request_id:$requestId" 'http://127.0.0.1:9200/logs-chat-local/_search?pretty'
+```
+
+Если результат пуст, повторите поиск через несколько секунд. В
+`hits.hits[]._source` ожидаются `request_id`, `route: "/health"` и
+`@timestamp`. Для группового сообщения с упоминанием замените запрос
+по ID запроса на `q=conversation_message_id:42` с ID своего сообщения.
+Так находятся и HTTP-запись, и запись фонового обработчика.
+
+Данные Elasticsearch хранятся в томе `elasticsearch_data` и сохраняются
+после `down`. Если Docker сообщает об ошибке `vm.max_map_count`, см.
+[настройку памяти Elasticsearch для Docker Desktop](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/vm-max-map-count).
