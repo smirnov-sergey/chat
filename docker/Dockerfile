@@ -8,7 +8,7 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM golang:1.26.12-bookworm AS build
+FROM golang:1.27.5-bookworm AS build
 
 WORKDIR /src
 
