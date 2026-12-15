@@ -5,29 +5,78 @@ import App from './App.vue'
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 
-test('shows the Chat heading and reports the server status after loading', async () => {
-  const fetchMock = vi.fn().mockResolvedValue(Response.json({ status: 'ok' }))
+function stubFetch({
+  health = Response.json({ status: 'ok' }),
+  profile = new Response(null, { status: 401 }),
+} = {}) {
+  const fetchMock = vi.fn(async (path: string) => {
+    if (path === '/api/health') {
+      return health
+    }
+    if (path === '/api/users/me') {
+      return profile
+    }
+    throw new Error(`Unexpected request: ${path}`)
+  })
   vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+test('shows the Chat heading and reports the server status after loading', async () => {
+  const fetchMock = stubFetch()
 
   const wrapper = mount(App)
 
   expect(wrapper.get('main h1').text()).toBe('Chat')
-  expect(wrapper.get('[role="status"]').text()).toBe('Проверяем ответ сервера…')
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/health')
+  expect(wrapper.text()).toContain('Проверяем ответ сервера…')
+  expect(fetchMock).toHaveBeenCalledWith('/api/health')
 
   await flushPromises()
 
-  expect(wrapper.get('[role="status"]').text()).toBe('Сервер отвечает: ok')
+  expect(wrapper.text()).toContain('Сервер отвечает: ok')
 })
 
 test.each([
   { reason: 'returns an HTTP error', response: new Response(null, { status: 503 }) },
   { reason: 'returns an unexpected status', response: Response.json({ status: 'unknown' }) },
 ])('shows an error when the server $reason', async ({ response }) => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response))
+  stubFetch({ health: response })
 
   const wrapper = mount(App)
   await flushPromises()
 
-  expect(wrapper.get('[role="status"]').text()).toBe('Не удалось получить статус сервера')
+  expect(wrapper.text()).toContain('Не удалось получить статус сервера')
+})
+
+test('restores a signed-in user from the current profile', async () => {
+  const fetchMock = stubFetch({ profile: Response.json({ username: 'alice' }) })
+  const wrapper = mount(App)
+
+  expect(wrapper.text()).toContain('Проверяем сессию…')
+  expect(wrapper.find('form').exists()).toBe(false)
+  expect(fetchMock).toHaveBeenCalledWith('/api/users/me')
+
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('Вы вошли как alice')
+  expect(wrapper.find('form').exists()).toBe(false)
+})
+
+test('shows the login form when there is no active session', async () => {
+  stubFetch()
+  const wrapper = mount(App)
+
+  await flushPromises()
+
+  expect(wrapper.get('form').get('button').text()).toBe('Войти')
+})
+
+test('reports a profile request failure while the session state is unknown', async () => {
+  stubFetch({ profile: new Response(null, { status: 500 }) })
+  const wrapper = mount(App)
+
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось проверить сессию')
+  expect(wrapper.find('form').exists()).toBe(false)
 })

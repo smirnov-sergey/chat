@@ -19,6 +19,22 @@ export async function login(username: string, password: string): Promise<LoginRe
     throw new Error(`Login request failed with HTTP ${response.status}`)
   }
 
+  return { status: 'signed-in', username: await readUsername(response) }
+}
+
+export async function getCurrentUsername(): Promise<string | null> {
+  const response = await fetch('/api/users/me')
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok) {
+    throw new Error(`Current user request failed with HTTP ${response.status}`)
+  }
+
+  return readUsername(response)
+}
+
+async function readUsername(response: Response): Promise<string> {
   const body: unknown = await response.json()
   if (
     typeof body !== 'object' ||
@@ -26,8 +42,8 @@ export async function login(username: string, password: string): Promise<LoginRe
     !('username' in body) ||
     typeof body.username !== 'string'
   ) {
-    throw new Error('Unexpected login response')
+    throw new Error('Unexpected user profile response')
   }
 
-  return { status: 'signed-in', username: body.username }
+  return body.username
 }

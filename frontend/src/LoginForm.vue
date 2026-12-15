@@ -2,9 +2,9 @@
 import { ref } from 'vue'
 import { login } from './api/auth'
 
+const emit = defineEmits<{ 'signed-in': [username: string] }>()
 const username = ref('')
 const password = ref('')
-const signedInUsername = ref<string | null>(null)
 const isSubmitting = ref(false)
 const error = ref('')
 
@@ -24,8 +24,8 @@ async function submit() {
   try {
     const result = await login(username.value, password.value)
     if (result.status === 'signed-in') {
-      signedInUsername.value = result.username
       password.value = ''
+      emit('signed-in', result.username)
     } else {
       error.value = loginErrors[result.status]
     }
@@ -40,7 +40,7 @@ async function submit() {
 <template>
   <section aria-labelledby="login-title">
     <h2 id="login-title">Вход</h2>
-    <form v-if="signedInUsername === null" @submit.prevent="submit">
+    <form @submit.prevent="submit">
       <div>
         <label for="login-username">Имя пользователя</label>
         <input
@@ -67,6 +67,5 @@ async function submit() {
         {{ isSubmitting ? 'Входим…' : 'Войти' }}
       </button>
     </form>
-    <p v-else role="status">Вы вошли как {{ signedInUsername }}</p>
   </section>
 </template>

@@ -14,7 +14,7 @@ async function submitLogin() {
   return wrapper
 }
 
-test('submits the credentials and shows the username returned by the server', async () => {
+test('submits the credentials and emits the username returned by the server', async () => {
   const fetchMock = vi.fn().mockResolvedValue(Response.json({ username: 'alice' }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -25,8 +25,7 @@ test('submits the credentials and shows the username returned by the server', as
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: ' Alice ', password: ' sample password ' }),
   })
-  expect(wrapper.get('[role="status"]').text()).toBe('Вы вошли как alice')
-  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.emitted('signed-in')).toEqual([['alice']])
 })
 
 test.each([
