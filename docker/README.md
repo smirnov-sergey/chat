@@ -162,9 +162,7 @@ docker compose -f docker/docker-compose.yml down
 
 ### Резервное копирование
 
-Выполняйте команды из корня проекта в PowerShell 7.4 или новее. Для пробного
-восстановления перед бэкапом отправьте свежее контрольное сообщение, запишите
-ID переписки и загрузите аватар. Сохраните хеш аватара, который отдаёт API.
+Выполняйте команды из корня проекта в PowerShell 7.4 или новее.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -173,7 +171,14 @@ $PSNativeCommandUseErrorActionPreference = $true
 $source = @('-p', 'chat', '-f', 'docker/docker-compose.yml')
 $backupDir = Join-Path $env:USERPROFILE "chat-backups/$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory -Path $backupDir | Out-Null
+$keepAppStopped = $false
+```
 
+Для пробного восстановления перед бэкапом отправьте свежее контрольное
+сообщение, запишите ID переписки и загрузите аватар. Сохраните хеш аватара,
+который отдаёт API. При обычном бэкапе этот блок можно пропустить.
+
+```powershell
 $credential = Get-Credential -Message 'Пользователь Chat с контрольным сообщением и аватаром'
 $login = @{
     username = $credential.UserName
@@ -193,6 +198,7 @@ $photoHash = (Get-FileHash $samplePhoto -Algorithm SHA256).Hash
 
 ```powershell
 docker compose @source stop app
+$backupComplete = $false
 try {
     docker compose @source run --rm --no-deps -T --entrypoint sh `
         --volume "${backupDir}:/backup" postgres -ec `
@@ -201,8 +207,11 @@ try {
     docker compose @source run --rm --no-deps -T --user 0:0 `
         --volume "${backupDir}:/backup" --volume 'storage:/app/storage/files:ro' `
         app tar -czf /backup/avatars.tar.gz -C /app/storage/files .
+    $backupComplete = $true
 } finally {
-    docker compose @source start app
+    if (-not $keepAppStopped -or -not $backupComplete) {
+        docker compose @source start app
+    }
 }
 ```
 
@@ -268,3 +277,30 @@ if ((Get-FileHash $restoredPhoto -Algorithm SHA256).Hash -ne $photoHash) {
 docker compose @restore down --volumes
 Remove-Item -LiteralPath $override.FullName
 ```
+
+### Обновление приложения
+
+Этот порядок рассчитан на обновление Chat с той же major-версией PostgreSQL.
+
+1. Создайте [резервную копию](#резервное-копирование) на текущей версии.
+   Перед блоком с `stop app` задайте `$keepAppStopped = $true`. После успешного
+   бэкапа сервер останется остановлен до завершения обновления.
+2. В той же сессии PowerShell обновите код до нужной версии. Если нужные
+   изменения уже опубликованы в текущей ветке, выполните `git pull --ff-only`.
+3. Соберите новый образ и запустите Compose. Сервис `migrate` применит новые
+   миграции из образа, после чего запустится `app`. База и аватары останутся
+   в прежних томах.
+
+```powershell
+docker compose @source up --build -d
+docker compose @source ps -a
+docker compose @source logs --tail 30 migrate app
+curl.exe -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8080/health
+```
+
+Ожидается, что `migrate` завершится с кодом 0, а `/health` вернёт HTTP 200.
+Затем войдите под существующим пользователем и проверьте историю переписки.
+Если миграция завершилась с ошибкой, оставьте сервер остановленным
+и проверьте причину через `docker compose @source logs migrate`.
+Для возврата к предыдущей версии после изменения схемы восстановите копию
+в чистом окружении с прежней версией приложения.
