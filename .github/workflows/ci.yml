@@ -84,3 +84,56 @@ jobs:
 
       - name: Run govulncheck
         run: '"$(go env GOPATH)/bin/govulncheck" ./...'
+
+  production:
+    name: Production Compose
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: chat-ci
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start production Compose
+        run: |
+          cat > .env <<'EOF'
+          POSTGRES_DB=chat
+          POSTGRES_USER=chat
+          POSTGRES_PASSWORD=chat_ci_password
+          MAX_PHOTO_SIZE=5242880
+          EOF
+          docker compose -f docker/docker-compose.yml up --build -d
+
+      - name: Verify production HTTP API
+        shell: bash
+        run: |
+          base_url=http://127.0.0.1:8080
+          cookies="$RUNNER_TEMP/chat-cookies.txt"
+
+          curl --fail --silent --show-error --retry 20 --retry-connrefused \
+            --retry-delay 1 --max-time 5 "$base_url/health" |
+            jq -e '.status == "ok"'
+
+          registered=$(curl --fail --silent --show-error --max-time 10 \
+            --cookie-jar "$cookies" \
+            --header 'Content-Type: application/json' \
+            --data '{"username":"compose_user","name":"Compose User","password":"long personal password"}' \
+            "$base_url/auth/register")
+          user_id=$(jq -er '.id | select(type == "number" and . > 0)' <<< "$registered")
+
+          curl --fail --silent --show-error --max-time 10 \
+            --cookie "$cookies" "$base_url/users/me" |
+            jq -e --argjson id "$user_id" \
+              '.id == $id and .username == "compose_user" and .name == "Compose User"'
+
+      - name: Show production Compose logs
+        if: failure()
+        run: docker compose -f docker/docker-compose.yml logs postgres migrate app
+
+      - name: Remove production Compose containers and volumes
+        if: always()
+        run: docker compose -f docker/docker-compose.yml down --volumes
