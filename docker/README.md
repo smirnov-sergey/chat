@@ -159,3 +159,112 @@ JSON-логи.
 ```powershell
 docker compose -f docker/docker-compose.yml down
 ```
+
+### Резервное копирование
+
+Выполняйте команды из корня проекта в PowerShell 7.4 или новее. Для пробного
+восстановления перед бэкапом отправьте свежее контрольное сообщение, запишите
+ID переписки и загрузите аватар. Сохраните хеш аватара, который отдаёт API.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+
+$source = @('-p', 'chat', '-f', 'docker/docker-compose.yml')
+$backupDir = Join-Path $env:USERPROFILE "chat-backups/$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+New-Item -ItemType Directory -Path $backupDir | Out-Null
+
+$credential = Get-Credential -Message 'Пользователь Chat с контрольным сообщением и аватаром'
+$login = @{
+    username = $credential.UserName
+    password = $credential.GetNetworkCredential().Password
+} | ConvertTo-Json
+$profile = Invoke-RestMethod http://127.0.0.1:8080/auth/login -Method Post `
+    -ContentType 'application/json' -Body $login -SessionVariable sourceSession
+$photoPath = "/users/$($profile.id)/photo"
+$samplePhoto = Join-Path $backupDir 'avatar-original.bin'
+Invoke-WebRequest "http://127.0.0.1:8080$photoPath" -WebSession $sourceSession -OutFile $samplePhoto
+$photoHash = (Get-FileHash $samplePhoto -Algorithm SHA256).Hash
+```
+
+Остановите сервер на время копирования. PostgreSQL продолжает работать.
+Одноразовые контейнеры пишут `chat.dump` и `avatars.tar.gz` прямо в папку
+на хосте. Том аватаров при чтении подключается только для чтения.
+
+```powershell
+docker compose @source stop app
+try {
+    docker compose @source run --rm --no-deps -T --entrypoint sh `
+        --volume "${backupDir}:/backup" postgres -ec `
+        'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -f /backup/chat.dump'
+
+    docker compose @source run --rm --no-deps -T --user 0:0 `
+        --volume "${backupDir}:/backup" --volume 'storage:/app/storage/files:ro' `
+        app tar -czf /backup/avatars.tar.gz -C /app/storage/files .
+} finally {
+    docker compose @source start app
+}
+```
+
+Считайте резервную копию готовой, когда обе команды создания файлов
+завершились успешно. Храните дамп и архив аватаров вместе.
+
+### Пробное восстановление
+
+Продолжайте в той же сессии PowerShell с тем же `.env`. Отдельное имя
+Compose-проекта создаёт пустые тома. Временный файл конфигурации публикует
+HTTP на `127.0.0.1:8082`, пока исходный Chat работает на порту 8080.
+
+```powershell
+$restoreProject = "chat-restore-$(Get-Date -Format 'yyyyMMddHHmmss')"
+$override = New-TemporaryFile
+@'
+services:
+  app:
+    ports: !override
+      - "127.0.0.1:8082:8080"
+'@ | Set-Content -LiteralPath $override.FullName -Encoding utf8
+$restore = @('-p', $restoreProject, '-f', 'docker/docker-compose.yml', '-f', $override.FullName)
+
+docker compose @restore up -d --wait postgres
+docker compose @restore run --rm --no-deps -T --entrypoint sh `
+    --volume "${backupDir}:/backup:ro" postgres -ec `
+    'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction /backup/chat.dump'
+
+docker compose @restore run --rm --no-deps -T --user 0:0 `
+    --volume "${backupDir}:/backup:ro" app tar -xzf /backup/avatars.tar.gz `
+    --numeric-owner --same-permissions -C /app/storage/files
+
+docker compose @restore up -d
+```
+
+После запуска войдите тем же пользователем. Подставьте ID переписки и текст
+контрольного сообщения. Проверьте, что сообщение вернулось из истории,
+а хеш скачанного аватара совпал.
+
+```powershell
+$conversationID = 123
+$expectedMessage = 'Контрольное сообщение'
+$restoreUrl = 'http://127.0.0.1:8082'
+
+Invoke-RestMethod "$restoreUrl/auth/login" -Method Post -ContentType 'application/json' `
+    -Body $login -SessionVariable restoredSession | Out-Null
+$history = Invoke-RestMethod "$restoreUrl/conversations/$conversationID/messages" -WebSession $restoredSession
+if ($history.messages.text -cnotcontains $expectedMessage) {
+    throw 'Контрольное сообщение отсутствует в истории'
+}
+
+$restoredPhoto = Join-Path $backupDir 'avatar-restored.bin'
+Invoke-WebRequest "$restoreUrl$photoPath" -WebSession $restoredSession -OutFile $restoredPhoto
+if ((Get-FileHash $restoredPhoto -Algorithm SHA256).Hash -ne $photoHash) {
+    throw 'Хеш восстановленного аватара не совпал'
+}
+```
+
+После проверки удалите контейнеры и тома пробного проекта. Используйте
+тот же массив `$restore` с именем `chat-restore-...`.
+
+```powershell
+docker compose @restore down --volumes
+Remove-Item -LiteralPath $override.FullName
+```
