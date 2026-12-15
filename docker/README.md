@@ -384,6 +384,8 @@ docker compose -f docker/docker-compose.logs.yml exec -T elasticsearch curl -fsS
 после `down`. Ошибка `vm.max_map_count` разбирается в
 [настройке памяти Elasticsearch для Docker Desktop](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/vm-max-map-count).
 
+При постоянной работе стека в Elasticsearch нужно задать срок хранения логов dev и prod с автоматическим удалением старых записей.
+
 ### Поиск логов в Kibana
 
 Kibana — веб-интерфейс для поиска и просмотра записей в Elasticsearch.
