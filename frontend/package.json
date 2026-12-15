@@ -10,7 +10,9 @@
     "dev": "vite",
     "type-check": "vue-tsc --noEmit",
     "test": "vitest run",
-    "build": "npm run type-check && vite build"
+    "build": "npm run type-check && vite build",
+    "api:generate": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts",
+    "api:check": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts --check"
   },
   "dependencies": {
     "vue": "3.5.43"
@@ -20,6 +22,7 @@
     "@vitejs/plugin-vue": "6.0.9",
     "@vue/test-utils": "2.5.1",
     "jsdom": "28.1.0",
+    "openapi-typescript": "7.13.0",
     "typescript": "5.9.3",
     "vite": "8.3.1",
     "vitest": "5.0.4",
