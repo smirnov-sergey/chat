@@ -5,6 +5,7 @@ import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
 import JoinGroupInvitation from './JoinGroupInvitation.vue'
 import NotificationList from './NotificationList.vue'
+import ProfilePhoto from './ProfilePhoto.vue'
 import { getCurrentUser, logout, type CurrentUser } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -151,6 +152,7 @@ async function signOut() {
       />
       <section v-show="showProfile" id="current-profile" aria-labelledby="current-profile-title">
         <h2 id="current-profile-title">Мой профиль</h2>
+        <ProfilePhoto v-if="showProfile" :user-id="session.user.id" @session-expired="showLoginForm" />
         <dl>
           <dt>Отображаемое имя</dt>
           <dd>{{ session.user.name }}</dd>

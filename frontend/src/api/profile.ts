@@ -22,3 +22,32 @@ export async function getUserPhoto(
 
   return data
 }
+
+export async function uploadUserPhoto(
+  userId: number,
+  photo: File,
+  signal: AbortSignal,
+): Promise<'saved' | 'session-expired' | 'invalid-photo' | 'too-large'> {
+  const { response } = await apiClient.PUT('/users/{id}/photo', {
+    params: { path: { id: userId } },
+    headers: { 'Content-Type': photo.type },
+    // The generated type for format: binary is string. The serializer passes the File through.
+    body: photo as unknown as string,
+    bodySerializer: (body) => body,
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'saved'
+    case 400:
+    case 415:
+      return 'invalid-photo'
+    case 401:
+      return 'session-expired'
+    case 413:
+      return 'too-large'
+    default:
+      throw new Error(`Profile photo upload failed with HTTP ${response.status}`)
+  }
+}
