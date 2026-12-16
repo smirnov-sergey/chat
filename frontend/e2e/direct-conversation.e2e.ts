@@ -46,9 +46,10 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await expect(alice.getByRole('region', { name: 'Переписки', exact: true })).toBeVisible()
     await expect(aliceHistory).toBeVisible()
     const borisList = boris.getByRole('region', { name: 'Переписки', exact: true })
+    const borisListHeading = borisList.getByRole('heading', { name: 'Переписки', exact: true })
     const aliceConversation = borisList.getByRole('button', { name: 'Алиса', exact: true })
     await expect(aliceConversation).toBeVisible()
-    await boris.getByRole('button', { name: 'Выйти', exact: true }).focus()
+    await borisListHeading.focus()
     await boris.keyboard.press('Tab')
     await expect(aliceConversation).toBeFocused()
     const initialStream = boris.waitForResponse(isConversationStream)
@@ -85,7 +86,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await boris.keyboard.press('Enter')
 
     await expect(borisHistory).toBeHidden()
-    await expect(borisList.getByRole('heading', { name: 'Переписки', exact: true })).toBeFocused()
+    await expect(borisListHeading).toBeFocused()
     await boris.keyboard.press('Tab')
     await expect(aliceConversation).toBeFocused()
     await expect
