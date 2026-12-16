@@ -137,6 +137,7 @@ async function signOut() {
           Уведомления
         </button>
         <button
+          class="profile-toggle"
           type="button"
           :aria-expanded="showProfile"
           aria-controls="current-profile"
@@ -154,21 +155,29 @@ async function signOut() {
         @dismiss="clearInviteToken"
         @session-expired="showLoginForm"
       />
-      <section :hidden="!showProfile" id="current-profile" aria-labelledby="current-profile-title">
+      <section :hidden="!showProfile" id="current-profile" class="current-profile" aria-labelledby="current-profile-title">
         <h2 id="current-profile-title">Мой профиль</h2>
-        <ProfilePhoto v-if="showProfile" :user-id="session.user.id" @session-expired="showLoginForm" />
-        <dl>
-          <dt>Отображаемое имя</dt>
-          <dd>{{ session.user.name }}</dd>
-          <dt>Имя пользователя</dt>
-          <dd>{{ session.user.username }}</dd>
-          <dt>Дата регистрации</dt>
-          <dd>
-            <time :datetime="session.user.created_at">
-              {{ new Date(session.user.created_at).toLocaleDateString('ru-RU', { dateStyle: 'long' }) }}
-            </time>
-          </dd>
-        </dl>
+        <div class="profile-content">
+          <ProfilePhoto v-if="showProfile" :user-id="session.user.id" @session-expired="showLoginForm" />
+          <dl class="profile-fields">
+            <div class="profile-field">
+              <dt>Отображаемое имя</dt>
+              <dd>{{ session.user.name }}</dd>
+            </div>
+            <div class="profile-field">
+              <dt>Имя пользователя</dt>
+              <dd>{{ session.user.username }}</dd>
+            </div>
+            <div class="profile-field">
+              <dt>Дата регистрации</dt>
+              <dd>
+                <time :datetime="session.user.created_at">
+                  {{ new Date(session.user.created_at).toLocaleDateString('ru-RU', { dateStyle: 'long' }) }}
+                </time>
+              </dd>
+            </div>
+          </dl>
+        </div>
       </section>
       <NotificationList v-if="showNotifications" @session-expired="showLoginForm" />
       <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
@@ -278,6 +287,78 @@ async function signOut() {
 .session-controls p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+.profile-toggle {
+  padding: 0.375rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: #23332d;
+  cursor: pointer;
+}
+
+.profile-toggle[aria-expanded='true'] {
+  border-color: #b6d2c3;
+  background: #d7ecdf;
+}
+
+.profile-toggle:focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
+}
+
+.current-profile {
+  margin-block: 0.75rem 1rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #fff;
+  color: #23332d;
+}
+
+.current-profile h2 {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border-block-end: 1px solid #d6dfdb;
+  font-size: 1.125rem;
+}
+
+.profile-content {
+  display: grid;
+  grid-template-columns: minmax(0, 19rem) minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+  padding: clamp(0.75rem, 3vw, 1.25rem);
+}
+
+.profile-fields {
+  margin: 0;
+}
+
+.profile-field {
+  padding: 0.625rem 0;
+  overflow-wrap: anywhere;
+}
+
+.profile-field + .profile-field {
+  border-block-start: 1px solid #d6dfdb;
+}
+
+.profile-field dt {
+  color: #51665c;
+  font-size: 0.8125rem;
+}
+
+.profile-field dd {
+  margin: 0.125rem 0 0;
+  font-weight: 600;
+}
+
+@media (max-width: 760px) {
+  .profile-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
 }
 
 .chat-app :deep(button),

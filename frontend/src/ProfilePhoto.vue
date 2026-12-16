@@ -145,71 +145,199 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <template v-if="photo.status === 'ready'">
-    <img :src="photo.url" alt="Фото профиля" width="256" height="256" @error="showImageError" />
-    <div class="photo-delete">
-      <button v-if="!isConfirmingDelete" type="button" :disabled="pendingAction !== null" @click="isConfirmingDelete = true">
+  <div class="profile-photo">
+    <div class="photo-preview">
+      <img
+        v-if="photo.status === 'ready'"
+        :src="photo.url"
+        alt="Фото профиля"
+        width="256"
+        height="256"
+        @error="showImageError"
+      />
+      <template v-else>
+        <div class="photo-placeholder" aria-hidden="true"></div>
+        <p v-if="photo.status === 'loading'" role="status">Загружаем фото…</p>
+        <p v-else-if="photo.status === 'missing'">Фото профиля не загружено.</p>
+        <div v-else>
+          <p role="alert">Не удалось загрузить фото профиля.</p>
+          <button type="button" :disabled="pendingAction !== null" @click="load">Повторить загрузку фото</button>
+        </div>
+      </template>
+    </div>
+    <form @submit.prevent="upload">
+      <label for="profile-photo-file">Новое фото профиля</label>
+      <input
+        id="profile-photo-file"
+        ref="photoInput"
+        type="file"
+        accept="image/jpeg,image/png"
+        :disabled="pendingAction !== null || isConfirmingDelete"
+        @change="selectPhoto"
+      />
+      <button
+        type="submit"
+        :disabled="selectedFile === null || pendingAction !== null || isConfirmingDelete || photo.status === 'loading'"
+      >
+        {{ pendingAction === 'upload' ? 'Загружаем…' : 'Загрузить фото' }}
+      </button>
+      <p v-if="uploadError" role="alert">{{ uploadError }}</p>
+    </form>
+    <div v-if="photo.status === 'ready'" class="photo-delete" :class="{ 'photo-delete-confirm': isConfirmingDelete }">
+      <button
+        v-if="!isConfirmingDelete"
+        class="delete-trigger"
+        type="button"
+        :disabled="pendingAction !== null"
+        @click="isConfirmingDelete = true"
+      >
         Удалить фото
       </button>
       <template v-else>
         <p>Удалить текущее фото профиля?</p>
-        <button type="button" :disabled="pendingAction !== null" @click="remove">Подтвердить удаление</button>
+        <button class="delete-confirm" type="button" :disabled="pendingAction !== null" @click="remove">
+          {{ pendingAction === 'delete' ? 'Удаляем…' : 'Подтвердить удаление' }}
+        </button>
         <button type="button" :disabled="pendingAction !== null" @click="cancelDelete">Отмена</button>
         <p v-if="deleteFailed" role="alert">Не удалось подтвердить удаление фото. Попробуйте ещё раз.</p>
       </template>
     </div>
-  </template>
-  <p v-else-if="photo.status === 'loading'" role="status">Загружаем фото…</p>
-  <p v-else-if="photo.status === 'missing'">Фото профиля не загружено.</p>
-  <div v-else>
-    <p role="alert">Не удалось загрузить фото профиля.</p>
-    <button type="button" :disabled="pendingAction !== null" @click="load">Повторить загрузку фото</button>
   </div>
-  <form @submit.prevent="upload">
-    <label for="profile-photo-file">Новое фото профиля</label>
-    <input
-      id="profile-photo-file"
-      ref="photoInput"
-      type="file"
-      accept="image/jpeg,image/png"
-      :disabled="pendingAction !== null || isConfirmingDelete"
-      @change="selectPhoto"
-    />
-    <button
-      type="submit"
-      :disabled="selectedFile === null || pendingAction !== null || isConfirmingDelete || photo.status === 'loading'"
-    >
-      {{ pendingAction === 'upload' ? 'Загружаем…' : 'Загрузить фото' }}
-    </button>
-    <p v-if="uploadError" role="alert">{{ uploadError }}</p>
-  </form>
 </template>
 
 <style scoped>
-img {
+.profile-photo {
+  display: grid;
+  gap: 0.875rem;
+  min-width: 0;
+  padding: 0.875rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 0.875rem;
+  background: #f3f7f5;
+}
+
+.photo-preview {
+  display: grid;
+  justify-items: start;
+  gap: 0.5rem;
+}
+
+img,
+.photo-placeholder {
   display: block;
-  width: 8rem;
+  width: 6rem;
   max-width: 100%;
+  aspect-ratio: 1;
+  border-radius: 0.875rem;
+}
+
+img {
   height: auto;
-  border-radius: 0.5rem;
+  object-fit: cover;
+}
+
+.photo-placeholder {
+  background:
+    radial-gradient(circle at 50% 36%, #aac3b6 15%, transparent 16%),
+    radial-gradient(ellipse 42% 42% at 50% 96%, #aac3b6 70%, transparent 72%),
+    #e0eee8;
+}
+
+p {
+  margin: 0;
+  color: #51665c;
+  font-size: 0.875rem;
 }
 
 form {
   display: grid;
   justify-items: start;
-  gap: 0.375rem;
-  margin-block-start: 1rem;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
-.photo-delete {
-  margin-block-start: 0.5rem;
-}
-
-.photo-delete button + button {
-  margin-inline-start: 0.5rem;
+label {
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.25rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  font-size: 0.875rem;
+}
+
+input::file-selector-button {
+  padding: 0.375rem 0.5rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: #e2ebe6;
+  color: #23513d;
+  font: inherit;
+  cursor: pointer;
+}
+
+button {
   max-width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: #23332d;
+  cursor: pointer;
+}
+
+button[type='submit'] {
+  border-color: #28664d;
+  background: #28664d;
+  color: #fff;
+}
+
+.photo-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.photo-delete-confirm {
+  padding: 0.625rem;
+  border-radius: 0.625rem;
+  background: #fff0ec;
+}
+
+.photo-delete p {
+  flex-basis: 100%;
+}
+
+.delete-trigger {
+  color: #8c3628;
+}
+
+.delete-confirm {
+  border-color: #8c3628;
+  background: #8c3628;
+  color: #fff;
+}
+
+button:disabled {
+  border-color: #d6dfdb;
+  background: #e9efeb;
+  color: #51665c;
+  cursor: default;
+}
+
+[role='alert'] {
+  color: #8c3628;
+}
+
+:is(input, button):focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
 }
 </style>

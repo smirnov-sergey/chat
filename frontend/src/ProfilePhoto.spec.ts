@@ -21,6 +21,7 @@ test('allows retrying a failed photo request', async () => {
   expect(fetchMock.mock.calls[1][0].url).toBe(fetchMock.mock.calls[0][0].url)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   expect(wrapper.text()).toContain('Фото профиля не загружено.')
+  expect(wrapper.get('.photo-placeholder').attributes('aria-hidden')).toBe('true')
   expect(wrapper.find('.photo-delete').exists()).toBe(false)
 })
 
@@ -77,6 +78,7 @@ test('uploads raw photo bytes and replaces the displayed photo with the server P
   expect(refresh.url).toBe(initial.url)
   expect(revokeObjectURL).toHaveBeenCalledWith('blob:old-photo')
   expect(wrapper.get('img').attributes('src')).toBe('blob:new-photo')
+  expect(wrapper.find('.photo-placeholder').exists()).toBe(false)
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
 })
 
