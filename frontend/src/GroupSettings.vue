@@ -4,7 +4,7 @@ import GroupInviteLink from './GroupInviteLink.vue'
 import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupMembers from './GroupMembers.vue'
 import GroupRenameForm from './GroupRenameForm.vue'
-import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
+import { getGroupOwnerId, inviteGroupUsers, type GroupMember } from './api/conversations'
 import { parseInviteeUsernames } from './groupInvitees'
 
 const props = defineProps<{ conversationId: number; currentUserId: number; name: string }>()
@@ -17,6 +17,7 @@ const isSubmitting = ref(false)
 const input = ref('')
 const error = ref('')
 const processed = ref(false)
+const ownershipMessage = ref('')
 
 const invitationErrors = {
   forbidden: 'Приглашать пользователей может только владелец группы.',
@@ -27,6 +28,13 @@ const invitationErrors = {
 function showOwnerRequired(message = invitationErrors.forbidden) {
   error.value = message
   groupOwnerId.value = null
+}
+
+function updateOwner(member: GroupMember) {
+  groupOwnerId.value = member.user_id
+  processed.value = false
+  error.value = ''
+  ownershipMessage.value = `Новый владелец группы — ${member.username}.`
 }
 
 async function loadOwner() {
@@ -64,7 +72,7 @@ async function submit() {
   isSubmitting.value = true
   try {
     const result = await inviteGroupUsers(props.conversationId, usernames, controller.signal)
-    if (controller.signal.aborted) {
+    if (controller.signal.aborted || !isOwner.value) {
       return
     }
     if (result === 'session-expired') {
@@ -82,7 +90,7 @@ async function submit() {
       }
     }
   } catch {
-    if (!controller.signal.aborted) {
+    if (!controller.signal.aborted && isOwner.value) {
       error.value = 'Не удалось обработать приглашения. Попробуйте ещё раз.'
     }
   } finally {
@@ -114,6 +122,7 @@ onUnmounted(() => controller.abort())
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
   <p v-if="processed" role="status">Запрос на приглашение обработан.</p>
+  <p v-if="ownershipMessage" role="status">{{ ownershipMessage }}</p>
   <GroupInviteLink
     v-if="isOwner"
     :conversation-id="conversationId"
@@ -133,7 +142,8 @@ onUnmounted(() => controller.abort())
     :conversation-id="conversationId"
     :owner-id="currentUserId"
     @session-expired="emit('session-expired')"
-    @forbidden="showOwnerRequired('Исключать участников может только владелец группы.')"
+    @forbidden="showOwnerRequired"
+    @ownership-transferred="updateOwner"
   />
   <GroupLeaveAction
     v-if="groupOwnerId !== null && !isOwner"

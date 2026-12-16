@@ -201,6 +201,32 @@ export async function removeGroupMember(
   }
 }
 
+export async function transferGroupOwnership(
+  conversationId: number,
+  newOwnerId: number,
+  signal: AbortSignal,
+): Promise<'transferred' | 'session-expired' | 'forbidden' | 'not-found'> {
+  const { data, response } = await apiClient.PUT('/conversations/{id}/group/owner', {
+    params: { path: { id: conversationId } },
+    body: { user_id: newOwnerId },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+  }
+  if (response.status !== 200 || data?.type !== 'group' || data.owner_user_id !== newOwnerId) {
+    throw new Error(`Unexpected group ownership transfer response (HTTP ${response.status})`)
+  }
+
+  return 'transferred'
+}
+
 type RenameGroupResult =
   | { status: 'renamed'; name: string }
   | { status: 'session-expired' | 'forbidden' | 'not-found' | 'invalid-name' }

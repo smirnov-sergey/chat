@@ -1,17 +1,28 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { listGroupMembers, removeGroupMember, type GroupMember } from './api/conversations'
+import {
+  listGroupMembers,
+  removeGroupMember,
+  transferGroupOwnership,
+  type GroupMember,
+} from './api/conversations'
 
 type MembersState =
   | { status: 'idle' | 'loading' }
   | { status: 'ready'; members: GroupMember[] }
   | { status: 'error'; message: string }
 
+type MemberAction = { member: GroupMember; type: 'remove' | 'transfer' }
+
 const props = defineProps<{ conversationId: number; ownerId: number }>()
-const emit = defineEmits<{ 'session-expired': []; forbidden: [] }>()
+const emit = defineEmits<{
+  'session-expired': []
+  forbidden: [message: string]
+  'ownership-transferred': [member: GroupMember]
+}>()
 const state = ref<MembersState>({ status: 'idle' })
-const selectedMember = ref<GroupMember | null>(null)
-const isRemoving = ref(false)
+const selection = ref<MemberAction | null>(null)
+const isSubmitting = ref(false)
 const feedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
 const controller = new AbortController()
 
@@ -21,7 +32,7 @@ async function load() {
   }
 
   state.value = { status: 'loading' }
-  chooseMember(null)
+  chooseAction(null)
   try {
     const result = await listGroupMembers(props.conversationId, controller.signal)
     if (controller.signal.aborted) {
@@ -43,22 +54,25 @@ async function load() {
   }
 }
 
-function chooseMember(member: GroupMember | null) {
-  selectedMember.value = member
+function chooseAction(action: MemberAction | null) {
+  selection.value = action
   feedback.value = null
 }
 
-async function removeMember() {
-  const member = selectedMember.value
+async function submitAction() {
+  const action = selection.value
   const list = state.value
-  if (member === null || member.user_id === props.ownerId || list.status !== 'ready' || isRemoving.value) {
+  if (action === null || action.member.user_id === props.ownerId || list.status !== 'ready' || isSubmitting.value) {
     return
   }
 
-  isRemoving.value = true
+  const { member, type } = action
+  isSubmitting.value = true
   feedback.value = null
   try {
-    const result = await removeGroupMember(props.conversationId, member.user_id, controller.signal)
+    const result = type === 'remove'
+      ? await removeGroupMember(props.conversationId, member.user_id, controller.signal)
+      : await transferGroupOwnership(props.conversationId, member.user_id, controller.signal)
     if (controller.signal.aborted) {
       return
     }
@@ -69,8 +83,11 @@ async function removeMember() {
           status: 'ready',
           members: list.members.filter((item) => item.user_id !== member.user_id),
         }
-        selectedMember.value = null
+        selection.value = null
         feedback.value = { role: 'status', message: `Участник ${member.username} исключён.` }
+        break
+      case 'transferred':
+        emit('ownership-transferred', member)
         break
       case 'not-found':
         await load()
@@ -79,17 +96,24 @@ async function removeMember() {
         emit('session-expired')
         break
       case 'forbidden':
-        emit('forbidden')
+        emit('forbidden', type === 'remove'
+          ? 'Исключать участников может только владелец группы.'
+          : 'Передавать владение может только владелец группы.')
         break
       case 'owner-cannot-leave':
         feedback.value = { role: 'alert', message: 'Владельца группы нельзя исключить.' }
     }
   } catch {
     if (!controller.signal.aborted) {
-      feedback.value = { role: 'alert', message: 'Не удалось подтвердить исключение. Попробуйте ещё раз.' }
+      feedback.value = {
+        role: 'alert',
+        message: type === 'remove'
+          ? 'Не удалось подтвердить исключение. Попробуйте ещё раз.'
+          : 'Не удалось подтвердить передачу владения. Попробуйте ещё раз.',
+      }
     }
   } finally {
-    isRemoving.value = false
+    isSubmitting.value = false
   }
 }
 
@@ -106,26 +130,36 @@ onUnmounted(() => controller.abort())
         <li v-for="member in state.members" :key="member.user_id">
           <span>{{ member.username }}<span v-if="member.user_id === ownerId"> (владелец)</span></span>
           <template v-if="member.user_id !== ownerId">
-            <div v-if="selectedMember?.user_id === member.user_id">
-              <p>Исключить {{ member.username }} из группы?</p>
-              <button type="button" :disabled="isRemoving" @click="removeMember">
-                {{ isRemoving ? 'Исключаем…' : 'Подтвердить исключение' }}
+            <div v-if="selection?.member.user_id === member.user_id">
+              <p v-if="selection.type === 'remove'">Исключить {{ member.username }} из группы?</p>
+              <p v-else>Передать владение группой пользователю {{ member.username }}? Вы останетесь участником.</p>
+              <button type="button" :disabled="isSubmitting" @click="submitAction">
+                {{ selection.type === 'remove' ? 'Подтвердить исключение' : 'Подтвердить передачу' }}
               </button>
-              <button type="button" :disabled="isRemoving" @click="chooseMember(null)">Отмена</button>
+              <button type="button" :disabled="isSubmitting" @click="chooseAction(null)">Отмена</button>
             </div>
-            <button
-              v-else
-              type="button"
-              :aria-label="`Исключить ${member.username}`"
-              :disabled="isRemoving"
-              @click="chooseMember(member)"
-            >
-              Исключить
-            </button>
+            <template v-else>
+              <button
+                type="button"
+                :aria-label="`Исключить ${member.username}`"
+                :disabled="isSubmitting"
+                @click="chooseAction({ member, type: 'remove' })"
+              >
+                Исключить
+              </button>
+              <button
+                type="button"
+                :aria-label="`Передать владение пользователю ${member.username}`"
+                :disabled="isSubmitting"
+                @click="chooseAction({ member, type: 'transfer' })"
+              >
+                Передать владение
+              </button>
+            </template>
           </template>
         </li>
       </ul>
-      <button type="button" :disabled="isRemoving" @click="load">Обновить список</button>
+      <button type="button" :disabled="isSubmitting" @click="load">Обновить список</button>
       <p v-if="feedback" :role="feedback.role">{{ feedback.message }}</p>
     </template>
     <template v-else-if="state.status === 'error'">

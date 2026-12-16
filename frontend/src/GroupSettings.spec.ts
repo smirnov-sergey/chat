@@ -104,7 +104,7 @@ test('reports an expired session when loading the member list returns 401', asyn
   expect(wrapper.emitted('session-expired')).toHaveLength(1)
 })
 
-async function openMembersForRemoval(...responses: Response[]) {
+async function openMembersForAction(...responses: Response[]) {
   const owner = { user_id: 42, username: 'boris' }
   const anna = { user_id: 8, username: 'anna' }
   const carol = { user_id: 9, username: 'carol' }
@@ -120,7 +120,7 @@ async function openMembersForRemoval(...responses: Response[]) {
 }
 
 test('excludes only the chosen member after confirmation', async () => {
-  const { members, fetchMock } = await openMembersForRemoval(new Response(null, { status: 204 }))
+  const { members, fetchMock } = await openMembersForAction(new Response(null, { status: 204 }))
   expect(members.find('[aria-label="Исключить boris"]').exists()).toBe(false)
   const removeCarol = members.get('[aria-label="Исключить carol"]')
   await removeCarol.trigger('click')
@@ -144,7 +144,7 @@ test('excludes only the chosen member after confirmation', async () => {
 })
 
 test('refreshes the member list if the removal returns 404', async () => {
-  const { members, fetchMock } = await openMembersForRemoval(
+  const { members, fetchMock } = await openMembersForAction(
     new Response(null, { status: 404 }),
     Response.json([{ user_id: 42, username: 'boris' }]),
   )
@@ -159,7 +159,7 @@ test('refreshes the member list if the removal returns 404', async () => {
 })
 
 test('keeps the selected member and offers retry after a failed removal', async () => {
-  const { members } = await openMembersForRemoval(new Response(null, { status: 503 }))
+  const { members } = await openMembersForAction(new Response(null, { status: 503 }))
   await members.get('[aria-label="Исключить carol"]').trigger('click')
   await members.get('li div button').trigger('click')
   await flushPromises()
@@ -170,7 +170,7 @@ test('keeps the selected member and offers retry after a failed removal', async 
 })
 
 test.each([401, 403])('handles lost access when the removal returns HTTP %i', async (status) => {
-  const { wrapper, members } = await openMembersForRemoval(new Response(null, { status }))
+  const { wrapper, members } = await openMembersForAction(new Response(null, { status }))
   await members.get('[aria-label="Исключить carol"]').trigger('click')
   await members.get('li div button').trigger('click')
   await flushPromises()
@@ -181,6 +181,65 @@ test.each([401, 403])('handles lost access when the removal returns HTTP %i', as
     expect(wrapper.findComponent(GroupMembers).exists()).toBe(false)
     expect(wrapper.get('[role="alert"]').text()).toBe('Исключать участников может только владелец группы.')
   }
+})
+
+test('transfers ownership only after confirmation and switches to member controls', async () => {
+  const { wrapper, members, fetchMock } = await openMembersForAction(
+    Response.json({
+      id: 7,
+      type: 'group',
+      name: 'Команда',
+      owner_user_id: 9,
+      created_at: '2026-12-15T10:00:00Z',
+    }),
+  )
+  expect(members.find('[aria-label="Передать владение пользователю boris"]').exists()).toBe(false)
+  const transferButton = '[aria-label="Передать владение пользователю carol"]'
+  await members.get(transferButton).trigger('click')
+  expect(members.text()).toContain('Передать владение группой пользователю carol?')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  await members.get('li div button + button').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  await members.get(transferButton).trigger('click')
+  const confirm = members.get('li div button')
+  expect(confirm.text()).toBe('Подтвердить передачу')
+  await confirm.trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[2][0]
+  expect(request.method).toBe('PUT')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/7/group/owner')
+  expect(await request.json()).toEqual({ user_id: 9 })
+  expect(wrapper.findComponent(GroupMembers).exists()).toBe(false)
+  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.getComponent(GroupLeaveAction).text()).toContain('Выйти из группы')
+  expect(wrapper.get('[role="status"]').text()).toBe('Новый владелец группы — carol.')
+})
+
+test('keeps the confirmation open after an unconfirmed transfer', async () => {
+  const { wrapper, members } = await openMembersForAction(new Response(null, { status: 503 }))
+  await members.get('[aria-label="Передать владение пользователю carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  expect(members.get('[role="alert"]').text()).toContain('Не удалось подтвердить передачу владения')
+  expect(members.get('li div button').attributes('disabled')).toBeUndefined()
+  expect(wrapper.findComponent(GroupLeaveAction).exists()).toBe(false)
+})
+
+test('refreshes members when the transfer target is no longer available', async () => {
+  const { members } = await openMembersForAction(
+    new Response(null, { status: 404 }),
+    Response.json([{ user_id: 42, username: 'boris' }]),
+  )
+  await members.get('[aria-label="Передать владение пользователю carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  expect(members.find('li div').exists()).toBe(false)
+  expect(members.findAll('li > span').map((item) => item.text())).toEqual(['boris (владелец)'])
 })
 
 test('allows a group member to cancel leaving without a request', async () => {
