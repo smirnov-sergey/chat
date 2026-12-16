@@ -85,16 +85,27 @@ onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <section id="notification-list" aria-labelledby="notification-list-title">
+  <section id="notification-list" class="notification-panel" aria-labelledby="notification-list-title">
     <h2 id="notification-list-title">Уведомления</h2>
     <template v-if="page">
-      <ul v-if="page.notifications.length">
-        <li v-for="notification in page.notifications" :key="notification.id">
-          {{ notificationText[notification.kind] }}
-          <time :datetime="notification.created_at">{{ formatTime(notification.created_at) }}</time>
-          <span v-if="isRead(notification)">Прочитано</span>
+      <ul v-if="page.notifications.length" class="notification-items">
+        <li
+          v-for="notification in page.notifications"
+          :key="notification.id"
+          class="notification-item"
+          :class="{ 'notification-unread': !isRead(notification) }"
+        >
+          <div class="notification-details">
+            <p class="notification-title">{{ notificationText[notification.kind] }}</p>
+            <div class="notification-meta">
+              <time :datetime="notification.created_at">{{ formatTime(notification.created_at) }}</time>
+              <span class="notification-state">
+                {{ isRead(notification) ? 'Прочитано' : 'Непрочитано' }}
+              </span>
+            </div>
+          </div>
           <button
-            v-else
+            v-if="!isRead(notification)"
             type="button"
             :disabled="readMarks.get(notification.id) === 'saving'"
             @click="markRead(notification)"
@@ -106,24 +117,136 @@ onUnmounted(() => controller.abort())
           </p>
         </li>
       </ul>
-      <p v-else role="status">У вас пока нет уведомлений.</p>
+      <p v-else class="notification-feedback" role="status">У вас пока нет уведомлений.</p>
     </template>
-    <p v-if="isLoading" role="status">Загружаем уведомления…</p>
-    <p v-if="loadFailed" role="alert">Не удалось загрузить уведомления.</p>
-    <button v-if="loadFailed || page?.next_cursor" type="button" :disabled="isLoading" @click="load">
+    <p v-if="isLoading" class="notification-feedback" role="status">Загружаем уведомления…</p>
+    <p v-if="loadFailed" class="notification-feedback" role="alert">Не удалось загрузить уведомления.</p>
+    <button
+      v-if="loadFailed || page?.next_cursor"
+      class="notification-more"
+      type="button"
+      :disabled="isLoading"
+      @click="load"
+    >
       {{ loadFailed ? 'Повторить' : 'Загрузить ещё' }}
     </button>
   </section>
 </template>
 
 <style scoped>
-time {
-  display: block;
-  color: #475569;
+.notification-panel {
+  margin-block: 0.75rem 1rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #fff;
+  color: #23332d;
+}
+
+.notification-panel h2 {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border-block-end: 1px solid #d6dfdb;
+  font-size: 1.125rem;
+}
+
+.notification-items {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.75rem;
+  list-style: none;
+}
+
+.notification-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem 0.875rem;
+  border: 1px solid #e4ebe7;
+  border-radius: 0.625rem;
+}
+
+.notification-unread {
+  border-color: #b6d2c3;
+  border-inline-start: 0.25rem solid #28664d;
+  background: #edf5f0;
+}
+
+.notification-details {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+.notification-title {
+  margin: 0 0 0.25rem;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.notification-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  color: #51665c;
+  font-size: 0.8125rem;
+}
+
+.notification-state {
+  padding-inline: 0.5rem;
+  border-radius: 0.75rem;
+  background: #edf2ef;
+}
+
+.notification-unread .notification-state {
+  background: #d7ecdf;
+  color: #23513d;
+}
+
+.notification-panel button {
+  max-width: 100%;
+  min-height: 2.5rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: #23513d;
+  cursor: pointer;
+}
+
+.notification-panel button:not(:disabled):hover {
+  background: #e2ebe6;
+}
+
+.notification-panel button:disabled {
+  background: #e9efeb;
+  color: #51665c;
+  cursor: default;
+}
+
+.notification-panel button:focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
+}
+
+.notification-feedback {
+  margin: 0;
+  padding: 0.75rem 1.25rem;
+  color: #51665c;
+}
+
+.notification-item [role='alert'] {
+  flex-basis: 100%;
+  margin: 0;
   font-size: 0.875rem;
 }
 
-li + li {
-  margin-block-start: 0.5rem;
+.notification-panel [role='alert'] {
+  color: #8c3628;
+}
+
+.notification-more {
+  margin: 0 0.75rem 0.75rem;
 }
 </style>

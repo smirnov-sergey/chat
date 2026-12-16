@@ -102,14 +102,17 @@ test('marks only the chosen notification after confirmation and preserves a newl
   await flushPromises()
 
   const [unread, read] = wrapper.findAll('li')
-  expect(read.text()).toContain('Прочитано')
+  expect(unread.classes()).toContain('notification-unread')
+  expect(unread.get('.notification-state').text()).toBe('Непрочитано')
+  expect(read.classes()).not.toContain('notification-unread')
+  expect(read.get('.notification-state').text()).toBe('Прочитано')
   expect(read.find('button').exists()).toBe(false)
   const mark = unread.get('button')
   await mark.trigger('click')
   await mark.trigger('click')
   expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(mark.attributes('disabled')).toBeDefined()
-  expect(unread.text()).not.toContain('Прочитано')
+  expect(unread.get('.notification-state').text()).toBe('Непрочитано')
 
   const request = fetchMock.mock.calls[1][0]
   expect(request.method).toBe('PUT')
@@ -121,7 +124,8 @@ test('marks only the chosen notification after confirmation and preserves a newl
   finishMark?.(new Response(null, { status: 204 }))
   await flushPromises()
 
-  expect(unread.text()).toContain('Прочитано')
+  expect(unread.get('.notification-state').text()).toBe('Прочитано')
+  expect(unread.classes()).not.toContain('notification-unread')
   expect(unread.find('button').exists()).toBe(false)
   expect(wrapper.findAll('li')).toHaveLength(3)
   expect(wrapper.findAll('li')[2].get('button').text()).toBe('Отметить прочитанным')

@@ -129,6 +129,7 @@ async function signOut() {
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
         <button
+          class="panel-toggle"
           type="button"
           :aria-expanded="showNotifications"
           :aria-controls="showNotifications ? 'notification-list' : undefined"
@@ -137,7 +138,7 @@ async function signOut() {
           Уведомления
         </button>
         <button
-          class="profile-toggle"
+          class="panel-toggle"
           type="button"
           :aria-expanded="showProfile"
           aria-controls="current-profile"
@@ -289,7 +290,7 @@ async function signOut() {
   overflow-wrap: anywhere;
 }
 
-.profile-toggle {
+.panel-toggle {
   padding: 0.375rem 0.75rem;
   border: 1px solid #b9c9c0;
   border-radius: 0.625rem;
@@ -298,12 +299,12 @@ async function signOut() {
   cursor: pointer;
 }
 
-.profile-toggle[aria-expanded='true'] {
+.panel-toggle[aria-expanded='true'] {
   border-color: #b6d2c3;
   background: #d7ecdf;
 }
 
-.profile-toggle:focus-visible {
+.panel-toggle:focus-visible {
   outline: 2px solid #28664d;
   outline-offset: 2px;
 }
