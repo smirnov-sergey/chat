@@ -133,6 +133,7 @@ onUnmounted(() => controller.abort())
     :conversation-id="conversationId"
     :owner-id="currentUserId"
     @session-expired="emit('session-expired')"
+    @forbidden="showOwnerRequired('Исключать участников может только владелец группы.')"
   />
   <GroupLeaveAction
     v-if="groupOwnerId !== null && !isOwner"

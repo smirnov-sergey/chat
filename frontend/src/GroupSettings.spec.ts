@@ -68,9 +68,9 @@ test('loads and refreshes the group member list on demand', async () => {
   const request = fetchMock.mock.calls[1][0]
   expect(request.method).toBe('GET')
   expect(new URL(request.url).pathname).toBe('/api/conversations/7/group/members')
-  expect(members.findAll('li').map((item) => item.text())).toEqual(['anna', 'boris (владелец)'])
+  expect(members.findAll('li > span').map((item) => item.text())).toEqual(['anna', 'boris (владелец)'])
 
-  await members.get('button').trigger('click')
+  await members.get('ul + button').trigger('click')
   await flushPromises()
   expect(members.findAll('li').map((item) => item.text())).toEqual(['boris (владелец)'])
 })
@@ -102,6 +102,85 @@ test('reports an expired session when loading the member list returns 401', asyn
   await flushPromises()
 
   expect(wrapper.emitted('session-expired')).toHaveLength(1)
+})
+
+async function openMembersForRemoval(...responses: Response[]) {
+  const owner = { user_id: 42, username: 'boris' }
+  const anna = { user_id: 8, username: 'anna' }
+  const carol = { user_id: 9, username: 'carol' }
+  const fetchMock = stubRequests(42).mockResolvedValueOnce(Response.json([anna, owner, carol]))
+  for (const response of responses) {
+    fetchMock.mockResolvedValueOnce(response)
+  }
+  const wrapper = await openForm()
+  const members = wrapper.getComponent(GroupMembers)
+  await members.get('button').trigger('click')
+  await flushPromises()
+  return { wrapper, members, fetchMock }
+}
+
+test('excludes only the chosen member after confirmation', async () => {
+  const { members, fetchMock } = await openMembersForRemoval(new Response(null, { status: 204 }))
+  expect(members.find('[aria-label="Исключить boris"]').exists()).toBe(false)
+  const removeCarol = members.get('[aria-label="Исключить carol"]')
+  await removeCarol.trigger('click')
+  expect(members.text()).toContain('Исключить carol из группы?')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  await members.get('li div button + button').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(members.findAll('li')).toHaveLength(3)
+
+  await members.get('[aria-label="Исключить carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[2][0]
+  expect(request.method).toBe('DELETE')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/7/members/9')
+  expect(request.body).toBeNull()
+  expect(members.findAll('li > span').map((item) => item.text())).toEqual(['anna', 'boris (владелец)'])
+  expect(members.get('[role="status"]').text()).toBe('Участник carol исключён.')
+})
+
+test('refreshes the member list if the removal returns 404', async () => {
+  const { members, fetchMock } = await openMembersForRemoval(
+    new Response(null, { status: 404 }),
+    Response.json([{ user_id: 42, username: 'boris' }]),
+  )
+  await members.get('[aria-label="Исключить carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[3][0]
+  expect(request.method).toBe('GET')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/7/group/members')
+  expect(members.get('li').text()).toBe('boris (владелец)')
+})
+
+test('keeps the selected member and offers retry after a failed removal', async () => {
+  const { members } = await openMembersForRemoval(new Response(null, { status: 503 }))
+  await members.get('[aria-label="Исключить carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  expect(members.findAll('li')).toHaveLength(3)
+  expect(members.get('li div button').attributes('disabled')).toBeUndefined()
+  expect(members.get('[role="alert"]').text()).toContain('Не удалось подтвердить исключение')
+})
+
+test.each([401, 403])('handles lost access when the removal returns HTTP %i', async (status) => {
+  const { wrapper, members } = await openMembersForRemoval(new Response(null, { status }))
+  await members.get('[aria-label="Исключить carol"]').trigger('click')
+  await members.get('li div button').trigger('click')
+  await flushPromises()
+
+  if (status === 401) {
+    expect(wrapper.emitted('session-expired')).toHaveLength(1)
+  } else {
+    expect(wrapper.findComponent(GroupMembers).exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toBe('Исключать участников может только владелец группы.')
+  }
 })
 
 test('allows a group member to cancel leaving without a request', async () => {

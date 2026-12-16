@@ -175,27 +175,29 @@ export async function listGroupMembers(
   return data
 }
 
-export async function leaveGroup(
+export async function removeGroupMember(
   conversationId: number,
-  currentUserId: number,
+  memberId: number,
   signal: AbortSignal,
-): Promise<'left' | 'not-found' | 'session-expired' | 'owner-cannot-leave'> {
+): Promise<'removed' | 'not-found' | 'session-expired' | 'forbidden' | 'owner-cannot-leave'> {
   const { response } = await apiClient.DELETE('/conversations/{id}/members/{user_id}', {
-    params: { path: { id: conversationId, user_id: currentUserId } },
+    params: { path: { id: conversationId, user_id: memberId } },
     signal,
   })
 
   switch (response.status) {
     case 204:
-      return 'left'
+      return 'removed'
     case 401:
       return 'session-expired'
+    case 403:
+      return 'forbidden'
     case 404:
       return 'not-found'
     case 409:
       return 'owner-cannot-leave'
     default:
-      throw new Error(`Group leave request failed with HTTP ${response.status}`)
+      throw new Error(`Group member removal failed with HTTP ${response.status}`)
   }
 }
 
