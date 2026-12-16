@@ -55,12 +55,14 @@ onUnmounted(() => controller.abort())
 </script>
 
 <template>
-  <div class="group-leave">
-    <button v-if="!isConfirming" type="button" @click="isConfirming = true">Выйти из группы</button>
+  <div class="group-leave" :class="{ 'group-leave-confirm': isConfirming }">
+    <button v-if="!isConfirming" class="group-danger-action" type="button" @click="isConfirming = true">
+      Выйти из группы
+    </button>
     <template v-else>
       <p>После выхода переписка станет недоступна.</p>
       <div class="group-leave-actions">
-        <button type="button" :disabled="isLeaving" @click="leave">
+        <button class="group-danger-confirm" type="button" :disabled="isLeaving" @click="leave">
           {{ isLeaving ? 'Выходим…' : 'Подтвердить выход' }}
         </button>
         <button type="button" :disabled="isLeaving" @click="cancel">Отмена</button>
@@ -71,13 +73,17 @@ onUnmounted(() => controller.abort())
 </template>
 
 <style scoped>
-.group-leave {
-  margin-block-start: 1.5rem;
+.group-leave-confirm {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 0.625rem;
+  background: #fff0ec;
 }
 
 .group-leave-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.5rem;
 }
 </style>

@@ -67,19 +67,3 @@ onUnmounted(() => controller.abort())
     <p v-if="feedback" :role="feedback.role">{{ feedback.message }}</p>
   </form>
 </template>
-
-<style scoped>
-form {
-  display: grid;
-  gap: 0.375rem;
-  margin-block-start: 1.5rem;
-}
-
-input {
-  min-width: 0;
-}
-
-button {
-  justify-self: start;
-}
-</style>

@@ -104,7 +104,7 @@ onUnmounted(() => controller.abort())
       <button type="button" :disabled="pendingAction !== null" @click="createLink">
         Создать ссылку
       </button>
-      <button type="button" :disabled="pendingAction !== null" @click="revokeLink">
+      <button class="group-danger-action" type="button" :disabled="pendingAction !== null" @click="revokeLink">
         {{ pendingAction === 'revoke' ? 'Отзываем ссылку…' : 'Отозвать ссылку' }}
       </button>
     </div>
@@ -122,28 +122,9 @@ onUnmounted(() => controller.abort())
 </template>
 
 <style scoped>
-.group-invite-link {
-  display: grid;
-  gap: 0.375rem;
-  margin-block-start: 1.5rem;
-}
-
-.group-invite-link p,
-.group-invite-link h3 {
-  margin: 0;
-}
-
 .group-invite-link-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-input {
-  min-width: 0;
-}
-
-button {
-  justify-self: start;
+  gap: 0.5rem;
 }
 </style>

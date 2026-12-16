@@ -26,6 +26,7 @@ async function openForm() {
 test('allows the owner to send invitations to an existing group', async () => {
   const fetchMock = stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 204 }))
   const wrapper = await openForm()
+  expect(wrapper.get('[aria-labelledby="group-settings-title"] h2').text()).toBe('Настройки группы')
   await wrapper.get('textarea').setValue(' alice, bob\ncarol ')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -283,7 +284,7 @@ test('reports an expired session when leaving returns 401', async () => {
 test('creates an invite link with the token in the URL fragment and copies it', async () => {
   const fetchMock = stubRequests(42).mockResolvedValueOnce(Response.json({ token: 'test+token' }))
   const wrapper = await openForm()
-  const section = wrapper.get('section')
+  const section = wrapper.get('.group-invite-link')
   await section.get('button').trigger('click')
   await flushPromises()
 
@@ -310,17 +311,17 @@ test('hides the invite link tool when ownership changes before issuing a link', 
   stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 403 }))
   const wrapper = await openForm()
 
-  await wrapper.get('section button').trigger('click')
+  await wrapper.get('.group-invite-link button').trigger('click')
   await flushPromises()
 
-  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.find('.group-invite-link').exists()).toBe(false)
   expect(wrapper.get('[role="alert"]').text()).toBe('Приглашать пользователей может только владелец группы.')
 })
 
 test('revokes an existing link even when it is not shown in the form', async () => {
   const fetchMock = stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 204 }))
   const wrapper = await openForm()
-  const section = wrapper.get('section')
+  const section = wrapper.get('.group-invite-link')
   expect(section.find('input').exists()).toBe(false)
 
   const revoke = section.get('button + button')
@@ -341,7 +342,7 @@ test('keeps the displayed link until the server confirms revocation', async () =
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))
   const wrapper = await openForm()
-  const section = wrapper.get('section')
+  const section = wrapper.get('.group-invite-link')
   await section.get('button').trigger('click')
   await flushPromises()
   const link = section.get('input').element.value
@@ -363,7 +364,7 @@ test('keeps the displayed link until the server confirms revocation', async () =
 test('reports an expired session when revocation returns 401', async () => {
   stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 401 }))
   const wrapper = await openForm()
-  await wrapper.get('section button + button').trigger('click')
+  await wrapper.get('.group-invite-link button + button').trigger('click')
   await flushPromises()
 
   expect(wrapper.emitted('session-expired')).toHaveLength(1)
@@ -372,10 +373,10 @@ test('reports an expired session when revocation returns 401', async () => {
 test('hides link management when revocation returns 403', async () => {
   stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 403 }))
   const wrapper = await openForm()
-  await wrapper.get('section button + button').trigger('click')
+  await wrapper.get('.group-invite-link button + button').trigger('click')
   await flushPromises()
 
-  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.find('.group-invite-link').exists()).toBe(false)
   expect(wrapper.get('[role="alert"]').text()).toContain('только владелец группы')
 })
 

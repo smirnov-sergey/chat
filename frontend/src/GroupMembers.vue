@@ -126,20 +126,32 @@ onUnmounted(() => controller.abort())
     <button v-if="state.status === 'idle'" type="button" @click="load">Показать участников</button>
     <p v-else-if="state.status === 'loading'" role="status">Загружаем участников…</p>
     <template v-else-if="state.status === 'ready'">
-      <ul>
+      <ul class="group-member-list">
         <li v-for="member in state.members" :key="member.user_id">
-          <span>{{ member.username }}<span v-if="member.user_id === ownerId"> (владелец)</span></span>
+          <span class="group-member-name">
+            {{ member.username }}<span v-if="member.user_id === ownerId" class="group-member-owner"> (владелец)</span>
+          </span>
           <template v-if="member.user_id !== ownerId">
-            <div v-if="selection?.member.user_id === member.user_id">
+            <div
+              v-if="selection?.member.user_id === member.user_id"
+              class="group-member-confirm"
+              :class="{ 'group-member-confirm-remove': selection.type === 'remove' }"
+            >
               <p v-if="selection.type === 'remove'">Исключить {{ member.username }} из группы?</p>
               <p v-else>Передать владение группой пользователю {{ member.username }}? Вы останетесь участником.</p>
-              <button type="button" :disabled="isSubmitting" @click="submitAction">
+              <button
+                type="button"
+                :class="{ 'group-danger-confirm': selection.type === 'remove' }"
+                :disabled="isSubmitting"
+                @click="submitAction"
+              >
                 {{ selection.type === 'remove' ? 'Подтвердить исключение' : 'Подтвердить передачу' }}
               </button>
               <button type="button" :disabled="isSubmitting" @click="chooseAction(null)">Отмена</button>
             </div>
             <template v-else>
               <button
+                class="group-danger-action"
                 type="button"
                 :aria-label="`Исключить ${member.username}`"
                 :disabled="isSubmitting"
@@ -170,16 +182,53 @@ onUnmounted(() => controller.abort())
 </template>
 
 <style scoped>
-.group-members {
-  margin-block-start: 1.5rem;
+.group-member-list {
+  display: grid;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
-li + li {
-  margin-block-start: 0.5rem;
+.group-member-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem;
+  border: 1px solid #e4ebe7;
+  border-radius: 0.625rem;
+  background: #fff;
 }
 
-li > button,
-li button + button {
-  margin-inline-start: 0.5rem;
+.group-member-name {
+  flex: 1 1 8rem;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.group-member-owner {
+  color: #51665c;
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.group-member-confirm {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.625rem;
+  border-radius: 0.5rem;
+  background: #edf2ef;
+}
+
+.group-member-confirm-remove {
+  background: #fff0ec;
+}
+
+.group-member-confirm p {
+  flex-basis: 100%;
 }
 </style>
