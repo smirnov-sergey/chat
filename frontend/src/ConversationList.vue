@@ -27,6 +27,10 @@ const refreshFailed = ref(false)
 const streamStopped = ref(false)
 const selectedConversationId = ref<number | null>(null)
 const showHistoryOnMobile = ref(false)
+const narrowViewport = typeof window.matchMedia === 'function'
+  ? window.matchMedia('(max-width: 760px)')
+  : null
+const isNarrowViewport = ref(narrowViewport?.matches ?? false)
 const sidebarHeading = useTemplateRef('sidebarHeading')
 const backButton = useTemplateRef('backButton')
 const selectedConversation = computed(() => {
@@ -255,11 +259,17 @@ async function openNewConversation(action: 'favorites' | 'group') {
   }
 }
 
+function updateViewport(event: MediaQueryListEvent) {
+  isNarrowViewport.value = event.matches
+}
+
 onMounted(() => {
+  narrowViewport?.addEventListener('change', updateViewport)
   connectToListEvents()
   void load()
 })
 onUnmounted(() => {
+  narrowViewport?.removeEventListener('change', updateViewport)
   listEvents?.close()
   controller.abort()
   activeListRequest?.abort()
@@ -364,6 +374,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         :key="selectedConversation.id"
         :conversation-id="selectedConversation.id"
         :title="selectedConversation.title"
+        :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"
       />
       <GroupSettings

@@ -386,6 +386,27 @@ export function openConversationEvents(conversationId: number): EventSource | nu
   return openEventStream(`/api/conversations/${conversationId}/events`)
 }
 
+export async function advanceConversationReadMarker(
+  conversationId: number,
+  messageId: number,
+  signal: AbortSignal,
+): Promise<'saved' | 'session-expired'> {
+  const { response } = await apiClient.PUT('/conversations/{id}/messages/read-marker', {
+    params: { path: { id: conversationId } },
+    body: { message_id: messageId },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status !== 204) {
+    throw new Error(`Read marker request failed with HTTP ${response.status}`)
+  }
+
+  return 'saved'
+}
+
 export function openConversationListEvents(): EventSource | null {
   return openEventStream('/api/conversations/events')
 }

@@ -489,6 +489,7 @@ test('opens the selected conversation and shows the latest page in chronological
         next_cursor: 11,
       }),
     )
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -514,6 +515,7 @@ test('opens the selected conversation and shows the latest page in chronological
 })
 
 test('preserves the open draft when returning to the list and reopening the same conversation', async () => {
+  vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   const fetchMock = vi
     .fn()
     .mockResolvedValueOnce(Response.json([aliceConversation]))
@@ -527,13 +529,17 @@ test('preserves the open draft when returning to the list and reopening the same
   await flushPromises()
 
   expect(wrapper.classes()).toContain('is-history-visible')
-  await wrapper.getComponent(ConversationHistory).get('textarea').setValue('Черновик')
+  const history = wrapper.getComponent(ConversationHistory)
+  expect(history.props('isVisible')).toBe(true)
+  await history.get('textarea').setValue('Черновик')
   await wrapper.get('button.conversation-back').trigger('click')
 
   expect(wrapper.classes()).not.toContain('is-history-visible')
+  expect(history.props('isVisible')).toBe(false)
   await conversation.trigger('click')
 
   expect(wrapper.classes()).toContain('is-history-visible')
+  expect(history.props('isVisible')).toBe(true)
   expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })
@@ -551,6 +557,7 @@ test('cancels the previous history request when another conversation is selected
     .mockResolvedValueOnce(
       Response.json({ messages: [message(13, 9, 'Сообщение от Бориса')], next_cursor: null }),
     )
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()

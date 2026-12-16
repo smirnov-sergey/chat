@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
 import {
+  advanceConversationReadMarker,
   listConversationMessages,
   openConversationEvents,
   sendConversationMessage,
@@ -13,7 +14,7 @@ type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
-const props = defineProps<{ conversationId: number; title: string }>()
+const props = defineProps<{ conversationId: number; title: string; isVisible: boolean }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<HistoryState>({ status: 'loading' })
 const controller = new AbortController()
@@ -26,7 +27,11 @@ const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
-let lastReadId = 0
+const lastHistoryId = ref(0)
+const isPageVisible = ref(document.visibilityState !== 'hidden')
+const readMarkerFailed = ref(false)
+let confirmedReadId = 0
+let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
 
@@ -58,7 +63,7 @@ async function load() {
   try {
     const page = await requestPage()
     if (page !== null) {
-      lastReadId = page.messages[0]?.id ?? 0
+      lastHistoryId.value = page.messages[0]?.id ?? 0
       state.value = {
         status: 'ready',
         messages: [...page.messages].reverse(),
@@ -99,15 +104,15 @@ async function loadNewMessages() {
   try {
     while (newMessagesRequested) {
       newMessagesRequested = false
-      const page = await requestPage({ after_id: lastReadId })
+      const page = await requestPage({ after_id: lastHistoryId.value })
       if (page === null) {
         return
       }
 
-      if (page.next_cursor !== null && page.next_cursor <= lastReadId) {
+      if (page.next_cursor !== null && page.next_cursor <= lastHistoryId.value) {
         throw new Error('Message history cursor did not advance')
       }
-      lastReadId = page.next_cursor ?? page.messages.at(-1)?.id ?? lastReadId
+      lastHistoryId.value = page.next_cursor ?? page.messages.at(-1)?.id ?? lastHistoryId.value
       mergeMessages(page.messages)
 
       if (page.next_cursor !== null) {
@@ -122,6 +127,41 @@ async function loadNewMessages() {
     isLoadingNew.value = false
   }
 }
+
+function updatePageVisibility() {
+  isPageVisible.value = document.visibilityState !== 'hidden'
+}
+
+async function saveReadMarker() {
+  if (savingReadMarker || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+    return
+  }
+
+  savingReadMarker = true
+  readMarkerFailed.value = false
+  try {
+    while (props.isVisible && isPageVisible.value && lastHistoryId.value > confirmedReadId) {
+      const messageId = lastHistoryId.value
+      const result = await advanceConversationReadMarker(props.conversationId, messageId, controller.signal)
+      if (controller.signal.aborted) {
+        return
+      }
+      if (result === 'session-expired') {
+        emit('session-expired')
+        return
+      }
+      confirmedReadId = messageId
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      readMarkerFailed.value = true
+    }
+  } finally {
+    savingReadMarker = false
+  }
+}
+
+watch([lastHistoryId, () => props.isVisible, isPageVisible], saveReadMarker, { flush: 'post' })
 
 async function loadOlder() {
   const history = state.value
@@ -220,10 +260,12 @@ function connectToEvents() {
 }
 
 onMounted(() => {
+  document.addEventListener('visibilitychange', updatePageVisibility)
   connectToEvents()
   void load()
 })
 onUnmounted(() => {
+  document.removeEventListener('visibilitychange', updatePageVisibility)
   events?.close()
   controller.abort()
 })
@@ -252,6 +294,10 @@ onUnmounted(() => {
       </button>
       <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
       <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
+      <div v-if="readMarkerFailed">
+        <p role="alert">Не удалось отметить переписку прочитанной.</p>
+        <button type="button" @click="saveReadMarker">Повторить отметку чтения</button>
+      </div>
       <ul v-if="state.messages.length">
         <li v-for="message in state.messages" :key="message.id" class="message">
           {{ message.text }}
