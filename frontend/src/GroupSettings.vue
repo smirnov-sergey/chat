@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import GroupInviteLink from './GroupInviteLink.vue'
+import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupRenameForm from './GroupRenameForm.vue'
 import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
 import { parseInviteeUsernames } from './groupInvitees'
 
 const props = defineProps<{ conversationId: number; currentUserId: number; name: string }>()
-const emit = defineEmits<{ 'session-expired': []; renamed: [] }>()
+const emit = defineEmits<{ 'session-expired': []; renamed: []; left: [conversationId: number] }>()
 const controller = new AbortController()
-const isOwner = ref(false)
+const groupOwnerId = ref<number | null>(null)
+const isOwner = computed(() => groupOwnerId.value === props.currentUserId)
 const loadFailed = ref(false)
 const isSubmitting = ref(false)
 const input = ref('')
@@ -23,7 +25,7 @@ const invitationErrors = {
 
 function showOwnerRequired(message = invitationErrors.forbidden) {
   error.value = message
-  isOwner.value = false
+  groupOwnerId.value = null
 }
 
 async function loadOwner() {
@@ -37,7 +39,7 @@ async function loadOwner() {
       emit('session-expired')
       return
     }
-    isOwner.value = ownerId === props.currentUserId
+    groupOwnerId.value = ownerId
   } catch {
     if (!controller.signal.aborted) {
       loadFailed.value = true
@@ -124,6 +126,13 @@ onUnmounted(() => controller.abort())
     @renamed="emit('renamed')"
     @session-expired="emit('session-expired')"
     @forbidden="showOwnerRequired('Переименовывать группу может только её владелец.')"
+  />
+  <GroupLeaveAction
+    v-if="groupOwnerId !== null && !isOwner"
+    :conversation-id="conversationId"
+    :current-user-id="currentUserId"
+    @left="emit('left', $event)"
+    @session-expired="emit('session-expired')"
   />
 </template>
 

@@ -1,5 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
+import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupSettings from './GroupSettings.vue'
 
 enableAutoUnmount(afterEach)
@@ -35,6 +36,7 @@ test('allows the owner to send invitations to an existing group', async () => {
   expect(await invitation.json()).toEqual({ usernames: ['alice', 'bob', 'carol'] })
   expect(wrapper.get('[role="status"]').text()).toBe('Запрос на приглашение обработан.')
   expect(wrapper.get('textarea').element.value).toBe('')
+  expect(wrapper.findComponent(GroupLeaveAction).exists()).toBe(false)
 })
 
 test('hides owner controls from a regular group member', async () => {
@@ -46,6 +48,44 @@ test('hides owner controls from a regular group member', async () => {
   expect(wrapper.text()).not.toContain('Отозвать ссылку')
   expect(wrapper.text()).not.toContain('Переименовать группу')
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test('allows a group member to cancel leaving without a request', async () => {
+  const fetchMock = stubRequests(8)
+  const wrapper = await openForm()
+  const action = wrapper.getComponent(GroupLeaveAction)
+  await action.get('button').trigger('click')
+  expect(action.get('button').text()).toBe('Подтвердить выход')
+  await action.get('button + button').trigger('click')
+
+  expect(action.get('button').text()).toBe('Выйти из группы')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test.each([
+  { status: 409, message: 'Чтобы выйти из группы, сначала передайте владение другому участнику.' },
+  { status: 503, message: 'Не удалось подтвердить выход. Попробуйте ещё раз.' },
+])('keeps the group open when leaving returns HTTP $status', async ({ status, message }) => {
+  stubRequests(8).mockResolvedValueOnce(new Response(null, { status }))
+  const wrapper = await openForm()
+  const action = wrapper.getComponent(GroupLeaveAction)
+  await action.get('button').trigger('click')
+  await action.get('button').trigger('click')
+  await flushPromises()
+
+  expect(action.get('[role="alert"]').text()).toBe(message)
+  expect(wrapper.emitted('left')).toBeUndefined()
+})
+
+test('reports an expired session when leaving returns 401', async () => {
+  stubRequests(8).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openForm()
+  const action = wrapper.getComponent(GroupLeaveAction)
+  await action.get('button').trigger('click')
+  await action.get('button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toHaveLength(1)
 })
 
 test('creates an invite link with the token in the URL fragment and copies it', async () => {

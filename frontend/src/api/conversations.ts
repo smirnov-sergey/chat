@@ -152,6 +152,30 @@ export async function getGroupOwnerId(
   return data.owner_user_id
 }
 
+export async function leaveGroup(
+  conversationId: number,
+  currentUserId: number,
+  signal: AbortSignal,
+): Promise<'left' | 'not-found' | 'session-expired' | 'owner-cannot-leave'> {
+  const { response } = await apiClient.DELETE('/conversations/{id}/members/{user_id}', {
+    params: { path: { id: conversationId, user_id: currentUserId } },
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'left'
+    case 401:
+      return 'session-expired'
+    case 404:
+      return 'not-found'
+    case 409:
+      return 'owner-cannot-leave'
+    default:
+      throw new Error(`Group leave request failed with HTTP ${response.status}`)
+  }
+}
+
 type RenameGroupResult =
   | { status: 'renamed'; name: string }
   | { status: 'session-expired' | 'forbidden' | 'not-found' | 'invalid-name' }

@@ -78,6 +78,24 @@ async function backToConversations() {
   sidebarHeading.value?.focus()
 }
 
+function closeConversation() {
+  selectedConversationId.value = null
+  void backToConversations()
+}
+
+function onGroupLeft(conversationId: number) {
+  if (selectedConversationId.value === conversationId) {
+    closeConversation()
+  }
+  if (state.value.status === 'ready') {
+    state.value = {
+      status: 'ready',
+      conversations: state.value.conversations.filter((conversation) => conversation.id !== conversationId),
+    }
+  }
+  void load()
+}
+
 async function load() {
   activeListRequest?.abort()
   const request = new AbortController()
@@ -99,7 +117,11 @@ async function load() {
       emit('session-expired')
       return
     }
+    const hadOpenGroup = selectedConversation.value?.type === 'group'
     state.value = { status: 'ready', conversations }
+    if (hadOpenGroup && !selectedConversation.value) {
+      closeConversation()
+    }
   } catch {
     if (request.signal.aborted) {
       return
@@ -351,6 +373,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         :current-user-id="currentUserId"
         :name="selectedConversation.title"
         @renamed="load"
+        @left="onGroupLeft"
         @session-expired="emit('session-expired')"
       />
     </div>

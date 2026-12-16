@@ -2,6 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
+import GroupLeaveAction from './GroupLeaveAction.vue'
 import type { ConversationMessage, ConversationSummary } from './api/conversations'
 import { stubEventSource } from './test/stubEventSource'
 
@@ -289,6 +290,60 @@ const groupConversation = {
   type: 'group',
   title: 'Команда',
 } satisfies ConversationSummary
+
+test.each([204, 404])('closes the group after the leave request returns HTTP %i', async (status) => {
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([groupConversation, aliceConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
+    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  const action = wrapper.getComponent(GroupLeaveAction)
+  await action.get('button').trigger('click')
+  await action.get('button').trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[3][0]
+  expect(request.method).toBe('DELETE')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/9/members/1')
+  expect(request.body).toBeNull()
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+  expect(wrapper.findComponent(ConversationHistory).exists()).toBe(false)
+  expect(wrapper.findAll('li button').map((button) => button.text())).toEqual(['Алиса'])
+})
+
+test('closes an open group when SSE refreshes the list without it', async () => {
+  const streams = stubEventSource()
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  expect(wrapper.findComponent(ConversationHistory).exists()).toBe(true)
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+
+  expect(wrapper.get('li button').text()).toBe(groupConversation.title)
+  expect(wrapper.findComponent(ConversationHistory).exists()).toBe(false)
+})
 
 test('refreshes both group titles after renaming and preserves the message draft', async () => {
   const renamedGroup = { ...groupConversation, title: 'Наша команда' }
