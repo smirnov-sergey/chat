@@ -5,3 +5,8 @@ type Group struct {
 	OwnerUserID int64
 	Name        string
 }
+
+type GroupMember struct {
+	UserID   int64
+	Username string
+}

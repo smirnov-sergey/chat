@@ -59,6 +59,11 @@ type ConversationGroupResponse struct {
 	Name        string `json:"name"`
 }
 
+type ConversationGroupMemberResponse struct {
+	UserID   int64  `json:"user_id"`
+	Username string `json:"username"`
+}
+
 func ToConversationGroupResponse(group *conversation.Group) ConversationGroupResponse {
 	return ConversationGroupResponse{
 		ConversationResponse: ToConversationResponse(&group.Conversation),

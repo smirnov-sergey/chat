@@ -84,6 +84,10 @@ func (fake fakeConversationService) GetGroupByID(ctx context.Context, id, userID
 	return fake.getGroupByID(ctx, id, userID)
 }
 
+func (fakeConversationService) ListGroupMembers(context.Context, int64, int64) ([]conversation.GroupMember, error) {
+	panic("unexpected call to ListGroupMembers")
+}
+
 func (fake fakeConversationService) RenameGroup(ctx context.Context, id, userID int64, name string) (*conversation.Group, error) {
 	return fake.renameGroup(ctx, id, userID, name)
 }

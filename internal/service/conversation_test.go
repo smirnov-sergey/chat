@@ -47,6 +47,10 @@ func (fake fakeConversationRepository) GetGroupByIDForUser(ctx context.Context, 
 	return fake.getGroupByIDForUser(ctx, id, userID)
 }
 
+func (fakeConversationRepository) ListGroupMembersForOwner(context.Context, int64, int64) ([]conversation.GroupMember, error) {
+	panic("unexpected call to ListGroupMembersForOwner")
+}
+
 func (fake fakeConversationRepository) GetPersonalByUser(ctx context.Context, userID int64) (*conversation.Conversation, error) {
 	return fake.getPersonalByUser(ctx, userID)
 }

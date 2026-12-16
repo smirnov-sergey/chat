@@ -20,6 +20,7 @@ type ConversationService interface {
 	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
 	GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
 	GetGroupByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Group, error)
+	ListGroupMembers(ctx context.Context, conversationID, currentUserID int64) ([]conversation.GroupMember, error)
 	CreateDirect(ctx context.Context, currentUserID int64, recipientUsername string) (*conversation.Conversation, error)
 	CreatePersonal(ctx context.Context, currentUserID int64) (*conversation.Conversation, error)
 	CreateGroup(ctx context.Context, currentUserID int64, name string, usernames []string) (*conversation.Group, error)
@@ -186,6 +187,34 @@ func (h *ConversationHandler) GetGroupByID(w http.ResponseWriter, r *http.Reques
 	}
 
 	writeJSON(w, http.StatusOK, dto.ToConversationGroupResponse(group))
+}
+
+func (h *ConversationHandler) ListGroupMembers(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	currentUserID, ok := userIDFromContext(r.Context())
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	members, err := h.conversationService.ListGroupMembers(r.Context(), conversationID, currentUserID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	response := make([]dto.ConversationGroupMemberResponse, len(members))
+	for i, member := range members {
+		response[i] = dto.ConversationGroupMemberResponse{UserID: member.UserID, Username: member.Username}
+	}
+
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *ConversationHandler) RenameGroup(w http.ResponseWriter, r *http.Request) {

@@ -1037,6 +1037,49 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/group/members:
+    get:
+      summary: Список участников группы для владельца
+      operationId: listGroupMembers
+      description: Возвращает текущих участников, включая владельца, в порядке username. Ожидающие приглашения в список не входят.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      responses:
+        '200':
+          description: Текущие участники группы.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationGroupMemberResponse'
+        '400':
+          $ref: '#/components/responses/GroupInviteInvalidID'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          description: Группа отсутствует или текущий пользователь не является её владельцем.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/members/{user_id}:
     delete:
       summary: Выход из группы или исключение участника
@@ -2494,6 +2537,19 @@ components:
             minLength: 3
             description: После нормализации — 3–32 символа a–z, 0–9 и _.
           example: [anna, oleg]
+    ConversationGroupMemberResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - user_id
+        - username
+      properties:
+        user_id:
+          type: integer
+          format: int64
+          minimum: 1
+        username:
+          type: string
     ConversationGroupResponse:
       type: object
       additionalProperties: false

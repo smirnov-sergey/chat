@@ -26,7 +26,9 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		req.AddCookie(cookie)
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
 		_, data := doAppRequest(t, client, req, status)
 		return data
 	}
@@ -46,6 +48,7 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 	id := strconv.FormatInt(group.ID, 10)
 	conversationPath := "/conversations/" + id
 	detailsPath := conversationPath + "/group"
+	membersPath := detailsPath + "/members"
 	namePath := detailsPath + "/name"
 	ownerPath := detailsPath + "/owner"
 	transferBody := `{"user_id":` + strconv.FormatInt(member.ID, 10) + `}`
@@ -87,10 +90,30 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 		}
 		return transfers
 	}
+	readMembers := func(cookie *http.Cookie) []dto.ConversationGroupMemberResponse {
+		t.Helper()
+		data := request(http.MethodGet, membersPath, "", cookie, http.StatusOK)
+		var members []dto.ConversationGroupMemberResponse
+		if err := json.Unmarshal(data, &members); err != nil {
+			t.Fatalf("group members = %s, error = %v", data, err)
+		}
+		return members
+	}
 
 	request(http.MethodGet, detailsPath, "", memberCookie, http.StatusNotFound)
+	request(http.MethodGet, membersPath, "", nil, http.StatusUnauthorized)
+	request(http.MethodGet, membersPath, "", memberCookie, http.StatusNotFound)
+	if members := readMembers(ownerCookie); len(members) != 1 || members[0].UserID != group.OwnerUserID {
+		t.Fatalf("group members before acceptance = %+v, want only the owner", members)
+	}
 	request(http.MethodPut, ownerPath, transferBody, ownerCookie, http.StatusNotFound)
 	request(http.MethodPatch, "/conversations/invitations/"+id, `{"status":"accepted"}`, memberCookie, http.StatusNoContent)
+	request(http.MethodGet, membersPath, "", memberCookie, http.StatusNotFound)
+	if members := readMembers(ownerCookie); len(members) != 2 || !slices.Contains(members, dto.ConversationGroupMemberResponse{
+		UserID: member.ID, Username: member.Username,
+	}) {
+		t.Fatalf("group members after acceptance = %+v, want owner and %s", members, member.Username)
+	}
 	assertGroup(request(http.MethodGet, detailsPath, "", memberCookie, http.StatusOK), group.OwnerUserID, initialName)
 	assertTitle(ownerCookie, initialName)
 	assertTitle(memberCookie, initialName)
@@ -114,6 +137,7 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 		t.Fatalf("ownership notifications before transfer = %+v, want none", items)
 	}
 	assertGroup(request(http.MethodPut, ownerPath, transferBody, ownerCookie, http.StatusOK), member.ID, newName)
+	request(http.MethodGet, membersPath, "", ownerCookie, http.StatusNotFound)
 	items := readOwnershipNotifications(memberCookie)
 	if len(items) != 1 || items[0].ID <= 0 || items[0].ReadAt != nil || items[0].CreatedAt.IsZero() {
 		t.Fatalf("new owner's notifications = %+v, want one unread ownership transfer", items)
@@ -132,6 +156,9 @@ func testAppConversationGroupManagement(t *testing.T, ctx context.Context, clien
 	request(http.MethodDelete, conversationPath+"/members/"+strconv.FormatInt(member.ID, 10), "", memberCookie, http.StatusConflict)
 
 	request(http.MethodDelete, leavePath, "", ownerCookie, http.StatusNoContent)
+	if members := readMembers(memberCookie); len(members) != 1 || members[0].UserID != member.ID {
+		t.Fatalf("group members after departure = %+v, want only the new owner", members)
+	}
 	request(http.MethodGet, detailsPath, "", ownerCookie, http.StatusNotFound)
 	assertTitle(ownerCookie, "")
 	assertGroup(request(http.MethodGet, detailsPath, "", memberCookie, http.StatusOK), member.ID, finalName)

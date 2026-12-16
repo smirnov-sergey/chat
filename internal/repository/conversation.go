@@ -166,6 +166,40 @@ func (repo *ConversationRepository) GetGroupByIDForUser(ctx context.Context, con
 	return group, nil
 }
 
+func (repo *ConversationRepository) ListGroupMembersForOwner(ctx context.Context, conversationID, ownerID int64) ([]conversation.GroupMember, error) {
+	rows, err := repo.db.QueryContext(ctx, `
+		SELECT u.id, u.username
+		FROM conversations_group g
+			JOIN conversations_members m ON m.conversation_id = g.conversation_id
+			JOIN users u ON u.id = m.user_id
+		WHERE g.conversation_id = $1
+		  AND g.owner_user_id = $2
+		ORDER BY u.username`, conversationID, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("list group members: %w", err)
+	}
+	defer rows.Close()
+
+	var members []conversation.GroupMember
+	for rows.Next() {
+		var member conversation.GroupMember
+		if err := rows.Scan(&member.UserID, &member.Username); err != nil {
+			return nil, fmt.Errorf("scan group member: %w", err)
+		}
+		members = append(members, member)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read group members: %w", err)
+	}
+
+	if len(members) == 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	return members, nil
+}
+
 func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
 	rows, err := repo.db.QueryContext(ctx, `
 		SELECT c.id,

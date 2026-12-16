@@ -30,6 +30,7 @@ type ConversationRepository interface {
 	GetDirectByUsers(ctx context.Context, firstUserID, secondUserID int64) (*conversation.Conversation, error)
 	GetPersonalByUser(ctx context.Context, userID int64) (*conversation.Conversation, error)
 	GetGroupByIDForUser(ctx context.Context, conversationID, currentUserID int64) (*conversation.Group, error)
+	ListGroupMembersForOwner(ctx context.Context, conversationID, ownerID int64) ([]conversation.GroupMember, error)
 }
 
 type ConversationDirectStore interface {
@@ -133,6 +134,18 @@ func (s *ConversationService) GetGroupByID(ctx context.Context, conversationID, 
 	}
 
 	return group, nil
+}
+
+func (s *ConversationService) ListGroupMembers(ctx context.Context, conversationID, currentUserID int64) ([]conversation.GroupMember, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	return s.repository.ListGroupMembersForOwner(ctx, conversationID, currentUserID)
 }
 
 func (s *ConversationService) CreateDirect(ctx context.Context, currentUserID int64, recipientUsername string) (*conversation.Conversation, error) {
