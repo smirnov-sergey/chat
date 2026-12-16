@@ -107,14 +107,18 @@ async function signOut() {
 </script>
 
 <template>
-  <main class="chat-app">
-    <h1>Chat</h1>
-    <p role="status">{{ statusText[status] }}</p>
+  <main class="chat-app" :class="{ 'auth-page': session.status !== 'signed-in' }">
+    <header class="app-heading">
+      <h1>Chat</h1>
+      <p class="server-status" :data-state="status" role="status">{{ statusText[status] }}</p>
+    </header>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
     <template v-else-if="session.status === 'guest'">
       <p v-if="isLoggingOut" role="status">Выходим…</p>
       <template v-else>
-        <p v-if="inviteToken">Войдите или зарегистрируйтесь, чтобы вступить в группу по ссылке.</p>
+        <p v-if="inviteToken" class="auth-invite-hint">
+          Войдите или зарегистрируйтесь, чтобы вступить в группу по ссылке.
+        </p>
         <AuthForm @signed-in="showSignedInUser" />
       </template>
     </template>
@@ -187,6 +191,80 @@ async function signOut() {
   padding: 0.75rem clamp(0.5rem, 3vw, 1.5rem) 2rem;
   color: #172033;
   font: 1rem/1.5 system-ui, sans-serif;
+}
+
+.auth-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  max-width: none;
+  min-height: calc(100svh - 1rem);
+  padding: clamp(1rem, 5vw, 3rem);
+  background:
+    radial-gradient(ellipse at 18% 8%, #d2e8dc, transparent 53%),
+    radial-gradient(ellipse at 92% 93%, #e9e2d4, transparent 49%),
+    #eef3ef;
+  color: #23332d;
+}
+
+.auth-page .app-heading {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem 1rem;
+  width: min(100%, 26rem);
+  padding-inline: 0.25rem;
+}
+
+.auth-page h1 {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin: 0;
+  font-size: 1.375rem;
+  letter-spacing: -0.035em;
+}
+
+.auth-page h1::before {
+  display: block;
+  width: 1.875rem;
+  height: 1.875rem;
+  border-radius: 0.625rem 0.625rem 0.625rem 0.1875rem;
+  background:
+    linear-gradient(#fff, #fff) center 40% / 0.875rem 2px no-repeat,
+    linear-gradient(#fff, #fff) 42% 60% / 0.625rem 2px no-repeat,
+    #28664d;
+  content: '';
+}
+
+.auth-page .server-status {
+  margin: 0;
+  padding: 0.25rem 0.625rem;
+  border-radius: 1rem;
+  background: #e2ebe6;
+  color: #38564a;
+  font-size: 0.8125rem;
+}
+
+.auth-page .server-status[data-state='error'] {
+  background: #fff0ec;
+  color: #8c3628;
+}
+
+.auth-invite-hint {
+  box-sizing: border-box;
+  width: min(100%, 26rem);
+  margin: 0;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid #b6d2c3;
+  border-radius: 0.625rem;
+  background: #e5f1ea;
+  color: #23513d;
+  font-size: 0.875rem;
 }
 
 .session-controls {

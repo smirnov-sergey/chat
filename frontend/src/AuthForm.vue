@@ -69,9 +69,9 @@ function toggleMode() {
 </script>
 
 <template>
-  <section aria-labelledby="auth-title">
+  <section class="auth-card" aria-labelledby="auth-title">
     <h2 id="auth-title">{{ text.title }}</h2>
-    <form @submit.prevent="submit">
+    <form :aria-busy="isSubmitting" @submit.prevent="submit">
       <div>
         <label for="auth-username">Имя пользователя</label>
         <input
@@ -103,11 +103,115 @@ function toggleMode() {
         />
         <small v-if="mode === 'register'" id="password-hint">От 15 до 128 символов.</small>
       </div>
-      <p v-if="error" role="alert">{{ error }}</p>
+      <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
       <button type="submit" :disabled="isSubmitting">
         {{ isSubmitting ? text.pending : text.submit }}
       </button>
     </form>
-    <button type="button" :disabled="isSubmitting" @click="toggleMode">{{ text.switchMode }}</button>
+    <button class="auth-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
+      {{ text.switchMode }}
+    </button>
   </section>
 </template>
+
+<style scoped>
+.auth-card {
+  box-sizing: border-box;
+  display: grid;
+  gap: 1.25rem;
+  width: min(100%, 26rem);
+  padding: clamp(1.125rem, 4vw, 2rem);
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #fff;
+  box-shadow: 0 1rem 2.5rem #23332d12;
+}
+
+h2 {
+  margin: 0;
+  font-size: clamp(1.375rem, 4vw, 1.75rem);
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+
+form,
+form > div {
+  display: grid;
+  min-width: 0;
+}
+
+form {
+  gap: 1rem;
+}
+
+form > div {
+  gap: 0.375rem;
+}
+
+label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.875rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fafcfb;
+  color: inherit;
+}
+
+small {
+  color: #51665c;
+  font-size: 0.8125rem;
+}
+
+button {
+  min-height: 2.875rem;
+  padding: 0.625rem 1rem;
+  border: 1px solid #28664d;
+  border-radius: 0.625rem;
+  background: #28664d;
+  color: #fff;
+  cursor: pointer;
+}
+
+button[type='submit']:not(:disabled):hover {
+  background: #23513d;
+}
+
+.auth-switch {
+  border-color: #b9c9c0;
+  background: #fff;
+  color: #23513d;
+}
+
+.auth-switch:not(:disabled):hover {
+  background: #edf2ef;
+}
+
+button:disabled {
+  border-color: #d6dfdb;
+  background: #e9efeb;
+  color: #51665c;
+  cursor: default;
+}
+
+:is(input, button):focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
+}
+
+.auth-error {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.625rem;
+  background: #fff0ec;
+  color: #8c3628;
+  font-size: 0.875rem;
+}
+</style>

@@ -38,6 +38,28 @@ test('submits the credentials and emits the profile returned by the server', asy
   expect(wrapper.emitted('signed-in')).toEqual([[currentUser]])
 })
 
+test('exposes the pending sign-in state and temporarily disables the form actions', async () => {
+  let finishRequest: ((response: Response) => void) | undefined
+  const pendingRequest = new Promise<Response>((resolve) => {
+    finishRequest = resolve
+  })
+  vi.stubGlobal('fetch', vi.fn().mockReturnValue(pendingRequest))
+  const wrapper = mount(AuthForm)
+  await wrapper.get('input[name="username"]').setValue('alice')
+  await wrapper.get('input[name="password"]').setValue('sample password')
+  await wrapper.get('form').trigger('submit')
+
+  expect(wrapper.get('form').attributes('aria-busy')).toBe('true')
+  expect(wrapper.get('button[type="submit"]').text()).toBe('Входим…')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('button[type="button"]').attributes('disabled')).toBeDefined()
+
+  finishRequest?.(Response.json(currentUser))
+  await flushPromises()
+
+  expect(wrapper.get('form').attributes('aria-busy')).toBe('false')
+})
+
 test.each([
   { status: 401, message: 'Неверное имя пользователя или пароль' },
   { status: 429, message: 'Слишком много попыток. Попробуйте позже.' },
