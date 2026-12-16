@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
-import GroupInviteForm from './GroupInviteForm.vue'
+import GroupSettings from './GroupSettings.vue'
 import { parseInviteeUsernames } from './groupInvitees'
 import {
   createDirectConversation,
@@ -344,11 +344,13 @@ defineExpose({ refresh: load, openAfterRefresh })
         :title="selectedConversation.title"
         @session-expired="emit('session-expired')"
       />
-      <GroupInviteForm
+      <GroupSettings
         v-if="selectedConversation.type === 'group'"
-        :key="`invite-${selectedConversation.id}`"
+        :key="`settings-${selectedConversation.id}`"
         :conversation-id="selectedConversation.id"
         :current-user-id="currentUserId"
+        :name="selectedConversation.title"
+        @renamed="load"
         @session-expired="emit('session-expired')"
       />
     </div>

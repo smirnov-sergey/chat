@@ -290,6 +290,47 @@ const groupConversation = {
   title: 'Команда',
 } satisfies ConversationSummary
 
+test('refreshes both group titles after renaming and preserves the message draft', async () => {
+  const renamedGroup = { ...groupConversation, title: 'Наша команда' }
+  const details = {
+    id: groupConversation.id,
+    type: 'group',
+    name: groupConversation.title,
+    created_at: groupConversation.created_at,
+    owner_user_id: 1,
+  }
+  const fetchMock = vi
+    .fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json(details))
+    .mockResolvedValueOnce(Response.json({ ...details, name: renamedGroup.title }))
+    .mockResolvedValueOnce(Response.json([renamedGroup]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  const history = wrapper.getComponent(ConversationHistory)
+  await history.get('textarea').setValue('Черновик')
+  const form = wrapper.get('form[aria-labelledby="rename-group-title"]')
+  expect(form.get('input').element.value).toBe(groupConversation.title)
+
+  await form.get('input').setValue(' Наша команда ')
+  await form.trigger('submit')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[3][0]
+  expect(request.method).toBe('PATCH')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/9/group/name')
+  expect(await request.json()).toEqual({ name: ' Наша команда ' })
+  expect(wrapper.get('li button').text()).toBe(renamedGroup.title)
+  expect(history.get('h2').text()).toBe(renamedGroup.title)
+  expect(history.get('textarea').element.value).toBe('Черновик')
+  expect(form.get('input').element.value).toBe(renamedGroup.title)
+})
+
 async function fillGroupForm(invitees: string) {
   const wrapper = mountList()
   await flushPromises()

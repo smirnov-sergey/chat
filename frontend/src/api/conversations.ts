@@ -152,6 +152,39 @@ export async function getGroupOwnerId(
   return data.owner_user_id
 }
 
+type RenameGroupResult =
+  | { status: 'renamed'; name: string }
+  | { status: 'session-expired' | 'forbidden' | 'not-found' | 'invalid-name' }
+
+export async function renameGroup(
+  conversationId: number,
+  name: string,
+  signal: AbortSignal,
+): Promise<RenameGroupResult> {
+  const { data, response } = await apiClient.PATCH('/conversations/{id}/group/name', {
+    params: { path: { id: conversationId } },
+    body: { name },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return { status: 'session-expired' }
+    case 403:
+      return { status: 'forbidden' }
+    case 404:
+      return { status: 'not-found' }
+    case 400:
+    case 413:
+      return { status: 'invalid-name' }
+  }
+  if (response.status !== 200 || data?.type !== 'group' || typeof data.name !== 'string') {
+    throw new Error(`Unexpected group rename response (HTTP ${response.status})`)
+  }
+
+  return { status: 'renamed', name: data.name }
+}
+
 export async function inviteGroupUsers(
   conversationId: number,
   usernames: string[],

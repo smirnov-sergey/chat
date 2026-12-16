@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
-import GroupInviteForm from './GroupInviteForm.vue'
+import GroupSettings from './GroupSettings.vue'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -14,7 +14,9 @@ function stubRequests(ownerId: number) {
 }
 
 async function openForm() {
-  const wrapper = mount(GroupInviteForm, { props: { conversationId: 7, currentUserId: 42 } })
+  const wrapper = mount(GroupSettings, {
+    props: { conversationId: 7, currentUserId: 42, name: 'Команда' },
+  })
   await flushPromises()
   return wrapper
 }
@@ -35,13 +37,14 @@ test('allows the owner to send invitations to an existing group', async () => {
   expect(wrapper.get('textarea').element.value).toBe('')
 })
 
-test('hides the invitation form from a regular group member', async () => {
+test('hides owner controls from a regular group member', async () => {
   const fetchMock = stubRequests(8)
   const wrapper = await openForm()
 
   expect(wrapper.find('form').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('Создать ссылку')
   expect(wrapper.text()).not.toContain('Отозвать ссылку')
+  expect(wrapper.text()).not.toContain('Переименовать группу')
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
@@ -164,4 +167,47 @@ test('keeps entered usernames when the server cannot find an invitee', async () 
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Проверьте имена пользователей и доступ к группе.')
   expect(wrapper.get('textarea').element.value).toBe('unknown_user')
+})
+
+test.each([
+  { status: 400, message: 'Укажите название от 1 до 100 символов.' },
+  { status: 404, message: 'Группа недоступна.' },
+  { status: 503, message: 'Не удалось сохранить название. Попробуйте ещё раз.' },
+])('keeps the entered group name after HTTP $status', async ({ status, message }) => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status }))
+  const wrapper = await openForm()
+  const form = wrapper.get('form[aria-labelledby="rename-group-title"]')
+
+  await form.get('input').setValue('Новое название')
+  await form.trigger('submit')
+  await flushPromises()
+
+  expect(form.get('[role="alert"]').text()).toBe(message)
+  expect(form.get('input').element.value).toBe('Новое название')
+  expect(wrapper.emitted('renamed')).toBeUndefined()
+})
+
+test('reports an expired session when renaming returns 401', async () => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openForm()
+  const form = wrapper.get('form[aria-labelledby="rename-group-title"]')
+
+  await form.get('input').setValue('Новое название')
+  await form.trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toHaveLength(1)
+})
+
+test('hides owner controls when renaming returns 403', async () => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 403 }))
+  const wrapper = await openForm()
+  const form = wrapper.get('form[aria-labelledby="rename-group-title"]')
+
+  await form.get('input').setValue('Новое название')
+  await form.trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.find('form').exists()).toBe(false)
+  expect(wrapper.get('[role="alert"]').text()).toContain('только её владелец')
 })

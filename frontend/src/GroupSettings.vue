@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
 import GroupInviteLink from './GroupInviteLink.vue'
+import GroupRenameForm from './GroupRenameForm.vue'
 import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
 import { parseInviteeUsernames } from './groupInvitees'
 
-const props = defineProps<{ conversationId: number; currentUserId: number }>()
-const emit = defineEmits<{ 'session-expired': [] }>()
+const props = defineProps<{ conversationId: number; currentUserId: number; name: string }>()
+const emit = defineEmits<{ 'session-expired': []; renamed: [] }>()
 const controller = new AbortController()
 const isOwner = ref(false)
 const loadFailed = ref(false)
@@ -20,8 +21,8 @@ const invitationErrors = {
   invalid: 'Проверьте имена пользователей. Укажите от 1 до 50 имён.',
 }
 
-function showOwnerRequired() {
-  error.value = invitationErrors.forbidden
+function showOwnerRequired(message = invitationErrors.forbidden) {
+  error.value = message
   isOwner.value = false
 }
 
@@ -115,6 +116,14 @@ onUnmounted(() => controller.abort())
     :conversation-id="conversationId"
     @session-expired="emit('session-expired')"
     @forbidden="showOwnerRequired"
+  />
+  <GroupRenameForm
+    v-if="isOwner"
+    :conversation-id="conversationId"
+    :name="name"
+    @renamed="emit('renamed')"
+    @session-expired="emit('session-expired')"
+    @forbidden="showOwnerRequired('Переименовывать группу может только её владелец.')"
   />
 </template>
 
