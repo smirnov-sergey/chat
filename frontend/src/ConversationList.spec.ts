@@ -131,6 +131,35 @@ test('shows conversation titles in the order received from the server', async ()
   expect(wrapper.findAll('li').map((item) => item.text())).toEqual(['Команда', 'Алиса', 'Избранное'])
 })
 
+test('describes an unread conversation and updates its badge from list events', async () => {
+  const streams = stubEventSource()
+  const unreadConversation = { ...aliceConversation, has_unread: true }
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([unreadConversation, favoritesConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation, favoritesConversation]))
+    .mockResolvedValueOnce(Response.json([unreadConversation, favoritesConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  const [unread, read] = wrapper.findAll('.conversation-list button')
+  expect(unread.attributes('aria-labelledby')).toBe('conversation-title-8')
+  expect(unread.get('#conversation-title-8').text()).toBe('Алиса')
+  expect(unread.attributes('aria-describedby')).toBe('conversation-unread-8')
+  expect(unread.get('#conversation-unread-8').text()).toBe('Непрочитано')
+  expect(read.find('.conversation-unread').exists()).toBe(false)
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(unread.find('.conversation-unread').exists()).toBe(false)
+  expect(unread.attributes('aria-describedby')).toBeUndefined()
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(unread.get('.conversation-unread').text()).toBe('Непрочитано')
+})
+
 test('shows an empty state when the account has no conversations', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])))
   const wrapper = mountList()

@@ -303,10 +303,19 @@ defineExpose({ refresh: load, openAfterRefresh })
             <button
               type="button"
               :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
+              :aria-labelledby="`conversation-title-${conversation.id}`"
+              :aria-describedby="conversation.has_unread ? `conversation-unread-${conversation.id}` : undefined"
               :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
               @click="openConversation(conversation.id)"
             >
-              {{ conversation.title }}
+              <span :id="`conversation-title-${conversation.id}`">{{ conversation.title }}</span>
+              <span
+                v-if="conversation.has_unread"
+                :id="`conversation-unread-${conversation.id}`"
+                class="conversation-unread"
+              >
+                Непрочитано
+              </span>
             </button>
           </li>
         </ul>
@@ -420,6 +429,11 @@ defineExpose({ refresh: load, openAfterRefresh })
 }
 
 .conversation-list button {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: 1px solid #cbd5e1;
@@ -433,6 +447,15 @@ defineExpose({ refresh: load, openAfterRefresh })
 .conversation-list button[aria-current='true'] {
   border-color: #2563eb;
   background: #eaf2ff;
+  font-weight: 600;
+}
+
+.conversation-unread {
+  padding: 0.125rem 0.5rem;
+  border-radius: 0.75rem;
+  background: #dbeafe;
+  color: #1e3a8a;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
