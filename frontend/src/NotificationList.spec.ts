@@ -42,7 +42,7 @@ test('shows notification types and appends the next page using both cursor field
   expect(wrapper.findAll('li')).toHaveLength(2)
   expect(wrapper.get('time').attributes('datetime')).toBe(invitation.created_at)
 
-  await wrapper.get('button').trigger('click')
+  await wrapper.get('#notification-list > button').trigger('click')
   await flushPromises()
 
   const query = new URL(fetchMock.mock.calls[1][0].url).searchParams
@@ -53,7 +53,7 @@ test('shows notification types and appends the next page using both cursor field
   expect(items[0].text()).toContain('Приглашение в группу')
   expect(items[1].text()).toContain('Вам передали владение группой')
   expect(items[2].text()).toContain('Вас упомянули в сообщении')
-  expect(wrapper.find('button').exists()).toBe(false)
+  expect(wrapper.find('#notification-list > button').exists()).toBe(false)
 })
 
 test('retains the first page and retries its cursor after a failed request for more', async () => {
@@ -64,13 +64,14 @@ test('retains the first page and retries its cursor after a failed request for m
   )
   const wrapper = mount(NotificationList)
   await flushPromises()
-  await wrapper.get('button').trigger('click')
+  await wrapper.get('#notification-list > button').trigger('click')
   await flushPromises()
 
   expect(wrapper.findAll('li')).toHaveLength(2)
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить уведомления.')
-  expect(wrapper.get('button').text()).toBe('Повторить')
-  await wrapper.get('button').trigger('click')
+  const retry = wrapper.get('#notification-list > button')
+  expect(retry.text()).toBe('Повторить')
+  await retry.trigger('click')
   await flushPromises()
 
   expect(fetchMock.mock.calls[2][0].url).toBe(fetchMock.mock.calls[1][0].url)
@@ -84,4 +85,79 @@ test('shows the empty list', async () => {
   await flushPromises()
 
   expect(wrapper.get('[role="status"]').text()).toBe('У вас пока нет уведомлений.')
+})
+
+test('marks only the chosen notification after confirmation and preserves a newly loaded page', async () => {
+  let finishMark: ((response: Response) => void) | undefined
+  const pendingMark = new Promise<Response>((resolve) => {
+    finishMark = resolve
+  })
+  const alreadyRead = { ...transfer, read_at: transfer.created_at }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ notifications: [invitation, alreadyRead], next_cursor: cursor }))
+    .mockReturnValueOnce(pendingMark)
+    .mockResolvedValueOnce(Response.json({ notifications: [mention], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(NotificationList)
+  await flushPromises()
+
+  const [unread, read] = wrapper.findAll('li')
+  expect(read.text()).toContain('Прочитано')
+  expect(read.find('button').exists()).toBe(false)
+  const mark = unread.get('button')
+  await mark.trigger('click')
+  await mark.trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(mark.attributes('disabled')).toBeDefined()
+  expect(unread.text()).not.toContain('Прочитано')
+
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('PUT')
+  expect(new URL(request.url).pathname).toBe('/api/notifications/8/read')
+  expect(request.body).toBeNull()
+  await wrapper.get('#notification-list > button').trigger('click')
+  await flushPromises()
+
+  finishMark?.(new Response(null, { status: 204 }))
+  await flushPromises()
+
+  expect(unread.text()).toContain('Прочитано')
+  expect(unread.find('button').exists()).toBe(false)
+  expect(wrapper.findAll('li')).toHaveLength(3)
+  expect(wrapper.findAll('li')[2].get('button').text()).toBe('Отметить прочитанным')
+})
+
+test('allows retrying a failed read mark', async () => {
+  const fetchMock = stubFetch(
+    Response.json({ notifications: [invitation], next_cursor: null }),
+    new Response(null, { status: 503 }),
+    new Response(null, { status: 204 }),
+  )
+  const wrapper = mount(NotificationList)
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('li [role="alert"]').text()).toContain('Не удалось отметить уведомление прочитанным.')
+  expect(wrapper.get('li button').attributes('disabled')).toBeUndefined()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls[2][0].url).toBe(fetchMock.mock.calls[1][0].url)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('li').text()).toContain('Прочитано')
+})
+
+test('reports an expired session when marking a notification returns 401', async () => {
+  stubFetch(
+    Response.json({ notifications: [invitation], next_cursor: null }),
+    new Response(null, { status: 401 }),
+  )
+  const wrapper = mount(NotificationList)
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toHaveLength(1)
+  expect(wrapper.get('li button').text()).toBe('Отметить прочитанным')
 })

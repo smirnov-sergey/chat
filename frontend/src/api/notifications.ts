@@ -30,3 +30,22 @@ export async function listNotifications(
 
   return data
 }
+
+export async function markNotificationRead(
+  notificationId: number,
+  signal: AbortSignal,
+): Promise<'saved' | 'session-expired'> {
+  const { response } = await apiClient.PUT('/notifications/{id}/read', {
+    params: { path: { id: notificationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status !== 204) {
+    throw new Error(`Marking the notification as read failed with HTTP ${response.status}`)
+  }
+
+  return 'saved'
+}

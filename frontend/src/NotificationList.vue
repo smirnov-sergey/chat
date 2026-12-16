@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
-import { listNotifications, type Notification, type NotificationPage } from './api/notifications'
+import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { listNotifications, markNotificationRead, type Notification, type NotificationPage } from './api/notifications'
 
 const emit = defineEmits<{ 'session-expired': [] }>()
 const page = ref<NotificationPage | null>(null)
 const isLoading = ref(false)
 const loadFailed = ref(false)
+const readMarks = reactive(new Map<number, 'saving' | 'saved' | 'error'>())
 const controller = new AbortController()
 
 const notificationText: Record<Notification['kind'], string> = {
@@ -16,6 +17,36 @@ const notificationText: Record<Notification['kind'], string> = {
 
 function formatTime(value: string) {
   return new Date(value).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+function isRead(notification: Notification) {
+  return notification.read_at !== null || readMarks.get(notification.id) === 'saved'
+}
+
+async function markRead(notification: Notification) {
+  const id = notification.id
+  if (isRead(notification) || readMarks.get(id) === 'saving') {
+    return
+  }
+
+  readMarks.set(id, 'saving')
+  try {
+    const result = await markNotificationRead(id, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      readMarks.delete(id)
+      emit('session-expired')
+      return
+    }
+
+    readMarks.set(id, 'saved')
+  } catch {
+    if (!controller.signal.aborted) {
+      readMarks.set(id, 'error')
+    }
+  }
 }
 
 async function load() {
@@ -61,6 +92,18 @@ onUnmounted(() => controller.abort())
         <li v-for="notification in page.notifications" :key="notification.id">
           {{ notificationText[notification.kind] }}
           <time :datetime="notification.created_at">{{ formatTime(notification.created_at) }}</time>
+          <span v-if="isRead(notification)">Прочитано</span>
+          <button
+            v-else
+            type="button"
+            :disabled="readMarks.get(notification.id) === 'saving'"
+            @click="markRead(notification)"
+          >
+            {{ readMarks.get(notification.id) === 'saving' ? 'Отмечаем…' : 'Отметить прочитанным' }}
+          </button>
+          <p v-if="readMarks.get(notification.id) === 'error'" role="alert">
+            Не удалось отметить уведомление прочитанным. Попробуйте ещё раз.
+          </p>
         </li>
       </ul>
       <p v-else role="status">У вас пока нет уведомлений.</p>
