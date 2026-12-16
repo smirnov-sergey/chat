@@ -39,10 +39,24 @@ function stubFetch(
 }
 
 async function openHistory(isVisible = true) {
-  const wrapper = mount(ConversationHistory, { props: { conversationId: 8, title: 'Алиса', isVisible } })
+  const wrapper = mount(ConversationHistory, { props: { conversationId: 8, currentUserId: 1, title: 'Алиса', isVisible } })
   await flushPromises()
   return wrapper
 }
+
+test('distinguishes incoming, outgoing, and system messages', async () => {
+  const incoming = { ...savedMessage, id: 11, sender_user_id: 2, text: 'Входящее' }
+  const system = { ...savedMessage, id: 10, kind: 'joined_by_link', text: 'Участник вступил в группу' } satisfies ConversationMessage
+  stubFetch([savedMessage, incoming, system])
+  const wrapper = await openHistory()
+
+  const [notice, received, sent] = wrapper.findAll('.message')
+  expect(notice.classes()).toContain('message-system')
+  expect(notice.find('time').exists()).toBe(false)
+  expect(received.classes()).not.toContain('message-outgoing')
+  expect(sent.classes()).toContain('message-outgoing')
+  expect(sent.get('time').attributes('datetime')).toBe(savedMessage.created_at)
+})
 
 test('catches up from the initial history on stream open and follows the next cursor', async () => {
   const streams = stubEventSource()
@@ -58,7 +72,7 @@ test('catches up from the initial history on stream open and follows the next cu
   const visible = ref(true)
   const wrapper = mount({
     setup: () => () => visible.value
-      ? h(ConversationHistory, { conversationId: 8, title: 'Алиса', isVisible: true })
+      ? h(ConversationHistory, { conversationId: 8, currentUserId: 1, title: 'Алиса', isVisible: true })
       : null,
   })
   const stream = streams[0]
@@ -69,7 +83,7 @@ test('catches up from the initial history on stream open and follows the next cu
   expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
     '', '?after_id=12', '?after_id=13',
   ])
-  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+  expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'Первое новое', 'Второе новое',
   ])
   visible.value = false
@@ -96,7 +110,7 @@ test('a stream signal reads past the last history cursor without duplicating a s
 
   expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
   expect(await markRead.mock.calls[1][0].json()).toEqual({ message_id: 14 })
-  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+  expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'Входящее', 'Исходящее',
   ])
 })
@@ -127,7 +141,7 @@ test('reads messages missed during a reconnect without waiting for a change even
   expect(paths[3].search).toBe('?after_id=13')
   expect(streams).toHaveLength(1)
   expect(wrapper.emitted('session-expired')).toBeUndefined()
-  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+  expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'До разрыва', 'Во время разрыва',
   ])
 })
@@ -194,7 +208,7 @@ test('shows the saved message and clears the draft after the server confirms the
   confirmSend(Response.json(savedMessage, { status: 201 }))
   await flushPromises()
 
-  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
   expect(wrapper.get('textarea').element.value).toBe('')
 })
 
@@ -215,7 +229,7 @@ test('can refresh history without losing the draft when the send response is los
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET'])
-  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
   expect(wrapper.get('textarea').element.value).toBe(draft)
 })
 
@@ -259,7 +273,7 @@ test('prepends older messages using each returned cursor until the history ends'
     '?before_id=12',
     '?before_id=10',
   ])
-  expect(wrapper.findAll('li').map((item) => item.text())).toEqual([
+  expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     'Первое',
     'Второе',
     'Третье',
@@ -279,7 +293,7 @@ test('keeps visible messages and retries the same cursor after an older page fai
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить более ранние сообщения.')
-  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
 
   await wrapper.get('button[type="button"]').trigger('click')
   await flushPromises()
@@ -290,7 +304,7 @@ test('keeps visible messages and retries the same cursor after an older page fai
     '?before_id=12',
   ])
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-  expect(wrapper.get('li').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
 })
 
 test('marks the latest loaded message and advances to the newest one after an in-flight request', async () => {

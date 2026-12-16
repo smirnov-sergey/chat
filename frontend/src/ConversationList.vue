@@ -382,6 +382,7 @@ defineExpose({ refresh: load, openAfterRefresh })
       <ConversationHistory
         :key="selectedConversation.id"
         :conversation-id="selectedConversation.id"
+        :current-user-id="currentUserId"
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"

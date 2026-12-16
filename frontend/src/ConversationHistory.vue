@@ -14,7 +14,12 @@ type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
-const props = defineProps<{ conversationId: number; title: string; isVisible: boolean }>()
+const props = defineProps<{
+  conversationId: number
+  currentUserId: number
+  title: string
+  isVisible: boolean
+}>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<HistoryState>({ status: 'loading' })
 const controller = new AbortController()
@@ -30,6 +35,7 @@ let events: EventSource | null = null
 const lastHistoryId = ref(0)
 const isPageVisible = ref(document.visibilityState !== 'hidden')
 const readMarkerFailed = ref(false)
+const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
 let confirmedReadId = 0
 let savingReadMarker = false
 let newMessagesRequested = false
@@ -272,43 +278,62 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section aria-labelledby="conversation-history-title">
+  <section class="conversation-history" aria-labelledby="conversation-history-title">
     <h2 id="conversation-history-title">{{ title }}</h2>
-    <div v-if="streamStopped">
-      <p role="status">Поток новых сообщений закрыт.</p>
-      <button type="button" @click="connectToEvents">Подключиться снова</button>
-    </div>
-    <p v-if="state.status === 'loading'" role="status">Загружаем сообщения…</p>
-    <div v-else-if="state.status === 'error'">
-      <p role="alert">Не удалось загрузить сообщения.</p>
-      <button type="button" @click="load">Повторить</button>
-    </div>
-    <template v-else-if="state.status === 'ready'">
-      <button
-        v-if="state.nextCursor !== null"
-        type="button"
-        :disabled="pendingAction !== null"
-        @click="loadOlder"
-      >
-        {{ pendingAction === 'loading-older' ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
-      </button>
-      <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
-      <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
-      <div v-if="readMarkerFailed">
-        <p role="alert">Не удалось отметить переписку прочитанной.</p>
-        <button type="button" @click="saveReadMarker">Повторить отметку чтения</button>
+    <div class="history-body">
+      <div v-if="streamStopped">
+        <p role="status">Поток новых сообщений закрыт.</p>
+        <button type="button" @click="connectToEvents">Подключиться снова</button>
       </div>
-      <ul v-if="state.messages.length">
-        <li v-for="message in state.messages" :key="message.id" class="message">
-          {{ message.text }}
-        </li>
-      </ul>
-      <p v-else role="status">В этой переписке пока нет сообщений.</p>
+      <p v-if="state.status === 'loading'" role="status">Загружаем сообщения…</p>
+      <div v-else-if="state.status === 'error'">
+        <p role="alert">Не удалось загрузить сообщения.</p>
+        <button type="button" @click="load">Повторить</button>
+      </div>
+      <template v-else-if="state.status === 'ready'">
+        <button
+          v-if="state.nextCursor !== null"
+          type="button"
+          :disabled="pendingAction !== null"
+          @click="loadOlder"
+        >
+          {{ pendingAction === 'loading-older' ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
+        </button>
+        <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
+        <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
+        <div v-if="readMarkerFailed">
+          <p role="alert">Не удалось отметить переписку прочитанной.</p>
+          <button type="button" @click="saveReadMarker">Повторить отметку чтения</button>
+        </div>
+        <ul v-if="state.messages.length" class="message-list">
+          <li
+            v-for="message in state.messages"
+            :key="message.id"
+            class="message"
+            :class="{
+              'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
+              'message-system': message.kind !== 'sent',
+            }"
+          >
+            <div class="message-bubble">
+              <p class="message-text">{{ message.text }}</p>
+              <time v-if="message.kind === 'sent'" :datetime="message.created_at">
+                {{ messageTime.format(new Date(message.created_at)) }}
+              </time>
+            </div>
+          </li>
+        </ul>
+        <p v-else class="history-empty" role="status">В этой переписке пока нет сообщений.</p>
+      </template>
+    </div>
+    <template v-if="state.status === 'ready'">
       <form @submit.prevent="send">
         <label for="message-draft">Сообщение</label>
         <textarea
           id="message-draft"
           v-model="draft"
+          placeholder="Написать сообщение…"
+          rows="1"
           :disabled="pendingAction === 'sending'"
           required
         ></textarea>
@@ -330,25 +355,178 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.conversation-history {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: min(36rem, 72vh);
+  overflow: hidden;
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #fff;
+  color: #23332d;
+}
+
+.conversation-history h2 {
+  margin: 0;
+  padding: 1rem 1.25rem;
+  border-block-end: 1px solid #d6dfdb;
+  font-size: 1.125rem;
+  line-height: 1.3;
+}
+
+.history-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: clamp(0.75rem, 2.5vw, 1.5rem);
+  background-color: #edf2ef;
+  background-image: radial-gradient(#d0dbd5 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.history-body p {
+  margin: 0;
+}
+
+.history-body .history-empty {
+  align-self: center;
+  margin-block: auto;
+  padding: 0.375rem 0.875rem;
+  border-radius: 0.75rem;
+  background: #e2ebe6;
+  color: #38564a;
+  text-align: center;
+}
+
+.message-list {
+  display: grid;
+  gap: 0.625rem;
+  align-self: stretch;
+  margin: auto 0 0;
+  padding: 0;
+  list-style: none;
+}
+
 .message {
+  display: flex;
+  min-width: 0;
+}
+
+.message-bubble {
+  min-width: 0;
+  max-width: min(86%, 34rem);
+  padding: 0.5rem 0.75rem 0.375rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
+  background: #fff;
+}
+
+.message-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
+.message time {
+  display: block;
+  color: #51665c;
+  font-size: 0.75rem;
+  text-align: end;
+}
+
+.message-outgoing {
+  justify-content: flex-end;
+}
+
+.message-outgoing .message-bubble {
+  border-color: #b6d2c3;
+  border-end-start-radius: 0.875rem;
+  border-end-end-radius: 0.25rem;
+  background: #d7ecdf;
+}
+
+.message-system {
+  justify-content: center;
+}
+
+.message-system .message-bubble {
+  padding-block: 0.375rem;
+  border: 0;
+  border-radius: 0.75rem;
+  background: #e2ebe6;
+  color: #38564a;
+  font-size: 0.875rem;
+  text-align: center;
+}
+
 form {
   display: grid;
-  gap: 0.5rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-block-start: 1px solid #d6dfdb;
+}
+
+form label {
+  grid-column: 1 / -1;
+  color: #38564a;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+form p,
+form button[type='button'] {
+  grid-column: 1 / -1;
+}
+
+form p {
+  margin: 0;
 }
 
 textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  min-height: 5rem;
+  min-height: 2.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fafcfb;
+  color: inherit;
   resize: vertical;
 }
 
-form button {
+.conversation-history button {
   justify-self: start;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: #23332d;
+  cursor: pointer;
+}
+
+form button[type='submit'] {
+  min-height: 2.75rem;
+  border-color: #28664d;
+  background: #28664d;
+  color: #fff;
+  font-weight: 600;
+}
+
+.conversation-history button:disabled {
+  border-color: #d6dfdb;
+  background: #e9efeb;
+  color: #51665c;
+  cursor: default;
+}
+
+.conversation-history :is(button, textarea):focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
 }
 </style>

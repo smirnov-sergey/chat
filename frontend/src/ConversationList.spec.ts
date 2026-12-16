@@ -537,7 +537,7 @@ test('opens the selected conversation and shows the latest page in chronological
   expect(conversation.attributes('aria-current')).toBe('true')
   const history = wrapper.getComponent(ConversationHistory)
   expect(history.get('h2').text()).toBe('Алиса')
-  expect(history.findAll('li').map((item) => item.text())).toEqual([
+  expect(history.findAll('.message-text').map((item) => item.text())).toEqual([
     'Первое сообщение',
     'Второе сообщение',
   ])
@@ -607,7 +607,7 @@ test('cancels the previous history request when another conversation is selected
 
   const history = wrapper.getComponent(ConversationHistory)
   expect(history.get('h2').text()).toBe('Борис')
-  expect(history.findAll('li').map((item) => item.text())).toEqual(['Сообщение от Бориса'])
+  expect(history.findAll('.message-text').map((item) => item.text())).toEqual(['Сообщение от Бориса'])
 })
 
 test('allows retrying a failed history request and shows an empty conversation', async () => {
