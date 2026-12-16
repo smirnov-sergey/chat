@@ -168,6 +168,24 @@ test('shows an empty state when the account has no conversations', async () => {
   expect(wrapper.get('[role="status"]').text()).toBe('У вас пока нет переписок.')
 })
 
+test('shows a message preview and keeps the conversation forms collapsed by default', async () => {
+  const recent = message(12, aliceConversation.id, 'Последнее сообщение')
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+    Response.json([{ ...aliceConversation, last_message: recent }]),
+  ))
+  const wrapper = mountList()
+  await flushPromises()
+
+  const row = wrapper.get('.conversation-list button')
+  expect(row.get('.conversation-title').text()).toBe('Алиса')
+  expect(row.get('.conversation-preview').text()).toBe(recent.text)
+  expect(wrapper.findAll('.sidebar-actions details[open]')).toHaveLength(0)
+  expect(wrapper.findAll('.sidebar-actions summary').map((item) => item.text())).toEqual([
+    'Новый диалог',
+    'Новая группа',
+  ])
+})
+
 test('allows retrying a failed request', async () => {
   const fetchMock = vi
     .fn()
@@ -188,6 +206,7 @@ test('allows retrying a failed request', async () => {
 async function submitDirectDialog() {
   const wrapper = mountList()
   await flushPromises()
+  wrapper.get('details').element.open = true
   await wrapper.get('input[name="recipient_username"]').setValue(' Alice ')
   await wrapper.get('form[aria-label="Начать прямой диалог"]').trigger('submit')
   await flushPromises()
@@ -418,6 +437,7 @@ test('refreshes both group titles after renaming and preserves the message draft
 async function fillGroupForm(invitees: string) {
   const wrapper = mountList()
   await flushPromises()
+  wrapper.get('details + details').element.setAttribute('open', '')
   const form = wrapper.get('form[aria-labelledby="create-group-title"]')
   await form.get('input').setValue(' Команда ')
   await form.get('textarea').setValue(invitees)

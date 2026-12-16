@@ -19,6 +19,7 @@ test('group members exchange messages after the invitation is accepted', async (
     await registerUser(owner, `alice_${suffix}`, 'Алиса')
     await registerUser(invitee, inviteeUsername, 'Борис')
 
+    await owner.getByText('Новая группа', { exact: true }).click()
     const groupForm = owner.getByRole('form', { name: 'Новая группа', exact: true })
     await groupForm.getByLabel('Название группы').fill(groupName)
     await groupForm.getByLabel('Имена пользователей для приглашения').fill(inviteeUsername)

@@ -38,6 +38,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await alice.getByRole('button', { name: 'Выйти', exact: true }).click()
     await signIn(alice, aliceUsername)
 
+    await alice.getByText('Новый диалог', { exact: true }).click()
     await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
     await alice.getByRole('button', { name: 'Начать диалог' }).click()
     await alice.getByRole('button', { name: 'Борис', exact: true }).click()

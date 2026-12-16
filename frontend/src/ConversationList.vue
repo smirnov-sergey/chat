@@ -62,6 +62,10 @@ const groupErrors = {
   unconfirmed: 'Не удалось подтвердить создание группы. Перед повтором обновите список переписок.',
 }
 
+function conversationInitial(title: string) {
+  return Array.from(title.trim())[0]?.toLocaleUpperCase('ru-RU') ?? ''
+}
+
 async function openConversation(conversationId: number) {
   selectedConversationId.value = conversationId
   showHistoryOnMobile.value = true
@@ -283,7 +287,7 @@ defineExpose({ refresh: load, openAfterRefresh })
     :class="{ 'is-history-visible': showHistoryOnMobile && selectedConversation }"
   >
     <section class="conversation-sidebar" aria-labelledby="conversations-title">
-      <h2 id="conversations-title" ref="sidebarHeading" tabindex="-1">Переписки</h2>
+      <h2 id="conversations-title" ref="sidebarHeading" class="sidebar-title" tabindex="-1">Переписки</h2>
       <div v-if="streamStopped">
         <p role="status">Поток обновлений списка закрыт.</p>
         <button type="button" @click="connectToListEvents">Подключить обновления списка</button>
@@ -308,7 +312,18 @@ defineExpose({ refresh: load, openAfterRefresh })
               :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
               @click="openConversation(conversation.id)"
             >
-              <span :id="`conversation-title-${conversation.id}`">{{ conversation.title }}</span>
+              <span
+                class="conversation-avatar"
+                :data-type="conversation.type"
+                :data-initial="conversationInitial(conversation.title)"
+                aria-hidden="true"
+              ></span>
+              <span class="conversation-summary">
+                <span :id="`conversation-title-${conversation.id}`" class="conversation-title">{{ conversation.title }}</span>
+                <span v-if="conversation.last_message" class="conversation-preview">
+                  {{ conversation.last_message.text }}
+                </span>
+              </span>
               <span
                 v-if="conversation.has_unread"
                 :id="`conversation-unread-${conversation.id}`"
@@ -322,6 +337,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         <p v-else role="status">У вас пока нет переписок.</p>
         <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
           <button
+            class="favorites-action"
             type="button"
             :disabled="pendingAction !== null"
             @click="openNewConversation('favorites')"
@@ -333,47 +349,56 @@ defineExpose({ refresh: load, openAfterRefresh })
           </p>
         </template>
       </template>
-      <slot />
-      <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
-        <label for="recipient-username">Имя пользователя собеседника</label>
-        <input
-          id="recipient-username"
-          v-model="recipientUsername"
-          name="recipient_username"
-          :disabled="pendingAction === 'direct'"
-          required
-        />
-        <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
-          {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
-        </button>
-        <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
-      </form>
-      <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
-        <h3 id="create-group-title">Новая группа</h3>
-        <label for="group-name">Название группы</label>
-        <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
-        <label for="group-invitees">Имена пользователей для приглашения</label>
-        <textarea
-          id="group-invitees"
-          v-model="groupInvitees"
-          aria-describedby="group-invitees-hint"
-          :disabled="pendingAction === 'group'"
-          required
-        ></textarea>
-        <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
-        <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
-          {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
-        </button>
-        <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
-        <button
-          v-if="groupError === 'unconfirmed' && state.status === 'ready'"
-          type="button"
-          :disabled="pendingAction !== null"
-          @click="load"
-        >
-          Обновить список переписок
-        </button>
-      </form>
+      <div class="sidebar-actions">
+        <details>
+          <summary>Новый диалог</summary>
+          <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
+            <label for="recipient-username">Имя пользователя собеседника</label>
+            <input
+              id="recipient-username"
+              v-model="recipientUsername"
+              name="recipient_username"
+              :disabled="pendingAction === 'direct'"
+              required
+            />
+            <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+              {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
+            </button>
+            <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
+          </form>
+        </details>
+        <details>
+          <summary id="create-group-title">Новая группа</summary>
+          <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
+            <label for="group-name">Название группы</label>
+            <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
+            <label for="group-invitees">Имена пользователей для приглашения</label>
+            <textarea
+              id="group-invitees"
+              v-model="groupInvitees"
+              aria-describedby="group-invitees-hint"
+              :disabled="pendingAction === 'group'"
+              required
+            ></textarea>
+            <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
+            <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+              {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
+            </button>
+            <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
+            <button
+              v-if="groupError === 'unconfirmed' && state.status === 'ready'"
+              type="button"
+              :disabled="pendingAction !== null"
+              @click="load"
+            >
+              Обновить список переписок
+            </button>
+          </form>
+        </details>
+      </div>
+      <div v-if="$slots.default" class="sidebar-invitations">
+        <slot />
+      </div>
     </section>
     <div v-if="selectedConversation" class="conversation-pane">
       <button ref="backButton" class="conversation-back" type="button" @click="backToConversations">
@@ -406,7 +431,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 .conversation-workspace {
   display: grid;
   grid-template-columns: minmax(0, 20rem) minmax(0, 1fr);
-  gap: 1.5rem;
+  gap: 1rem;
   align-items: start;
 }
 
@@ -418,52 +443,182 @@ defineExpose({ refresh: load, openAfterRefresh })
 }
 
 .conversation-sidebar {
-  padding-inline-end: 1rem;
-  border-inline-end: 1px solid #cbd5e1;
+  padding: 0.875rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #fff;
+  color: #23332d;
+}
+
+.sidebar-title {
+  margin: 0 0 0.75rem;
+  padding: 0.125rem 0.25rem;
+  font-size: 1.125rem;
+  line-height: 1.4;
 }
 
 .conversation-list {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.125rem;
+  max-height: min(54vh, 32rem);
+  margin: 0 0 0.75rem;
+  padding: 0.25rem;
+  overflow: auto;
+  list-style: none;
+}
+
+.conversation-sidebar button,
+.conversation-back {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.625rem;
+  background: #fff;
+  color: #23332d;
+  cursor: pointer;
+}
+
+.conversation-list button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.625rem;
+  width: 100%;
+  min-height: 3.375rem;
+  padding: 0.375rem 0.5rem;
+  border-color: transparent;
+  text-align: start;
+}
+
+.conversation-list button:not(:disabled):hover {
+  background: #f0f5f2;
+}
+
+.conversation-list button[aria-current='true'] {
+  border-color: #b6d2c3;
+  background: #d7ecdf;
+}
+
+.conversation-avatar {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: #e0eee8;
+  color: #28664d;
+  font-weight: 700;
+}
+
+.conversation-avatar::before {
+  content: attr(data-initial);
+}
+
+.conversation-avatar[data-type='group'] {
+  background: #f0e9df;
+  color: #674a2d;
+}
+
+.conversation-avatar[data-type='personal'] {
+  background: #e5e9f1;
+  color: #364d73;
+}
+
+.conversation-summary {
+  display: grid;
+  min-width: 0;
+}
+
+.conversation-title,
+.conversation-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-title {
+  font-weight: 600;
+}
+
+.conversation-preview {
+  color: #51665c;
+  font-size: 0.8125rem;
+}
+
+.conversation-unread {
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.75rem;
+  background: #e1eee6;
+  color: #23513d;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.favorites-action {
+  width: 100%;
+}
+
+.sidebar-actions,
+.sidebar-invitations {
+  display: grid;
+  gap: 0.375rem;
+  margin-block-start: 0.875rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid #d6dfdb;
+}
+
+.sidebar-actions details {
+  border-radius: 0.625rem;
+  background: #f3f7f5;
+}
+
+.sidebar-actions summary {
+  padding: 0.625rem 0.75rem;
+  color: #23513d;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sidebar-invitations :deep(h2) {
+  margin: 0.125rem 0 0.5rem;
+  font-size: 0.875rem;
+}
+
+.sidebar-invitations :deep(p) {
+  margin-block: 0.375rem;
+  color: #51665c;
+  font-size: 0.8125rem;
+}
+
+.sidebar-invitations :deep(ul) {
+  margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.conversation-list button {
+.sidebar-invitations :deep(li) {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   align-items: center;
-  gap: 0.25rem 0.5rem;
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #cbd5e1;
-  border-radius: 0.375rem;
-  background: #fff;
-  color: #172033;
-  text-align: start;
-  overflow-wrap: anywhere;
+  gap: 0.375rem;
+  padding-block: 0.375rem;
 }
 
-.conversation-list button[aria-current='true'] {
-  border-color: #2563eb;
-  background: #eaf2ff;
+.sidebar-invitations :deep(li span) {
+  flex-basis: 100%;
   font-weight: 600;
 }
 
-.conversation-unread {
-  padding: 0.125rem 0.5rem;
-  border-radius: 0.75rem;
-  background: #dbeafe;
-  color: #1e3a8a;
+.sidebar-invitations :deep(li button) {
+  padding: 0.375rem 0.5rem;
   font-size: 0.8125rem;
-  font-weight: 600;
 }
 
 .conversation-sidebar form {
   display: grid;
-  gap: 0.375rem;
-  margin-block-start: 1rem;
+  gap: 0.5rem;
+  padding: 0 0.75rem 0.75rem;
+  font-size: 0.875rem;
 }
 
 .conversation-sidebar form button {
@@ -475,6 +630,35 @@ defineExpose({ refresh: load, openAfterRefresh })
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid #b9c9c0;
+  border-radius: 0.5rem;
+  background: #fff;
+  color: inherit;
+}
+
+.conversation-sidebar button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.conversation-sidebar :is(button, summary, input, textarea, h2):focus-visible,
+.conversation-back:focus-visible {
+  outline: 2px solid #28664d;
+  outline-offset: 2px;
+}
+
+.conversation-placeholder {
+  display: grid;
+  min-height: min(36rem, 72vh);
+  place-items: center;
+  margin: 0;
+  padding-inline: 1rem;
+  border: 1px solid #d6dfdb;
+  border-radius: 1rem;
+  background: #edf2ef;
+  color: #38564a;
+  text-align: center;
 }
 
 .conversation-back {
@@ -486,11 +670,6 @@ defineExpose({ refresh: load, openAfterRefresh })
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .conversation-sidebar {
-    padding-inline-end: 0;
-    border-inline-end: 0;
-  }
-
   .conversation-workspace.is-history-visible .conversation-sidebar,
   .conversation-workspace:not(.is-history-visible) .conversation-pane,
   .conversation-placeholder {
@@ -499,6 +678,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 
   .conversation-back {
     display: inline-block;
+    margin-block-end: 0.5rem;
   }
 }
 </style>
