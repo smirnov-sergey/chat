@@ -363,6 +363,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conversations/{id}/group/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Список участников группы для владельца
+         * @description Возвращает текущих участников, включая владельца, в порядке username. Ожидающие приглашения в список не входят.
+         */
+        get: operations["listGroupMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/conversations/{id}/members/{user_id}": {
         parameters: {
             query?: never;
@@ -965,6 +985,11 @@ export interface components {
              *     ]
              */
             usernames: string[];
+        };
+        ConversationGroupMemberResponse: {
+            /** Format: int64 */
+            user_id: number;
+            username: string;
         };
         ConversationGroupResponse: {
             /**
@@ -2298,6 +2323,41 @@ export interface operations {
                      *       "error": "Content-Type must be application/json"
                      *     }
                      */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["ConversationInternalError"];
+        };
+    };
+    listGroupMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Текущие участники группы. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationGroupMemberResponse"][];
+                };
+            };
+            400: components["responses"]["GroupInviteInvalidID"];
+            401: components["responses"]["ConversationUnauthorized"];
+            /** @description Группа отсутствует или текущий пользователь не является её владельцем. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };

@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import GroupLeaveAction from './GroupLeaveAction.vue'
+import GroupMembers from './GroupMembers.vue'
 import GroupSettings from './GroupSettings.vue'
 
 enableAutoUnmount(afterEach)
@@ -47,7 +48,60 @@ test('hides owner controls from a regular group member', async () => {
   expect(wrapper.text()).not.toContain('Создать ссылку')
   expect(wrapper.text()).not.toContain('Отозвать ссылку')
   expect(wrapper.text()).not.toContain('Переименовать группу')
+  expect(wrapper.findComponent(GroupMembers).exists()).toBe(false)
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test('loads and refreshes the group member list on demand', async () => {
+  const owner = { user_id: 42, username: 'boris' }
+  const anna = { user_id: 8, username: 'anna' }
+  const fetchMock = stubRequests(42)
+    .mockResolvedValueOnce(Response.json([anna, owner]))
+    .mockResolvedValueOnce(Response.json([owner]))
+  const wrapper = await openForm()
+  const members = wrapper.getComponent(GroupMembers)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await members.get('button').trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('GET')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/7/group/members')
+  expect(members.findAll('li').map((item) => item.text())).toEqual(['anna', 'boris (владелец)'])
+
+  await members.get('button').trigger('click')
+  await flushPromises()
+  expect(members.findAll('li').map((item) => item.text())).toEqual(['boris (владелец)'])
+})
+
+test.each([
+  { status: 404, message: 'Список участников недоступен.' },
+  { status: 503, message: 'Не удалось загрузить список участников.' },
+])('allows retrying the member list after HTTP $status', async ({ status, message }) => {
+  stubRequests(42)
+    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(Response.json([{ user_id: 42, username: 'boris' }]))
+  const wrapper = await openForm()
+  const members = wrapper.getComponent(GroupMembers)
+
+  await members.get('button').trigger('click')
+  await flushPromises()
+  expect(members.get('[role="alert"]').text()).toBe(message)
+
+  await members.get('button').trigger('click')
+  await flushPromises()
+  expect(members.find('[role="alert"]').exists()).toBe(false)
+  expect(members.get('li').text()).toBe('boris (владелец)')
+})
+
+test('reports an expired session when loading the member list returns 401', async () => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openForm()
+  await wrapper.getComponent(GroupMembers).get('button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toHaveLength(1)
 })
 
 test('allows a group member to cancel leaving without a request', async () => {

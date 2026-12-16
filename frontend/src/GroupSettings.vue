@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import GroupInviteLink from './GroupInviteLink.vue'
 import GroupLeaveAction from './GroupLeaveAction.vue'
+import GroupMembers from './GroupMembers.vue'
 import GroupRenameForm from './GroupRenameForm.vue'
 import { getGroupOwnerId, inviteGroupUsers } from './api/conversations'
 import { parseInviteeUsernames } from './groupInvitees'
@@ -126,6 +127,12 @@ onUnmounted(() => controller.abort())
     @renamed="emit('renamed')"
     @session-expired="emit('session-expired')"
     @forbidden="showOwnerRequired('Переименовывать группу может только её владелец.')"
+  />
+  <GroupMembers
+    v-if="isOwner"
+    :conversation-id="conversationId"
+    :owner-id="currentUserId"
+    @session-expired="emit('session-expired')"
   />
   <GroupLeaveAction
     v-if="groupOwnerId !== null && !isOwner"

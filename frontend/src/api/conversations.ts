@@ -4,6 +4,7 @@ import type { components } from './schema'
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
 export type GroupInvitation = components['schemas']['ConversationGroupInvitationResponse']
+export type GroupMember = components['schemas']['ConversationGroupMemberResponse']
 export type GroupInvitationAnswer =
   components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
 type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
@@ -150,6 +151,28 @@ export async function getGroupOwnerId(
   }
 
   return data.owner_user_id
+}
+
+export async function listGroupMembers(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<GroupMember[] | 'session-expired' | 'not-found'> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/group/members', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status !== 200 || !Array.isArray(data)) {
+    throw new Error(`Group members request failed with HTTP ${response.status}`)
+  }
+
+  return data
 }
 
 export async function leaveGroup(
