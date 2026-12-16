@@ -4,6 +4,7 @@ import AuthForm from './AuthForm.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
 import JoinGroupInvitation from './JoinGroupInvitation.vue'
+import NotificationList from './NotificationList.vue'
 import { getCurrentUser, logout, type CurrentUser } from './api/auth'
 import { getHealth } from './api/health'
 
@@ -15,6 +16,7 @@ const session = ref<SessionState>({ status: 'loading' })
 const conversationList = useTemplateRef('conversationList')
 const inviteToken = ref(readInviteToken())
 const invitationsVersion = ref(0)
+const showNotifications = ref(false)
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
 const status = ref<'loading' | 'ok' | 'error'>('loading')
@@ -51,6 +53,7 @@ function showSignedInUser(user: CurrentUser) {
 }
 
 function showLoginForm() {
+  showNotifications.value = false
   session.value = { status: 'guest' }
 }
 
@@ -118,6 +121,14 @@ async function signOut() {
         <button type="button" :disabled="isLoggingOut" @click="signOut">
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
+        <button
+          type="button"
+          :aria-expanded="showNotifications"
+          :aria-controls="showNotifications ? 'notification-list' : undefined"
+          @click="showNotifications = !showNotifications"
+        >
+          Уведомления
+        </button>
       </div>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
       <JoinGroupInvitation
@@ -128,6 +139,7 @@ async function signOut() {
         @dismiss="clearInviteToken"
         @session-expired="showLoginForm"
       />
+      <NotificationList v-if="showNotifications" @session-expired="showLoginForm" />
       <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
         <GroupInvitations
           :key="invitationsVersion"

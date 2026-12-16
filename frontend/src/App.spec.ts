@@ -26,6 +26,7 @@ function stubFetch({
   conversationsAfterAcceptance = Response.json([]),
   invitations = Response.json([]),
   join = new Response(null, { status: 404 }),
+  notifications = Response.json({ notifications: [], next_cursor: null }),
   logout = new Response(null, { status: 204 }),
 } = {}) {
   let invitationAccepted = false
@@ -59,6 +60,9 @@ function stubFetch({
     }
     if (path === '/api/auth/logout') {
       return logout
+    }
+    if (path === '/api/notifications') {
+      return notifications
     }
     throw new Error(`Unexpected request: ${path}`)
   })
@@ -117,6 +121,27 @@ test('shows the login form when there is no active session', async () => {
   await flushPromises()
 
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
+})
+
+test('loads notifications only after opening the list and returns to login on HTTP 401', async () => {
+  const fetchMock = stubFetch({
+    profile: Response.json({ id: 1, username: 'alice' }),
+    notifications: new Response(null, { status: 401 }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  const request = expect.objectContaining({ url: `${window.location.origin}/api/notifications` })
+  expect(fetchMock).not.toHaveBeenCalledWith(request)
+  expect(wrapper.find('#notification-list').exists()).toBe(false)
+
+  const toggle = wrapper.get('button[aria-expanded="false"]')
+  expect(toggle.text()).toBe('Уведомления')
+  await toggle.trigger('click')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledWith(request)
+  expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
+  expect(wrapper.find('#notification-list').exists()).toBe(false)
 })
 
 test('returns to login if the session expires while loading conversations', async () => {
