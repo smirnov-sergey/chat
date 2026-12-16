@@ -1,24 +1,26 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { createGroupInvite } from './api/conversations'
+import { createGroupInvite, revokeGroupInvite } from './api/conversations'
 
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ 'session-expired': []; forbidden: [] }>()
 const controller = new AbortController()
 const inviteLink = ref('')
-const isCreating = ref(false)
+const pendingAction = ref<'create' | 'revoke' | null>(null)
 const creationFailed = ref(false)
 const copyStatus = ref<'copied' | 'failed' | null>(null)
+const revokeStatus = ref<'revoked' | 'failed' | null>(null)
 
 async function createLink() {
-  if (isCreating.value) {
+  if (pendingAction.value !== null) {
     return
   }
 
-  isCreating.value = true
+  pendingAction.value = 'create'
   inviteLink.value = ''
   creationFailed.value = false
   copyStatus.value = null
+  revokeStatus.value = null
   try {
     const result = await createGroupInvite(props.conversationId, controller.signal)
     if (controller.signal.aborted) {
@@ -38,7 +40,42 @@ async function createLink() {
       creationFailed.value = true
     }
   } finally {
-    isCreating.value = false
+    pendingAction.value = null
+  }
+}
+
+async function revokeLink() {
+  if (pendingAction.value !== null) {
+    return
+  }
+
+  pendingAction.value = 'revoke'
+  creationFailed.value = false
+  revokeStatus.value = null
+  try {
+    const result = await revokeGroupInvite(props.conversationId, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+
+    switch (result) {
+      case 'session-expired':
+        emit('session-expired')
+        break
+      case 'forbidden':
+        emit('forbidden')
+        break
+      case 'revoked':
+        inviteLink.value = ''
+        copyStatus.value = null
+        revokeStatus.value = 'revoked'
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      revokeStatus.value = 'failed'
+    }
+  } finally {
+    pendingAction.value = null
   }
 }
 
@@ -63,12 +100,21 @@ onUnmounted(() => controller.abort())
   <section class="group-invite-link" aria-labelledby="group-invite-link-title">
     <h3 id="group-invite-link-title">Приглашение по ссылке</h3>
     <p>Новая ссылка заменяет предыдущую.</p>
-    <button type="button" :disabled="isCreating" @click="createLink">Создать ссылку</button>
+    <div class="group-invite-link-actions">
+      <button type="button" :disabled="pendingAction !== null" @click="createLink">
+        Создать ссылку
+      </button>
+      <button type="button" :disabled="pendingAction !== null" @click="revokeLink">
+        {{ pendingAction === 'revoke' ? 'Отзываем ссылку…' : 'Отозвать ссылку' }}
+      </button>
+    </div>
     <p v-if="creationFailed" role="alert">Не удалось получить ссылку. Попробуйте выпустить новую.</p>
+    <p v-if="revokeStatus === 'revoked'" role="status">Приглашение по ссылке отключено.</p>
+    <p v-if="revokeStatus === 'failed'" role="alert">Не удалось подтвердить отзыв ссылки. Попробуйте ещё раз.</p>
     <template v-if="inviteLink">
       <label for="group-invite-link">Ссылка для приглашения</label>
       <input id="group-invite-link" type="text" :value="inviteLink" readonly />
-      <button type="button" @click="copyLink">Скопировать ссылку</button>
+      <button type="button" :disabled="pendingAction !== null" @click="copyLink">Скопировать ссылку</button>
       <p v-if="copyStatus === 'copied'" role="status">Ссылка скопирована.</p>
       <p v-if="copyStatus === 'failed'" role="alert">Выделите ссылку и скопируйте её вручную.</p>
     </template>
@@ -85,6 +131,12 @@ onUnmounted(() => controller.abort())
 .group-invite-link p,
 .group-invite-link h3 {
   margin: 0;
+}
+
+.group-invite-link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
 }
 
 input {

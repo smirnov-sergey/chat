@@ -201,6 +201,27 @@ export async function createGroupInvite(
   return { status: 'created', token: data.token }
 }
 
+export async function revokeGroupInvite(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<'revoked' | 'session-expired' | 'forbidden'> {
+  const { response } = await apiClient.DELETE('/conversations/{id}/invite', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'revoked'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    default:
+      throw new Error(`Group invite revocation failed with HTTP ${response.status}`)
+  }
+}
+
 export async function joinGroupByInvite(
   token: string,
   signal: AbortSignal,

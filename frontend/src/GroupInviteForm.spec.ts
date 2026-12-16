@@ -41,6 +41,7 @@ test('hides the invitation form from a regular group member', async () => {
 
   expect(wrapper.find('form').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('Создать ссылку')
+  expect(wrapper.text()).not.toContain('Отозвать ссылку')
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
@@ -79,6 +80,68 @@ test('hides the invite link tool when ownership changes before issuing a link', 
 
   expect(wrapper.find('section').exists()).toBe(false)
   expect(wrapper.get('[role="alert"]').text()).toBe('Приглашать пользователей может только владелец группы.')
+})
+
+test('revokes an existing link even when it is not shown in the form', async () => {
+  const fetchMock = stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const wrapper = await openForm()
+  const section = wrapper.get('section')
+  expect(section.find('input').exists()).toBe(false)
+
+  const revoke = section.get('button + button')
+  expect(revoke.text()).toBe('Отозвать ссылку')
+  await revoke.trigger('click')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('DELETE')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/7/invite')
+  expect(request.body).toBeNull()
+  expect(section.get('[role="status"]').text()).toBe('Приглашение по ссылке отключено.')
+})
+
+test('keeps the displayed link until the server confirms revocation', async () => {
+  stubRequests(42)
+    .mockResolvedValueOnce(Response.json({ token: 'test-token' }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const wrapper = await openForm()
+  const section = wrapper.get('section')
+  await section.get('button').trigger('click')
+  await flushPromises()
+  const link = section.get('input').element.value
+
+  await section.get('button + button').trigger('click')
+  await flushPromises()
+
+  expect(section.get('[role="alert"]').text()).toContain('Не удалось подтвердить отзыв ссылки')
+  expect(section.get('input').element.value).toBe(link)
+
+  await section.get('button + button').trigger('click')
+  await flushPromises()
+
+  expect(section.find('input').exists()).toBe(false)
+  expect(section.find('[role="alert"]').exists()).toBe(false)
+  expect(section.get('[role="status"]').text()).toBe('Приглашение по ссылке отключено.')
+})
+
+test('reports an expired session when revocation returns 401', async () => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openForm()
+  await wrapper.get('section button + button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toHaveLength(1)
+})
+
+test('hides link management when revocation returns 403', async () => {
+  stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 403 }))
+  const wrapper = await openForm()
+  await wrapper.get('section button + button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.find('section').exists()).toBe(false)
+  expect(wrapper.get('[role="alert"]').text()).toContain('только владелец группы')
 })
 
 test('removes the form if the server rejects an outdated owner permission', async () => {
