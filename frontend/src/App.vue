@@ -108,9 +108,33 @@ async function signOut() {
 
 <template>
   <main class="chat-app" :class="{ 'auth-page': session.status !== 'signed-in' }">
-    <header class="app-heading">
-      <h1>Chat</h1>
-      <p class="server-status" :data-state="status" role="status">{{ statusText[status] }}</p>
+    <header class="app-heading" :class="{ 'workspace-heading': session.status === 'signed-in' }">
+      <div class="app-identity">
+        <h1>Chat</h1>
+        <p class="server-status" :data-state="status" role="status">{{ statusText[status] }}</p>
+      </div>
+      <div v-if="session.status === 'signed-in'" class="session-controls">
+        <p class="session-user" role="status">Вы вошли как <strong>{{ session.user.username }}</strong></p>
+        <button
+          type="button"
+          :aria-expanded="showNotifications"
+          :aria-controls="showNotifications ? 'notification-list' : undefined"
+          @click="showNotifications = !showNotifications"
+        >
+          Уведомления
+        </button>
+        <button
+          type="button"
+          :aria-expanded="showProfile"
+          aria-controls="current-profile"
+          @click="showProfile = !showProfile"
+        >
+          Профиль
+        </button>
+        <button class="session-logout" type="button" :disabled="isLoggingOut" @click="signOut">
+          {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
+        </button>
+      </div>
     </header>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
     <template v-else-if="session.status === 'guest'">
@@ -123,31 +147,7 @@ async function signOut() {
       </template>
     </template>
     <div v-else-if="session.status === 'signed-in'">
-      <div class="session-controls">
-        <p role="status">Вы вошли как {{ session.user.username }}</p>
-        <button type="button" :disabled="isLoggingOut" @click="signOut">
-          {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
-        </button>
-        <button
-          class="panel-toggle"
-          type="button"
-          :aria-expanded="showNotifications"
-          :aria-controls="showNotifications ? 'notification-list' : undefined"
-          @click="showNotifications = !showNotifications"
-        >
-          Уведомления
-        </button>
-        <button
-          class="panel-toggle"
-          type="button"
-          :aria-expanded="showProfile"
-          aria-controls="current-profile"
-          @click="showProfile = !showProfile"
-        >
-          Профиль
-        </button>
-      </div>
-      <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
+      <p v-if="logoutFailed" class="logout-error" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
       <JoinGroupInvitation
         v-if="inviteToken"
         :key="inviteToken"
@@ -221,16 +221,23 @@ async function signOut() {
 
 .auth-page .app-heading {
   box-sizing: border-box;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.625rem 1rem;
   width: min(100%, 26rem);
   padding-inline: 0.25rem;
 }
 
-.auth-page h1 {
+.app-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  gap: 0.625rem 1rem;
+}
+
+.auth-page .app-identity {
+  justify-content: space-between;
+}
+
+.app-heading h1 {
   display: flex;
   align-items: center;
   gap: 0.625rem;
@@ -239,7 +246,7 @@ async function signOut() {
   letter-spacing: -0.035em;
 }
 
-.auth-page h1::before {
+.app-heading h1::before {
   display: block;
   width: 1.875rem;
   height: 1.875rem;
@@ -251,7 +258,7 @@ async function signOut() {
   content: '';
 }
 
-.auth-page .server-status {
+.server-status {
   margin: 0;
   padding: 0.25rem 0.625rem;
   border-radius: 1rem;
@@ -260,7 +267,7 @@ async function signOut() {
   font-size: 0.8125rem;
 }
 
-.auth-page .server-status[data-state='error'] {
+.server-status[data-state='error'] {
   background: #fff0ec;
   color: #8c3628;
 }
@@ -277,36 +284,84 @@ async function signOut() {
   font-size: 0.875rem;
 }
 
+.workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem 1rem;
+  margin-block-end: 1rem;
+  padding: 0.75rem clamp(0.75rem, 3vw, 1.25rem);
+  border-radius: 1rem;
+  background: #193e31;
+  color: #f3faf6;
+}
+
+.workspace-heading .server-status:not([data-state='error']) {
+  background: #295243;
+  color: #e1efe7;
+}
+
 .session-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.5rem;
   align-items: center;
-  margin-block: 0.5rem 1rem;
+  min-width: 0;
 }
 
-.session-controls p {
+.session-user {
   margin: 0;
+  padding-inline-end: 0.25rem;
+  color: #e1efe7;
+  font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
 
-.panel-toggle {
-  padding: 0.375rem 0.75rem;
-  border: 1px solid #b9c9c0;
+.session-controls button {
+  min-height: 2.5rem;
+  padding: 0.375rem 0.625rem;
+  border: 1px solid #507468;
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23332d;
+  background: #295243;
+  color: #f3faf6;
   cursor: pointer;
 }
 
-.panel-toggle[aria-expanded='true'] {
-  border-color: #b6d2c3;
-  background: #d7ecdf;
+.session-controls button:not(:disabled):hover {
+  background: #386252;
 }
 
-.panel-toggle:focus-visible {
-  outline: 2px solid #28664d;
+.session-controls button[aria-expanded='true'] {
+  border-color: #b6d2c3;
+  background: #d7ecdf;
+  color: #193e31;
+}
+
+.session-controls button[aria-expanded='true']:hover {
+  background: #e5f1ea;
+}
+
+.session-controls .session-logout {
+  background: transparent;
+}
+
+.session-controls button:focus-visible {
+  outline: 2px solid #d7ecdf;
   outline-offset: 2px;
+}
+
+.session-controls button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.logout-error {
+  margin: 0 0 1rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.625rem;
+  background: #fff0ec;
+  color: #8c3628;
 }
 
 .current-profile {
@@ -356,6 +411,10 @@ async function signOut() {
 }
 
 @media (max-width: 760px) {
+  .session-user {
+    flex-basis: 100%;
+  }
+
   .profile-content {
     grid-template-columns: minmax(0, 1fr);
     gap: 1rem;

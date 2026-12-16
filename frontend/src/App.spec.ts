@@ -117,6 +117,9 @@ test('restores a signed-in user from the current profile', async () => {
 
   expect(wrapper.text()).toContain('Вы вошли как alice')
   expect(wrapper.findComponent(AuthForm).exists()).toBe(false)
+  expect(wrapper.get('header').findAll('button').map((button) => button.text())).toEqual([
+    'Уведомления', 'Профиль', 'Выйти',
+  ])
 
   const toggle = wrapper.get('button[aria-controls="current-profile"]')
   const profile = wrapper.get('#current-profile')
@@ -411,7 +414,7 @@ test('shows the login form after the server confirms logout', async () => {
 
   await wrapper.get('button[aria-controls="current-profile"]').trigger('click')
   expect(wrapper.get('#current-profile').attributes('hidden')).toBeUndefined()
-  const logoutButton = wrapper.get('button')
+  const logoutButton = wrapper.get('.session-logout')
   expect(logoutButton.text()).toBe('Выйти')
   await logoutButton.trigger('click')
   await flushPromises()
@@ -431,10 +434,10 @@ test('keeps the signed-in state and allows retry when logout fails', async () =>
   const wrapper = mount(App)
   await flushPromises()
 
-  await wrapper.get('button').trigger('click')
+  await wrapper.get('.session-logout').trigger('click')
   await flushPromises()
 
   expect(wrapper.text()).toContain('Вы вошли как alice')
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось выйти. Попробуйте ещё раз.')
-  expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('.session-logout').attributes('disabled')).toBeUndefined()
 })
