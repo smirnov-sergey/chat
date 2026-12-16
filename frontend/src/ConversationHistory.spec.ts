@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import type { ConversationMessage } from './api/conversations'
+import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
@@ -107,7 +108,7 @@ test('reads messages missed during a reconnect without waiting for a change even
       messages: [{ ...savedMessage, id: 13, text: 'До разрыва' }],
       next_cursor: null,
     }))
-    .mockResolvedValueOnce(Response.json({ id: 1, username: 'alice' }))
+    .mockResolvedValueOnce(Response.json(currentUser))
     .mockResolvedValueOnce(Response.json({
       messages: [{ ...savedMessage, id: 14, text: 'Во время разрыва' }],
       next_cursor: null,

@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import AuthForm from './AuthForm.vue'
+import { currentUser } from './test/currentUser'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -18,9 +19,9 @@ async function submitAuth(mode: 'login' | 'register' = 'login') {
   return wrapper
 }
 
-test('submits the credentials and emits the username returned by the server', async () => {
+test('submits the credentials and emits the profile returned by the server', async () => {
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-  fetchMock.mockResolvedValue(Response.json({ id: 1, username: 'alice' }))
+  fetchMock.mockResolvedValue(Response.json(currentUser))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitAuth()
@@ -34,7 +35,7 @@ test('submits the credentials and emits the username returned by the server', as
     username: ' Alice ',
     password: ' sample password ',
   })
-  expect(wrapper.emitted('signed-in')).toEqual([[{ id: 1, username: 'alice' }]])
+  expect(wrapper.emitted('signed-in')).toEqual([[currentUser]])
 })
 
 test.each([
@@ -50,9 +51,9 @@ test.each([
   expect(wrapper.get('button').attributes('disabled')).toBeUndefined()
 })
 
-test('registers a user and emits the username from the created profile', async () => {
+test('registers a user and emits the created profile', async () => {
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-  fetchMock.mockResolvedValue(Response.json({ id: 1, username: 'alice' }, { status: 201 }))
+  fetchMock.mockResolvedValue(Response.json(currentUser, { status: 201 }))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitAuth('register')
@@ -66,7 +67,7 @@ test('registers a user and emits the username from the created profile', async (
     name: ' Alice Example ',
     password: ' sample password ',
   })
-  expect(wrapper.emitted('signed-in')).toEqual([[{ id: 1, username: 'alice' }]])
+  expect(wrapper.emitted('signed-in')).toEqual([[currentUser]])
 })
 
 test.each([

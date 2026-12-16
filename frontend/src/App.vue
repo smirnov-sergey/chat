@@ -17,6 +17,7 @@ const conversationList = useTemplateRef('conversationList')
 const inviteToken = ref(readInviteToken())
 const invitationsVersion = ref(0)
 const showNotifications = ref(false)
+const showProfile = ref(false)
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
 const status = ref<'loading' | 'ok' | 'error'>('loading')
@@ -54,6 +55,7 @@ function showSignedInUser(user: CurrentUser) {
 
 function showLoginForm() {
   showNotifications.value = false
+  showProfile.value = false
   session.value = { status: 'guest' }
 }
 
@@ -129,6 +131,14 @@ async function signOut() {
         >
           Уведомления
         </button>
+        <button
+          type="button"
+          :aria-expanded="showProfile"
+          aria-controls="current-profile"
+          @click="showProfile = !showProfile"
+        >
+          Профиль
+        </button>
       </div>
       <p v-if="logoutFailed" role="alert">Не удалось выйти. Попробуйте ещё раз.</p>
       <JoinGroupInvitation
@@ -139,6 +149,21 @@ async function signOut() {
         @dismiss="clearInviteToken"
         @session-expired="showLoginForm"
       />
+      <section v-show="showProfile" id="current-profile" aria-labelledby="current-profile-title">
+        <h2 id="current-profile-title">Мой профиль</h2>
+        <dl>
+          <dt>Отображаемое имя</dt>
+          <dd>{{ session.user.name }}</dd>
+          <dt>Имя пользователя</dt>
+          <dd>{{ session.user.username }}</dd>
+          <dt>Дата регистрации</dt>
+          <dd>
+            <time :datetime="session.user.created_at">
+              {{ new Date(session.user.created_at).toLocaleDateString('ru-RU', { dateStyle: 'long' }) }}
+            </time>
+          </dd>
+        </dl>
+      </section>
       <NotificationList v-if="showNotifications" @session-expired="showLoginForm" />
       <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
         <GroupInvitations

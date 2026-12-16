@@ -6,6 +6,7 @@ import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
 import JoinGroupInvitation from './JoinGroupInvitation.vue'
+import { currentUser } from './test/currentUser'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -99,7 +100,7 @@ test.each([
 })
 
 test('restores a signed-in user from the current profile', async () => {
-  const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+  const fetchMock = stubFetch({ profile: Response.json(currentUser) })
   const wrapper = mount(App)
 
   expect(wrapper.text()).toContain('Проверяем сессию…')
@@ -112,6 +113,24 @@ test('restores a signed-in user from the current profile', async () => {
 
   expect(wrapper.text()).toContain('Вы вошли как alice')
   expect(wrapper.findComponent(AuthForm).exists()).toBe(false)
+
+  const toggle = wrapper.get('button[aria-controls="current-profile"]')
+  const profile = wrapper.get('#current-profile')
+  expect(profile.isVisible()).toBe(false)
+  await toggle.trigger('click')
+
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(profile.isVisible()).toBe(true)
+  expect(profile.findAll('dd').slice(0, 2).map((field) => field.text())).toEqual([
+    currentUser.name,
+    currentUser.username,
+  ])
+  expect(profile.get('time').attributes('datetime')).toBe(currentUser.created_at)
+  const profileRequests = fetchMock.mock.calls.filter(([request]) => new URL(request.url).pathname === '/api/users/me')
+  expect(profileRequests).toHaveLength(1)
+
+  await toggle.trigger('click')
+  expect(profile.isVisible()).toBe(false)
 })
 
 test('shows the login form when there is no active session', async () => {
@@ -121,11 +140,12 @@ test('shows the login form when there is no active session', async () => {
   await flushPromises()
 
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
+  expect(wrapper.find('button[aria-controls="current-profile"]').exists()).toBe(false)
 })
 
 test('loads notifications only after opening the list and returns to login on HTTP 401', async () => {
   const fetchMock = stubFetch({
-    profile: Response.json({ id: 1, username: 'alice' }),
+    profile: Response.json(currentUser),
     notifications: new Response(null, { status: 401 }),
   })
   const wrapper = mount(App)
@@ -146,7 +166,7 @@ test('loads notifications only after opening the list and returns to login on HT
 
 test('returns to login if the session expires while loading conversations', async () => {
   stubFetch({
-    profile: Response.json({ id: 1, username: 'alice' }),
+    profile: Response.json(currentUser),
     conversations: new Response(null, { status: 401 }),
   })
   const wrapper = mount(App)
@@ -158,7 +178,7 @@ test('returns to login if the session expires while loading conversations', asyn
 
 test('returns to login if the session expires while loading group invitations', async () => {
   stubFetch({
-    profile: Response.json({ id: 1, username: 'alice' }),
+    profile: Response.json(currentUser),
     invitations: new Response(null, { status: 401 }),
   })
   const wrapper = mount(App)
@@ -177,7 +197,7 @@ test('refreshes conversations after accepting a group invitation and keeps the o
     has_unread: false,
   }
   stubFetch({
-    profile: Response.json({ id: 1, username: 'boris' }),
+    profile: Response.json({ ...currentUser, username: 'boris', name: 'Борис' }),
     conversations: Response.json([direct]),
     conversationsAfterAcceptance: Response.json([group, direct]),
     invitations: Response.json([
@@ -228,7 +248,7 @@ describe('joining from a group invitation link', () => {
     expect(wrapper.text()).toContain('Войдите или зарегистрируйтесь')
     expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
 
-    wrapper.getComponent(AuthForm).vm.$emit('signed-in', { id: 1, username: 'alice' })
+    wrapper.getComponent(AuthForm).vm.$emit('signed-in', currentUser)
     await flushPromises()
     expect(wrapper.getComponent(GroupInvitations).text()).toContain(group.title)
     const confirmation = wrapper.getComponent(JoinGroupInvitation)
@@ -248,7 +268,7 @@ describe('joining from a group invitation link', () => {
 
   test('returns to login and keeps the link when the join request returns 401', async () => {
     stubFetch({
-      profile: Response.json({ id: 1, username: 'alice' }),
+      profile: Response.json(currentUser),
       join: new Response(null, { status: 401 }),
     })
     const wrapper = mount(App)
@@ -267,7 +287,7 @@ describe('joining from a group invitation link', () => {
     { status: 503, message: 'Не удалось подтвердить вступление. Попробуйте ещё раз.' },
   ])('shows the join error for HTTP $status', async ({ status, message }) => {
     stubFetch({
-      profile: Response.json({ id: 1, username: 'alice' }),
+      profile: Response.json(currentUser),
       join: new Response(null, { status }),
     })
     const wrapper = mount(App)
@@ -283,7 +303,7 @@ describe('joining from a group invitation link', () => {
   })
 
   test('dismisses the link without making a join request', async () => {
-    const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+    const fetchMock = stubFetch({ profile: Response.json(currentUser) })
     const wrapper = mount(App)
     await flushPromises()
 
@@ -301,7 +321,7 @@ describe('joining from a group invitation link', () => {
 
   test('picks up a new invitation while Chat is already open', async () => {
     window.history.replaceState(null, '', '/')
-    stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+    stubFetch({ profile: Response.json(currentUser) })
     const wrapper = mount(App)
     await flushPromises()
     expect(wrapper.findComponent(JoinGroupInvitation).exists()).toBe(false)
@@ -325,10 +345,12 @@ test('reports a profile request failure while the session state is unknown', asy
 })
 
 test('shows the login form after the server confirms logout', async () => {
-  const fetchMock = stubFetch({ profile: Response.json({ id: 1, username: 'alice' }) })
+  const fetchMock = stubFetch({ profile: Response.json(currentUser) })
   const wrapper = mount(App)
   await flushPromises()
 
+  await wrapper.get('button[aria-controls="current-profile"]').trigger('click')
+  expect(wrapper.get('#current-profile').isVisible()).toBe(true)
   const logoutButton = wrapper.get('button')
   expect(logoutButton.text()).toBe('Выйти')
   await logoutButton.trigger('click')
@@ -338,11 +360,12 @@ test('shows the login form after the server confirms logout', async () => {
     expect.objectContaining({ method: 'POST', url: `${window.location.origin}/api/auth/logout` }),
   )
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
+  expect(wrapper.find('#current-profile').exists()).toBe(false)
 })
 
 test('keeps the signed-in state and allows retry when logout fails', async () => {
   stubFetch({
-    profile: Response.json({ id: 1, username: 'alice' }),
+    profile: Response.json(currentUser),
     logout: new Response(null, { status: 500 }),
   })
   const wrapper = mount(App)

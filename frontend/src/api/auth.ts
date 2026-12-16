@@ -1,7 +1,7 @@
 import { apiClient } from './client'
 import type { components } from './schema'
 
-export type CurrentUser = Pick<components['schemas']['UserResponse'], 'id' | 'username'>
+export type CurrentUser = Pick<components['schemas']['UserResponse'], 'id' | 'username' | 'name' | 'created_at'>
 type SignedIn = { status: 'signed-in'; user: CurrentUser }
 type LoginResult = SignedIn | { status: 'invalid-credentials' | 'rate-limited' }
 type RegistrationResult =
@@ -67,9 +67,14 @@ export async function logout(): Promise<void> {
 }
 
 function readUser(profile: components['schemas']['UserResponse'] | undefined): CurrentUser {
-  if (typeof profile?.username !== 'string' || !Number.isInteger(profile.id) || profile.id <= 0) {
+  if (
+    typeof profile?.username !== 'string' || !Number.isInteger(profile.id) || profile.id <= 0 ||
+    typeof profile.name !== 'string' || typeof profile.created_at !== 'string' ||
+    Number.isNaN(Date.parse(profile.created_at))
+  ) {
     throw new Error('Unexpected user profile response')
   }
 
-  return { id: profile.id, username: profile.username }
+  const { id, username, name, created_at } = profile
+  return { id, username, name, created_at }
 }
