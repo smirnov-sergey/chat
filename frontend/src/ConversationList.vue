@@ -329,7 +329,7 @@ defineExpose({ refresh: load, openAfterRefresh })
                 :id="`conversation-unread-${conversation.id}`"
                 class="conversation-unread"
               >
-                Непрочитано
+                <span class="conversation-unread-label">Непрочитано</span>
               </span>
             </button>
           </li>
@@ -668,6 +668,52 @@ defineExpose({ refresh: load, openAfterRefresh })
 @media (max-width: 760px) {
   .conversation-workspace {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .conversation-sidebar {
+    padding: 0.625rem;
+  }
+
+  .conversation-list {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .conversation-list button {
+    grid-template-columns: auto minmax(0, 1fr) 0.625rem;
+    min-height: 3.75rem;
+    gap: 0.75rem;
+  }
+
+  .conversation-title {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .conversation-unread {
+    justify-self: center;
+    width: 0.5rem;
+    height: 0.5rem;
+    padding: 0;
+    background: #28664d;
+  }
+
+  .conversation-unread-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .conversation-sidebar button,
+  .sidebar-actions summary,
+  .sidebar-invitations :deep(button) {
+    box-sizing: border-box;
+    min-height: 2.75rem;
   }
 
   .conversation-workspace.is-history-visible .conversation-sidebar,

@@ -50,6 +50,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     const borisListHeading = borisList.getByRole('heading', { name: 'Переписки', exact: true })
     const aliceConversation = borisList.getByRole('button', { name: 'Алиса', exact: true })
     await expect(aliceConversation).toBeVisible()
+    await expect(borisList.locator('.conversation-list')).toHaveCSS('max-height', 'none')
     await borisListHeading.focus()
     await boris.keyboard.press('Tab')
     await expect(aliceConversation).toBeFocused()
