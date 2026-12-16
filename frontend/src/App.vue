@@ -150,7 +150,7 @@ async function signOut() {
         @dismiss="clearInviteToken"
         @session-expired="showLoginForm"
       />
-      <section v-show="showProfile" id="current-profile" aria-labelledby="current-profile-title">
+      <section :hidden="!showProfile" id="current-profile" aria-labelledby="current-profile-title">
         <h2 id="current-profile-title">Мой профиль</h2>
         <ProfilePhoto v-if="showProfile" :user-id="session.user.id" @session-expired="showLoginForm" />
         <dl>

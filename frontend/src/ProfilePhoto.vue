@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { getUserPhoto, uploadUserPhoto } from './api/profile'
+import { deleteUserPhoto, getUserPhoto, uploadUserPhoto } from './api/profile'
 
 type PhotoState =
   | { status: 'loading' | 'missing' | 'error' }
@@ -12,8 +12,10 @@ const controller = new AbortController()
 const photo = ref<PhotoState>({ status: 'loading' })
 const photoInput = useTemplateRef('photoInput')
 const selectedFile = ref<File | null>(null)
-const isUploading = ref(false)
+const pendingAction = ref<'upload' | 'delete' | null>(null)
+const isConfirmingDelete = ref(false)
 const uploadError = ref('')
+const deleteFailed = ref(false)
 const invalidPhoto = 'Выберите файл JPEG или PNG. Изображение должно быть не больше 4096 × 4096 пикселей.'
 
 async function load() {
@@ -46,7 +48,7 @@ function selectPhoto() {
 
 async function upload() {
   const file = selectedFile.value
-  if (file === null || isUploading.value || photo.value.status === 'loading') {
+  if (file === null || pendingAction.value !== null || isConfirmingDelete.value || photo.value.status === 'loading') {
     return
   }
   if (file.size === 0 || (file.type !== 'image/jpeg' && file.type !== 'image/png')) {
@@ -54,7 +56,7 @@ async function upload() {
     return
   }
 
-  isUploading.value = true
+  pendingAction.value = 'upload'
   uploadError.value = ''
   try {
     const result = await uploadUserPhoto(props.userId, file, controller.signal)
@@ -84,7 +86,42 @@ async function upload() {
       uploadError.value = 'Не удалось подтвердить загрузку фото. Попробуйте ещё раз.'
     }
   } finally {
-    isUploading.value = false
+    pendingAction.value = null
+  }
+}
+
+function cancelDelete() {
+  isConfirmingDelete.value = false
+  deleteFailed.value = false
+}
+
+async function remove() {
+  if (!isConfirmingDelete.value || photo.value.status !== 'ready' || pendingAction.value !== null) {
+    return
+  }
+
+  pendingAction.value = 'delete'
+  deleteFailed.value = false
+  try {
+    const result = await deleteUserPhoto(props.userId, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+
+    if (result === 'session-expired') {
+      emit('session-expired')
+      return
+    }
+
+    releasePhoto()
+    photo.value = { status: 'missing' }
+    isConfirmingDelete.value = false
+  } catch {
+    if (!controller.signal.aborted) {
+      deleteFailed.value = true
+    }
+  } finally {
+    pendingAction.value = null
   }
 }
 
@@ -97,6 +134,7 @@ function releasePhoto() {
 function showImageError() {
   releasePhoto()
   photo.value = { status: 'error' }
+  cancelDelete()
 }
 
 onMounted(load)
@@ -107,19 +145,25 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <img
-    v-if="photo.status === 'ready'"
-    :src="photo.url"
-    alt="Фото профиля"
-    width="256"
-    height="256"
-    @error="showImageError"
-  />
+  <template v-if="photo.status === 'ready'">
+    <img :src="photo.url" alt="Фото профиля" width="256" height="256" @error="showImageError" />
+    <div class="photo-delete">
+      <button v-if="!isConfirmingDelete" type="button" :disabled="pendingAction !== null" @click="isConfirmingDelete = true">
+        Удалить фото
+      </button>
+      <template v-else>
+        <p>Удалить текущее фото профиля?</p>
+        <button type="button" :disabled="pendingAction !== null" @click="remove">Подтвердить удаление</button>
+        <button type="button" :disabled="pendingAction !== null" @click="cancelDelete">Отмена</button>
+        <p v-if="deleteFailed" role="alert">Не удалось подтвердить удаление фото. Попробуйте ещё раз.</p>
+      </template>
+    </div>
+  </template>
   <p v-else-if="photo.status === 'loading'" role="status">Загружаем фото…</p>
   <p v-else-if="photo.status === 'missing'">Фото профиля не загружено.</p>
   <div v-else>
     <p role="alert">Не удалось загрузить фото профиля.</p>
-    <button type="button" :disabled="isUploading" @click="load">Повторить загрузку фото</button>
+    <button type="button" :disabled="pendingAction !== null" @click="load">Повторить загрузку фото</button>
   </div>
   <form @submit.prevent="upload">
     <label for="profile-photo-file">Новое фото профиля</label>
@@ -128,11 +172,14 @@ onUnmounted(() => {
       ref="photoInput"
       type="file"
       accept="image/jpeg,image/png"
-      :disabled="isUploading"
+      :disabled="pendingAction !== null || isConfirmingDelete"
       @change="selectPhoto"
     />
-    <button type="submit" :disabled="selectedFile === null || isUploading || photo.status === 'loading'">
-      {{ isUploading ? 'Загружаем…' : 'Загрузить фото' }}
+    <button
+      type="submit"
+      :disabled="selectedFile === null || pendingAction !== null || isConfirmingDelete || photo.status === 'loading'"
+    >
+      {{ pendingAction === 'upload' ? 'Загружаем…' : 'Загрузить фото' }}
     </button>
     <p v-if="uploadError" role="alert">{{ uploadError }}</p>
   </form>
@@ -152,6 +199,14 @@ form {
   justify-items: start;
   gap: 0.375rem;
   margin-block-start: 1rem;
+}
+
+.photo-delete {
+  margin-block-start: 0.5rem;
+}
+
+.photo-delete button + button {
+  margin-inline-start: 0.5rem;
 }
 
 input {

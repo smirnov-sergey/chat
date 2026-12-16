@@ -120,12 +120,12 @@ test('restores a signed-in user from the current profile', async () => {
 
   const toggle = wrapper.get('button[aria-controls="current-profile"]')
   const profile = wrapper.get('#current-profile')
-  expect(profile.isVisible()).toBe(false)
+  expect(profile.attributes('hidden')).toBeDefined()
   await toggle.trigger('click')
   await flushPromises()
 
   expect(toggle.attributes('aria-expanded')).toBe('true')
-  expect(profile.isVisible()).toBe(true)
+  expect(profile.attributes('hidden')).toBeUndefined()
   expect(profile.text()).toContain('Фото профиля не загружено.')
   expect(profile.find('[role="alert"]').exists()).toBe(false)
   expect(profile.findAll('dd').slice(0, 2).map((field) => field.text())).toEqual([
@@ -137,7 +137,8 @@ test('restores a signed-in user from the current profile', async () => {
   expect(profileRequests).toHaveLength(1)
 
   await toggle.trigger('click')
-  expect(profile.isVisible()).toBe(false)
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(profile.attributes('hidden')).toBeDefined()
 })
 
 test('loads the current profile photo on demand and releases its URL when closing', async () => {
@@ -409,7 +410,7 @@ test('shows the login form after the server confirms logout', async () => {
   await flushPromises()
 
   await wrapper.get('button[aria-controls="current-profile"]').trigger('click')
-  expect(wrapper.get('#current-profile').isVisible()).toBe(true)
+  expect(wrapper.get('#current-profile').attributes('hidden')).toBeUndefined()
   const logoutButton = wrapper.get('button')
   expect(logoutButton.text()).toBe('Выйти')
   await logoutButton.trigger('click')

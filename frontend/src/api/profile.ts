@@ -51,3 +51,22 @@ export async function uploadUserPhoto(
       throw new Error(`Profile photo upload failed with HTTP ${response.status}`)
   }
 }
+
+export async function deleteUserPhoto(
+  userId: number,
+  signal: AbortSignal,
+): Promise<'deleted' | 'session-expired'> {
+  const { response } = await apiClient.DELETE('/users/{id}/photo', {
+    params: { path: { id: userId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status !== 204) {
+    throw new Error(`Profile photo deletion failed with HTTP ${response.status}`)
+  }
+
+  return 'deleted'
+}
