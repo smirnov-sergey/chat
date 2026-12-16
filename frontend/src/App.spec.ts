@@ -23,6 +23,7 @@ const group = {
 function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
+  photo = new Response(null, { status: 404 }),
   conversations = Response.json([]),
   conversationsAfterAcceptance = Response.json([]),
   invitations = Response.json([]),
@@ -38,6 +39,9 @@ function stubFetch({
     }
     if (path === '/api/users/me') {
       return profile
+    }
+    if (path === `/api/users/${currentUser.id}/photo`) {
+      return photo
     }
     if (path === '/api/conversations') {
       return invitationAccepted ? conversationsAfterAcceptance : conversations
@@ -118,9 +122,12 @@ test('restores a signed-in user from the current profile', async () => {
   const profile = wrapper.get('#current-profile')
   expect(profile.isVisible()).toBe(false)
   await toggle.trigger('click')
+  await flushPromises()
 
   expect(toggle.attributes('aria-expanded')).toBe('true')
   expect(profile.isVisible()).toBe(true)
+  expect(profile.text()).toContain('Фото профиля не загружено.')
+  expect(profile.find('[role="alert"]').exists()).toBe(false)
   expect(profile.findAll('dd').slice(0, 2).map((field) => field.text())).toEqual([
     currentUser.name,
     currentUser.username,
@@ -131,6 +138,58 @@ test('restores a signed-in user from the current profile', async () => {
 
   await toggle.trigger('click')
   expect(profile.isVisible()).toBe(false)
+})
+
+test('loads the current profile photo on demand and releases its URL when closing', async () => {
+  const createObjectURL = vi.fn<(photo: Blob) => string>().mockReturnValue('blob:profile-photo')
+  const revokeObjectURL = vi.fn<(url: string) => void>()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createObjectURL
+    static revokeObjectURL = revokeObjectURL
+  })
+
+  const fetchMock = stubFetch({
+    profile: Response.json(currentUser),
+    photo: new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
+      headers: { 'Content-Type': 'image/png' },
+    }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  const photoRequest = expect.objectContaining({
+    method: 'GET',
+    url: `${window.location.origin}/api/users/${currentUser.id}/photo`,
+  })
+  expect(fetchMock).not.toHaveBeenCalledWith(photoRequest)
+
+  const toggle = wrapper.get('button[aria-controls="current-profile"]')
+  await toggle.trigger('click')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledWith(photoRequest)
+  expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'image/png', size: 8 }))
+  const image = wrapper.get('#current-profile img')
+  expect(image.attributes('src')).toBe('blob:profile-photo')
+  expect(image.attributes('alt')).toBe('Фото профиля')
+
+  await toggle.trigger('click')
+
+  expect(wrapper.find('#current-profile img').exists()).toBe(false)
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:profile-photo')
+})
+
+test('returns to login if the profile photo request reports an expired session', async () => {
+  stubFetch({
+    profile: Response.json(currentUser),
+    photo: new Response(null, { status: 401 }),
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  await wrapper.get('button[aria-controls="current-profile"]').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.findComponent(AuthForm).exists()).toBe(true)
+  expect(wrapper.find('#current-profile').exists()).toBe(false)
 })
 
 test('shows the login form when there is no active session', async () => {
