@@ -108,6 +108,7 @@ async function signOut() {
       <div v-if="session.status === 'signed-in'" class="session-controls">
         <p class="session-user" role="status">Вы вошли как <strong>{{ session.user.username }}</strong></p>
         <button
+          class="button"
           type="button"
           :aria-expanded="showNotifications"
           :aria-controls="showNotifications ? 'notification-list' : undefined"
@@ -116,6 +117,7 @@ async function signOut() {
           Уведомления
         </button>
         <button
+          class="button"
           type="button"
           :aria-expanded="showProfile"
           aria-controls="current-profile"
@@ -123,7 +125,7 @@ async function signOut() {
         >
           Профиль
         </button>
-        <button class="session-logout" type="button" :disabled="isLoggingOut" @click="signOut">
+        <button class="button session-logout" type="button" :disabled="isLoggingOut" @click="signOut">
           {{ isLoggingOut ? 'Выходим…' : 'Выйти' }}
         </button>
       </div>
@@ -295,27 +297,23 @@ async function signOut() {
   overflow-wrap: anywhere;
 }
 
-.session-controls button {
-  min-height: 2.5rem;
-  padding: 0.375rem 0.625rem;
-  border: 1px solid #507468;
-  border-radius: 0.625rem;
+.session-controls .button {
+  border-color: #507468;
   background: #295243;
   color: #f3faf6;
-  cursor: pointer;
 }
 
-.session-controls button:not(:disabled):hover {
+.session-controls .button:not(:disabled):hover {
   background: #386252;
 }
 
-.session-controls button[aria-expanded='true'] {
+.session-controls .button[aria-expanded='true'] {
   border-color: #b6d2c3;
   background: #d7ecdf;
   color: #193e31;
 }
 
-.session-controls button[aria-expanded='true']:hover {
+.session-controls .button[aria-expanded='true']:hover {
   background: #e5f1ea;
 }
 
@@ -323,14 +321,12 @@ async function signOut() {
   background: transparent;
 }
 
-.session-controls button:focus-visible {
-  outline: 2px solid #d7ecdf;
-  outline-offset: 2px;
+.session-controls .button:focus-visible {
+  outline-color: #d7ecdf;
 }
 
-.session-controls button:disabled {
+.session-controls .button:disabled {
   opacity: 0.65;
-  cursor: default;
 }
 
 .logout-error {
