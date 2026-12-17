@@ -791,3 +791,42 @@ test('preserves the draft when the same outgoing text was already in history bef
   await expect(sendError).toBeVisible()
   await expect(composer).toHaveValue(draft)
 })
+
+test('clears the draft when a history refresh recovers the sent message among other messages', async ({ page }) => {
+  const { appendMessage, appendIncomingMessage } = await stubLongHistory(page)
+  const before = 'Входящее перед сохранённым сообщением'
+  const after = 'Другое исходящее после сохранённого сообщения'
+  const sender = { sender_user_id: 1, sender_username: 'alice' }
+  // Stop SSE reconnects so the messages arrive together through the manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/api/conversations/1/messages', (route) => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+
+    appendIncomingMessage(before)
+    appendMessage(request.postDataJSON().text, sender)
+    appendMessage(after, sender)
+    return route.fulfill({ status: 500 })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const draft = 'Сообщение, сохранённое до ошибки отправки'
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+  await expect(composer).toHaveValue(draft)
+
+  await page.getByRole('button', { name: 'Обновить историю', exact: true }).click()
+
+  await expect(history.getByText(before, { exact: true })).toBeVisible()
+  await expect(history.getByText(draft, { exact: true })).toBeVisible()
+  await expect(history.getByText(after, { exact: true })).toBeVisible()
+  await expect(composer).toHaveValue('')
+  await expect(sendError).toHaveCount(0)
+})
