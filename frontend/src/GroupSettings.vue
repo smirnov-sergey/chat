@@ -124,6 +124,7 @@ onUnmounted(() => controller.abort())
           <textarea
             id="existing-group-invitees"
             v-model="input"
+            class="field"
             aria-describedby="existing-group-invitees-hint"
             :disabled="isSubmitting"
             required
@@ -225,18 +226,7 @@ h2 {
   font-size: 0.875rem;
 }
 
-.group-settings :deep(:is(input, textarea)) {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 0.5rem 0.625rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-
-.group-settings :deep(textarea) {
+textarea {
   min-height: 3.5rem;
   resize: vertical;
 }
@@ -248,11 +238,6 @@ h2 {
 .group-settings :deep(.group-danger-action:not(:disabled)),
 .group-settings :deep([role='alert']) {
   color: var(--color-danger);
-}
-
-.group-settings :deep(:is(input, textarea):focus-visible) {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {
@@ -267,10 +252,6 @@ h2 {
 
   .group-settings-grid {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .group-settings :deep(input) {
-    min-height: 2.75rem;
   }
 
   .group-settings :deep(form button[type='submit']) {

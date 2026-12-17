@@ -62,7 +62,7 @@ onUnmounted(() => controller.abort())
   <form aria-labelledby="rename-group-title" @submit.prevent="save">
     <h3 id="rename-group-title">Переименовать группу</h3>
     <label for="rename-group-name">Название группы</label>
-    <input id="rename-group-name" v-model="name" :disabled="isSaving" required @input="feedback = null" />
+    <input id="rename-group-name" v-model="name" class="field" :disabled="isSaving" required @input="feedback = null" />
     <button class="button button--primary" type="submit" :disabled="isSaving || name === props.name">
       Сохранить название
     </button>

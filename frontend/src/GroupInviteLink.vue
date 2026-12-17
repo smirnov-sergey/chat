@@ -113,7 +113,7 @@ onUnmounted(() => controller.abort())
     <p v-if="revokeStatus === 'failed'" role="alert">Не удалось подтвердить отзыв ссылки. Попробуйте ещё раз.</p>
     <template v-if="inviteLink">
       <label for="group-invite-link">Ссылка для приглашения</label>
-      <input id="group-invite-link" type="text" :value="inviteLink" readonly />
+      <input id="group-invite-link" class="field" type="text" :value="inviteLink" readonly />
       <button class="button" type="button" :disabled="pendingAction !== null" @click="copyLink">Скопировать ссылку</button>
       <p v-if="copyStatus === 'copied'" role="status">Ссылка скопирована.</p>
       <p v-if="copyStatus === 'failed'" role="alert">Выделите ссылку и скопируйте её вручную.</p>
