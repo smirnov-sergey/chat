@@ -90,6 +90,44 @@ test('shows author usernames for group messages when identity is available', asy
   expect(sent.get('.message-author').text()).toBe(currentUser.username)
 })
 
+test.each(['direct', 'group'] as const)('shows each consecutive author once in %s history', async (type) => {
+  const incoming = { ...savedMessage, sender_user_id: 2, sender_username: 'boris' }
+  stubFetch([
+    { ...incoming, id: 17 },
+    { ...incoming, id: 16, kind: 'joined_by_link' },
+    { ...incoming, id: 15 },
+    { ...savedMessage, id: 14 },
+    { ...incoming, id: 13 },
+    { ...incoming, id: 12, sender_username: undefined },
+    { ...incoming, id: 11 },
+  ])
+  const wrapper = await openHistory(true, type)
+
+  const authors = wrapper.findAll('.message').map((message) =>
+    message.element.querySelector('.message-author')?.textContent?.trim(),
+  )
+  expect(authors).toEqual([
+    'boris', undefined, undefined, currentUser.username, 'boris', undefined, 'boris',
+  ])
+})
+
+test('joins author runs at the boundary when older messages are loaded', async () => {
+  const incoming = { ...savedMessage, sender_user_id: 2, sender_username: 'boris' }
+  stubFetch([{ ...incoming, id: 12 }], 12).mockResolvedValueOnce(Response.json({
+    messages: [{ ...incoming, id: 11 }],
+    next_cursor: null,
+  }))
+  const wrapper = await openHistory()
+  expect(wrapper.get('.message-author').text()).toBe('boris')
+
+  await wrapper.get('.history-body button').trigger('click')
+  await flushPromises()
+
+  const [older, newer] = wrapper.findAll('.message')
+  expect(older.get('.message-author').text()).toBe('boris')
+  expect(newer.find('.message-author').exists()).toBe(false)
+})
+
 test('catches up from the initial history on stream open and follows the next cursor', async () => {
   const streams = stubEventSource()
   const fetchMock = stubFetch([savedMessage])
@@ -136,7 +174,7 @@ test('a stream signal reads past the last history cursor without duplicating a s
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(markRead).toHaveBeenCalledTimes(1)
-  expect(wrapper.findAll('.message').at(-1)?.get('.message-author').text()).toBe(currentUser.username)
+  expect(wrapper.findAll('.message-author').map((item) => item.text())).toEqual([currentUser.username])
 
   streams[0].dispatchEvent(new Event('messages_changed'))
   await flushPromises()

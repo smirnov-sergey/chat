@@ -83,6 +83,8 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await reconnected
     expect(new URL((await recoveredHistory).url()).searchParams.get('after_id')).toBe(String(lastReadId))
     await expect(borisHistory.getByText(missedMessage, { exact: true })).toBeVisible()
+    const recoveredMessage = borisHistory.getByRole('listitem').filter({ hasText: missedMessage })
+    await expect(recoveredMessage.getByText(aliceUsername, { exact: true })).toHaveCount(0)
     await expect(borisHistory.getByText(message, { exact: true })).toHaveCount(1)
     expect(await boris.evaluate(() => performance.timeOrigin)).toBe(beforeDisconnect)
 

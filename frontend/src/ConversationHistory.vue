@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
 import {
   advanceConversationReadMarker,
@@ -25,6 +25,31 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<HistoryState>({ status: 'loading' })
+const messageAuthors = computed(() => {
+  const authors = new Map<number, string>()
+  if (state.value.status !== 'ready' || props.conversationType === 'personal') {
+    return authors
+  }
+
+  let labeledSenderId: number | undefined
+  for (const message of state.value.messages) {
+    if (message.kind !== 'sent') {
+      labeledSenderId = undefined
+      continue
+    }
+    if (message.sender_user_id === labeledSenderId) {
+      continue
+    }
+
+    const author = message.sender_username ||
+      (message.sender_user_id === props.currentUserId ? props.currentUsername : '')
+    labeledSenderId = author ? message.sender_user_id : undefined
+    if (author) {
+      authors.set(message.id, author)
+    }
+  }
+  return authors
+})
 const controller = new AbortController()
 const draft = ref('')
 const pendingAction = ref<'sending' | 'loading-older' | null>(null)
@@ -323,12 +348,8 @@ onUnmounted(() => {
             }"
           >
             <div class="message-bubble">
-              <p
-                v-if="conversationType !== 'personal' && message.kind === 'sent' &&
-                  (message.sender_username || message.sender_user_id === currentUserId)"
-                class="message-author"
-              >
-                {{ message.sender_username || currentUsername }}
+              <p v-if="messageAuthors.has(message.id)" class="message-author">
+                {{ messageAuthors.get(message.id) }}
               </p>
               <p class="message-text">{{ message.text }}</p>
               <time v-if="message.kind === 'sent'" :datetime="message.created_at">
