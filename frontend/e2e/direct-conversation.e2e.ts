@@ -709,3 +709,37 @@ test('preserves the edited draft when refreshing history recovers a sent message
   await expect(sendError).toHaveCount(0)
   await expect(composer).toHaveValue(editedDraft)
 })
+
+test('preserves the draft when a history refresh finds an incoming message with the same text', async ({ page }) => {
+  const { appendIncomingMessage } = await stubLongHistory(page)
+  // Stop SSE reconnects so the incoming message arrives through the manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/api/conversations/1/messages', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+
+    return route.fulfill({ status: 500 })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const draft = 'Сообщение с одинаковым текстом'
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const incomingMessage = history.getByText(draft, { exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+  await expect(incomingMessage).toHaveCount(0)
+
+  appendIncomingMessage(draft)
+  await refresh.click()
+
+  await expect(incomingMessage).toBeVisible()
+  await expect(refresh).toBeEnabled()
+  await expect(sendError).toBeVisible()
+  await expect(composer).toHaveValue(draft)
+})
