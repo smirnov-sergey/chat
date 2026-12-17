@@ -280,13 +280,17 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
           : { messages: messages.slice(0, 30), next_cursor: 11 },
     })
   })
-  function appendIncomingMessage(text: string) {
-    const message = { ...messages[0], id: messages[0].id + 1, text }
+  function appendMessage(text: string, sender: { sender_user_id: number; sender_username: string }) {
+    const message = { ...messages[0], ...sender, id: messages[0].id + 1, text }
     messages.unshift(message)
     return message
   }
 
-  return { readMarkers, appendIncomingMessage }
+  return {
+    readMarkers,
+    appendMessage,
+    appendIncomingMessage: (text: string) => appendMessage(text, { sender_user_id: 2, sender_username: 'boris' }),
+  }
 }
 
 test('scrolls long history inside the conversation and keeps the view when loading older messages', async ({ page }) => {
@@ -620,4 +624,35 @@ test('preserves the draft and allows retrying a failed history refresh after a s
   await expect(missedMessage).toBeVisible()
   await expect(refreshError).toHaveCount(0)
   await expect(composer).toHaveValue(draft)
+})
+
+test('finds a saved outgoing message after an unconfirmed send and a history refresh', async ({ page }) => {
+  const { appendMessage } = await stubLongHistory(page)
+  // Stop SSE reconnects so the saved message arrives through the manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+
+  let sendAttempts = 0
+  await page.route('**/api/conversations/1/messages', (route) => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+
+    sendAttempts += 1
+    appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+    return route.fulfill({ status: 500 })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const text = 'Сообщение сохранилось до ошибки отправки'
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const savedMessage = history.getByText(text, { exact: true })
+  await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill(text)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })).toBeVisible()
+  await expect(savedMessage).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Обновить историю', exact: true }).click()
+  await expect(savedMessage).toBeVisible()
+  expect(sendAttempts).toBe(1)
 })
