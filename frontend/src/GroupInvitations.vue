@@ -93,13 +93,14 @@ onUnmounted(() => controller.abort())
     <p v-if="state.status === 'loading'" role="status">Загружаем приглашения…</p>
     <div v-else-if="state.status === 'error'">
       <p role="alert">Не удалось загрузить приглашения.</p>
-      <button type="button" @click="load">Повторить</button>
+      <button class="button" type="button" @click="load">Повторить</button>
     </div>
     <template v-else-if="state.status === 'ready'">
       <ul v-if="state.invitations.length">
         <li v-for="invitation in state.invitations" :key="invitation.conversation_id">
           <span>{{ invitation.group_name }}</span>
           <button
+            class="button button--primary"
             type="button"
             :aria-label="`Принять приглашение в «${invitation.group_name}»`"
             :disabled="responding"
@@ -108,6 +109,7 @@ onUnmounted(() => controller.abort())
             Принять
           </button>
           <button
+            class="button"
             type="button"
             :aria-label="`Отклонить приглашение в «${invitation.group_name}»`"
             :disabled="responding"
@@ -121,6 +123,7 @@ onUnmounted(() => controller.abort())
       <p v-if="responseError" role="alert">{{ responseErrors[responseError] }}</p>
       <button
         v-if="responseError === 'not-found' || responseError === 'conflict'"
+        class="button"
         type="button"
         @click="load"
       >

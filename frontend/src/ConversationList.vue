@@ -619,11 +619,6 @@ defineExpose({ refresh: load, openAfterRefresh })
   font-weight: 600;
 }
 
-.sidebar-invitations :deep(li button) {
-  padding: 0.375rem 0.5rem;
-  font-size: 0.8125rem;
-}
-
 .conversation-sidebar form {
   display: grid;
   gap: 0.5rem;
@@ -720,8 +715,7 @@ defineExpose({ refresh: load, openAfterRefresh })
     clip-path: inset(50%);
   }
 
-  .sidebar-actions summary,
-  .sidebar-invitations :deep(button) {
+  .sidebar-actions summary {
     box-sizing: border-box;
     min-height: 2.75rem;
   }
