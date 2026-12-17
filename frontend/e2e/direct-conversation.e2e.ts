@@ -648,14 +648,18 @@ test('recovers a saved outgoing message without duplicating it on another refres
   const text = 'Сообщение сохранилось до ошибки отправки'
   const history = page.getByRole('region', { name: 'История сообщений' })
   const savedMessage = history.getByText(text, { exact: true })
-  await page.getByRole('textbox', { name: 'Сообщение', exact: true }).fill(text)
-  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const send = page.getByRole('button', { name: 'Отправить', exact: true })
+  await composer.fill(text)
+  await send.click()
   await expect(page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })).toBeVisible()
   await expect(savedMessage).toHaveCount(0)
 
   const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
   await refresh.click()
   await expect(savedMessage).toBeVisible()
+  await expect(composer).toHaveValue('')
+  await expect(send).toBeDisabled()
 
   const newerText = 'Сообщение из второго обновления'
   await page.route((url) => url.pathname === '/api/conversations/1/messages' && url.searchParams.has('after_id'), (route) => {

@@ -88,6 +88,8 @@ const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
 const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
+const sendRecovered = ref(false)
+let unconfirmedSend: { text: string; afterId: number } | null = null
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
@@ -283,12 +285,33 @@ async function loadNewMessages() {
         newMessagesRequested = true
       }
     }
+    return true
   } catch {
     if (!controller.signal.aborted) {
       newLoadFailed.value = true
     }
   } finally {
     isLoadingNew.value = false
+  }
+}
+
+async function refreshHistory() {
+  const attempt = unconfirmedSend
+  const refreshed = await loadNewMessages()
+  const history = state.value
+  if (!refreshed || !attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
+    return
+  }
+  if (!history.messages.some((message) => message.id > attempt.afterId && message.kind === 'sent' &&
+    message.sender_user_id === props.currentUserId && message.text === attempt.text)) {
+    return
+  }
+
+  unconfirmedSend = null
+  sendError.value = null
+  sendRecovered.value = true
+  if (draft.value === attempt.text) {
+    draft.value = ''
   }
 }
 
@@ -423,8 +446,11 @@ async function send() {
 
   pendingAction.value = 'sending'
   sendError.value = null
+  sendRecovered.value = false
+  unconfirmedSend = null
+  const attempt = { text: draft.value, afterId: history.messages.at(-1)?.id ?? 0 }
   try {
-    const result = await sendConversationMessage(props.conversationId, draft.value, controller.signal)
+    const result = await sendConversationMessage(props.conversationId, attempt.text, controller.signal)
     if (controller.signal.aborted) {
       return
     }
@@ -441,6 +467,7 @@ async function send() {
     }
   } catch {
     if (!controller.signal.aborted) {
+      unconfirmedSend = attempt
       sendError.value = 'unconfirmed'
     }
   } finally {
@@ -615,11 +642,11 @@ onUnmounted(() => {
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
         <button
-          v-if="sendError === 'unconfirmed' || newLoadFailed"
+          v-if="sendError === 'unconfirmed' || sendRecovered || newLoadFailed"
           class="button"
           type="button"
           :disabled="isLoadingNew"
-          @click="loadNewMessages"
+          @click="refreshHistory"
         >
           Обновить историю
         </button>

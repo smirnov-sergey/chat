@@ -450,7 +450,10 @@ test('shows the saved message and clears the draft after the server confirms the
   expect(wrapper.get('textarea').element.value).toBe('')
 })
 
-test('can refresh history without losing the draft when the send response is lost', async () => {
+test.each([
+  { edit: undefined, expected: '' },
+  { edit: 'Новый черновик', expected: 'Новый черновик' },
+])('recovers the sent message and leaves $expected in the composer', async ({ edit, expected }) => {
   const fetchMock = stubFetch()
     .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
@@ -463,12 +466,35 @@ test('can refresh history without losing the draft when the send response is los
   expect(wrapper.get('textarea').element.value).toBe(draft)
   expect(fetchMock).toHaveBeenCalledTimes(2)
 
+  if (edit !== undefined) {
+    await wrapper.get('textarea').setValue(edit)
+  }
   await wrapper.get('button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET'])
   expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
+  expect(wrapper.get('textarea').element.value).toBe(expected)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('keeps the draft when the matching text belongs to an older or incoming message', async () => {
+  stubFetch([savedMessage])
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({
+      messages: [{ ...incomingForReading, id: savedMessage.id + 1 }],
+      next_cursor: null,
+    }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  await wrapper.get('button[type="button"]').trigger('click')
+  await flushPromises()
+
   expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
 })
 
 test.each([
