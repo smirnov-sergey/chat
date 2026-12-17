@@ -118,10 +118,30 @@ test.each(['direct', 'group'] as const)('shows each consecutive author once and 
   ])
 })
 
-test('joins author runs at the boundary when older messages are loaded', async () => {
+test('shows local dates and starts a new author series at midnight', async () => {
+  const beforeMidnight = { ...savedMessage, created_at: new Date(2026, 11, 15, 23, 59).toISOString() }
+  const afterMidnight = { ...savedMessage, id: 13, created_at: new Date(2026, 11, 16, 0, 1).toISOString() }
+  stubFetch([afterMidnight, beforeMidnight])
+  const wrapper = await openHistory()
+
+  const rows = wrapper.findAll('.message-list > li')
+  expect(rows).toHaveLength(4)
+  expect(rows[0].get('time').attributes('datetime')).toBe('2026-12-15')
+  expect(rows[0].text()).toContain('15 декабря')
+  expect(rows[1].get('.message-author').text()).toBe(currentUser.username)
+  expect(rows[1].classes()).not.toContain('message-continues')
+  expect(rows[2].get('time').attributes('datetime')).toBe('2026-12-16')
+  expect(rows[2].text()).toContain('16 декабря')
+  expect(rows[3].get('.message-author').text()).toBe(currentUser.username)
+  expect(rows[3].classes()).not.toContain('message-continuation')
+})
+
+test('groups dates and author runs across the boundary when older messages are loaded', async () => {
+  const currentDay = new Date(2026, 11, 16, 10).toISOString()
+  const previousDay = new Date(2026, 11, 15, 10).toISOString()
   const incoming = { ...savedMessage, sender_user_id: 2, sender_username: 'boris' }
-  stubFetch([{ ...incoming, id: 12 }], 12).mockResolvedValueOnce(Response.json({
-    messages: [{ ...incoming, id: 11 }],
+  stubFetch([{ ...incoming, id: 12, created_at: currentDay }], 12).mockResolvedValueOnce(Response.json({
+    messages: [{ ...incoming, id: 11, created_at: currentDay }, { ...incoming, id: 10, created_at: previousDay }],
     next_cursor: null,
   }))
   const wrapper = await openHistory()
@@ -130,7 +150,10 @@ test('joins author runs at the boundary when older messages are loaded', async (
   await wrapper.get('.history-body button').trigger('click')
   await flushPromises()
 
-  const [older, newer] = wrapper.findAll('.message')
+  expect(wrapper.findAll('.message-day time').map((day) => day.attributes('datetime'))).toEqual([
+    '2026-12-15', '2026-12-16',
+  ])
+  const [, older, newer] = wrapper.findAll('.message')
   expect(older.get('.message-author').text()).toBe('boris')
   expect(newer.find('.message-author').exists()).toBe(false)
   expect(older.classes()).not.toContain('message-continuation')

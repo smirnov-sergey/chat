@@ -15,6 +15,16 @@ type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
+const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
+const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
+
+function localDay(date: Date) {
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 function belongsToSameSeries(message: ConversationMessage, neighbor?: ConversationMessage) {
   return message.kind === 'sent' && neighbor?.kind === 'sent' &&
     neighbor.sender_user_id === message.sender_user_id
@@ -35,12 +45,18 @@ const messagesForDisplay = computed(() => {
     return []
   }
 
-  const { messages } = state.value
+  const messages = state.value.messages.map((message) => {
+    const date = new Date(message.created_at)
+    return { message, date, day: localDay(date) }
+  })
   const isPersonal = props.conversationType === 'personal'
   let authorShown = false
-  return messages.map((message, index) => {
-    const continuesSeries = !isPersonal && belongsToSameSeries(message, messages[index - 1])
-    const hasNextInSeries = !isPersonal && belongsToSameSeries(message, messages[index + 1])
+  return messages.map(({ message, date, day }, index) => {
+    const previous = messages[index - 1]
+    const next = messages[index + 1]
+    const startsDay = previous?.day !== day
+    const continuesSeries = !isPersonal && !startsDay && belongsToSameSeries(message, previous?.message)
+    const hasNextInSeries = !isPersonal && next?.day === day && belongsToSameSeries(message, next.message)
     if (!continuesSeries) {
       authorShown = false
     }
@@ -48,7 +64,7 @@ const messagesForDisplay = computed(() => {
       ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
       : undefined
     authorShown ||= Boolean(author)
-    return { message, author, continuesSeries, hasNextInSeries }
+    return { message, date, day, startsDay, author, continuesSeries, hasNextInSeries }
   })
 })
 const controller = new AbortController()
@@ -64,7 +80,6 @@ let events: EventSource | null = null
 const lastHistoryId = ref(0)
 const isPageVisible = ref(document.visibilityState !== 'hidden')
 const readMarkerFailed = ref(false)
-const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
 let confirmedReadId = 0
 let savingReadMarker = false
 let newMessagesRequested = false
@@ -339,27 +354,33 @@ onUnmounted(() => {
           <button class="button" type="button" @click="saveReadMarker">Повторить отметку чтения</button>
         </div>
         <ul v-if="state.messages.length" class="message-list">
-          <li
-            v-for="{ message, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
+          <template
+            v-for="{ message, date, day, startsDay, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
             :key="message.id"
-            class="message"
-            :class="{
-              'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
-              'message-system': message.kind !== 'sent',
-              'message-continuation': continuesSeries,
-              'message-continues': hasNextInSeries,
-            }"
           >
-            <div class="message-bubble">
-              <p v-if="author" class="message-author">
-                {{ author }}
-              </p>
-              <p class="message-text">{{ message.text }}</p>
-              <time v-if="message.kind === 'sent'" :datetime="message.created_at">
-                {{ messageTime.format(new Date(message.created_at)) }}
-              </time>
-            </div>
-          </li>
+            <li v-if="startsDay" class="message-day">
+              <time :datetime="day">{{ messageDate.format(date) }}</time>
+            </li>
+            <li
+              class="message"
+              :class="{
+                'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
+                'message-system': message.kind !== 'sent',
+                'message-continuation': continuesSeries,
+                'message-continues': hasNextInSeries,
+              }"
+            >
+              <div class="message-bubble">
+                <p v-if="author" class="message-author">
+                  {{ author }}
+                </p>
+                <p class="message-text">{{ message.text }}</p>
+                <time v-if="message.kind === 'sent'" :datetime="message.created_at">
+                  {{ messageTime.format(date) }}
+                </time>
+              </div>
+            </li>
+          </template>
         </ul>
         <p v-else class="history-empty" role="status">В этой переписке пока нет сообщений.</p>
       </template>
@@ -463,12 +484,22 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.message + .message {
+.message-list > li + li {
   margin-block-start: 0.625rem;
 }
 
 .message + .message-continuation {
   margin-block-start: 0.25rem;
+}
+
+.message-day {
+  justify-self: center;
+  padding: 0.125rem 0.625rem;
+  border-radius: 0.75rem;
+  background: #e2ebe6;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .message-bubble {
