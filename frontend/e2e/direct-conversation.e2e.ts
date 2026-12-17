@@ -904,30 +904,41 @@ test('clears the draft when the sent message arrives on the second history refre
   await expect(sendError).toHaveCount(0)
 })
 
-for (const { scenario, savedMessagePage, editedDraft, editDuringRetry } of [
+for (const { scenario, savedMessagePage, editedDraft, editDuringRetry, secondPageFailures } of [
   {
     scenario: 'clears the draft after retrying a failed second page when the sent message is already visible',
     savedMessagePage: 'first',
     editedDraft: undefined,
     editDuringRetry: false,
+    secondPageFailures: 1,
   },
   {
     scenario: 'clears the draft after recovering the sent message on retry of the second page',
     savedMessagePage: 'second',
     editedDraft: undefined,
     editDuringRetry: false,
+    secondPageFailures: 1,
   },
   {
     scenario: 'preserves an edited draft after retrying a failed second history page',
     savedMessagePage: 'first',
     editedDraft: 'Новый черновик после ошибки второй страницы',
     editDuringRetry: false,
+    secondPageFailures: 1,
   },
   {
     scenario: 'preserves edits made while retrying the second history page',
     savedMessagePage: 'first',
     editedDraft: 'Новый черновик во время повтора обновления',
     editDuringRetry: true,
+    secondPageFailures: 1,
+  },
+  {
+    scenario: 'preserves an edited draft and allows another retry when the second history page fails again',
+    savedMessagePage: 'first',
+    editedDraft: 'Изменённый черновик после повторного сбоя',
+    editDuringRetry: true,
+    secondPageFailures: 2,
   },
 ] as const) {
   test(scenario, async ({ page }) => {
@@ -939,6 +950,8 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRetry } of [
       if (secondPageRequests === 1) return route.fulfill({ status: 500 })
 
       await retryReady
+      if (secondPageRequests <= secondPageFailures) return route.fulfill({ status: 500 })
+
       return route.fallback()
     }, savedMessagePage)
 
@@ -976,17 +989,28 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRetry } of [
       if (editDuringRetry) {
         await expect.poll(() => secondPageRequests).toBe(2)
         await expect(refresh).toBeDisabled()
+        await expect(refreshError).toHaveCount(0)
         await expect(secondMessage).toHaveCount(0)
         await composer.fill(editedDraft)
       }
     } finally {
       releaseRetry()
     }
+
+    if (secondPageFailures === 2) {
+      await expect(refreshError).toBeVisible()
+      await expect(sendError).toBeVisible()
+      await expect(secondMessage).toHaveCount(0)
+      await expect(composer).toHaveValue(editedDraft)
+      await expect(refresh).toBeEnabled()
+      await refresh.click()
+    }
+
     await expect(secondMessage).toBeVisible()
     await expect(firstMessage).toHaveCount(1)
     await expect(refreshError).toHaveCount(0)
     await expect(sendError).toHaveCount(0)
     await expect(composer).toHaveValue(editedDraft ?? '')
-    expect(secondPageRequests).toBe(2)
+    expect(secondPageRequests).toBe(secondPageFailures + 1)
   })
 }
