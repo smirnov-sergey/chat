@@ -961,6 +961,13 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRequest, secondP
     editDuringRequest: 3,
     secondPageFailures: 3,
   },
+  {
+    scenario: 'clears an unchanged draft on the fourth refresh after three failures on the second history page',
+    savedMessagePage: 'first',
+    editedDraft: undefined,
+    editDuringRequest: undefined,
+    secondPageFailures: 3,
+  },
 ] as const) {
   test(scenario, async ({ page }) => {
     let secondPageRequests = 0
