@@ -61,7 +61,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await (await initialRead).finished()
 
     const borisHistory = boris.getByRole('region', { name: 'Алиса', exact: true })
-    await expect(borisHistory.locator('form')).toHaveCSS('position', 'sticky')
+    await expect(borisHistory.getByRole('region', { name: 'История сообщений' })).toHaveCSS('overflow-y', 'auto')
     await expect(borisHistory.getByText('В этой переписке пока нет сообщений.')).toBeVisible()
     const liveRead = boris.waitForResponse(isCatchUp)
     await sendMessage(aliceHistory, message)
@@ -103,4 +103,60 @@ test('delivers direct messages live and reads missed messages after reconnecting
   } finally {
     await borisContext.close().finally(() => proxy.close())
   }
+})
+
+test('scrolls long history inside the conversation and keeps the view when loading older messages', async ({ page }) => {
+  const createdAt = '2026-12-17T10:00:00Z'
+  const messages = Array.from({ length: 40 }, (_, index) => ({
+    id: 40 - index,
+    conversation_id: 1,
+    sender_user_id: 2,
+    sender_username: 'boris',
+    kind: 'sent',
+    text: `Сообщение ${40 - index}`,
+    created_at: createdAt,
+  }))
+  await page.setViewportSize(narrowViewport)
+  await page.route('**/api/users/me', (route) => route.fulfill({
+    json: { id: 1, username: 'alice', name: 'Алиса', created_at: createdAt },
+  }))
+  await page.route('**/api/conversations', (route) => route.fulfill({
+    json: [{ id: 1, type: 'direct', title: 'Борис', created_at: createdAt, has_unread: false, last_message: messages[0] }],
+  }))
+  await page.route('**/api/conversations/invitations', (route) => route.fulfill({ json: [] }))
+  await page.route('**/api/conversations/1/messages/read-marker', (route) => route.fulfill({ status: 204 }))
+  await page.route(/\/api\/conversations(?:\/1)?\/events$/, (route) => route.fulfill({
+    contentType: 'text/event-stream',
+    body: ': connected\n\n',
+  }))
+  await page.route((url) => url.pathname === '/api/conversations/1/messages', (route) => {
+    const query = new URL(route.request().url()).searchParams
+    return route.fulfill({
+      json: query.has('after_id')
+        ? { messages: [], next_cursor: null }
+        : query.has('before_id')
+          ? { messages: messages.slice(30), next_cursor: null }
+          : { messages: messages.slice(0, 30), next_cursor: 11 },
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+  const conversation = page.getByRole('region', { name: 'Борис', exact: true })
+  const history = conversation.getByRole('region', { name: 'История сообщений' })
+  await expect(history.getByText('Сообщение 40', { exact: true })).toBeInViewport()
+  await expect(conversation.getByRole('textbox', { name: 'Сообщение' })).toBeInViewport()
+  const panelHeight = await conversation.evaluate((panel) => panel.getBoundingClientRect().height)
+
+  await history.evaluate((element) => { element.scrollTop = 0 })
+  const first = history.getByText('Сообщение 11', { exact: true })
+  const offset = () => first.evaluate((element) =>
+    element.getBoundingClientRect().top - element.closest('.history-body')!.getBoundingClientRect().top,
+  )
+  const before = await offset()
+  await history.getByRole('button', { name: 'Загрузить более ранние сообщения' }).click()
+
+  await expect(history.getByText('Сообщение 1', { exact: true })).toBeAttached()
+  await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(2)
+  expect(await conversation.evaluate((panel) => panel.getBoundingClientRect().height)).toBe(panelHeight)
 })

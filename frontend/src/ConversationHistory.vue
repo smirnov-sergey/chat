@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
 import {
   advanceConversationReadMarker,
@@ -39,6 +39,7 @@ const props = defineProps<{
   isVisible: boolean
 }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
+const historyBody = useTemplateRef('historyBody')
 const state = ref<HistoryState>({ status: 'loading' })
 const messagesForDisplay = computed(() => {
   if (state.value.status !== 'ready') {
@@ -84,6 +85,21 @@ let confirmedReadId = 0
 let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
+let followLatest = true
+
+function updateFollowLatest() {
+  const history = historyBody.value
+  if (history && props.isVisible) {
+    followLatest = history.scrollHeight - history.clientHeight - history.scrollTop <= 24
+  }
+}
+
+watch([messagesForDisplay, () => props.isVisible], () => {
+  const history = historyBody.value
+  if (history && props.isVisible && followLatest && pendingAction.value !== 'loading-older') {
+    history.scrollTop = history.scrollHeight
+  }
+}, { flush: 'post' })
 
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
@@ -225,11 +241,21 @@ async function loadOlder() {
     const page = await requestPage({ before_id: history.nextCursor })
     const current = state.value
     if (page !== null && current.status === 'ready') {
+      const scroller = historyBody.value
+      // The author label can move to an older message when the two pages join.
+      const firstText = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"] .message-text`)
+      const previousTop = props.isVisible ? firstText?.getBoundingClientRect().top : undefined
       const olderMessages = [...page.messages].reverse()
       state.value = {
         status: 'ready',
         messages: [...olderMessages, ...current.messages],
         nextCursor: page.next_cursor,
+      }
+      if (scroller && firstText && previousTop !== undefined) {
+        await nextTick()
+        if (props.isVisible && !controller.signal.aborted) {
+          scroller.scrollTop += firstText.getBoundingClientRect().top - previousTop
+        }
       }
     }
   } catch {
@@ -259,6 +285,7 @@ async function send() {
       return
     }
     if (result.status === 'sent') {
+      followLatest = true
       mergeMessages([result.message])
       draft.value = ''
     } else {
@@ -327,7 +354,14 @@ onUnmounted(() => {
       <slot name="back" />
       <h2 id="conversation-history-title">{{ title }}</h2>
     </header>
-    <div class="history-body">
+    <div
+      ref="historyBody"
+      class="history-body"
+      role="region"
+      aria-label="История сообщений"
+      tabindex="0"
+      @scroll="updateFollowLatest"
+    >
       <div v-if="streamStopped">
         <p role="status">Поток новых сообщений закрыт.</p>
         <button class="button" type="button" @click="connectToEvents">Подключиться снова</button>
@@ -363,6 +397,7 @@ onUnmounted(() => {
             </li>
             <li
               class="message"
+              :data-message-id="message.id"
               :class="{
                 'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
                 'message-system': message.kind !== 'sent',
@@ -420,7 +455,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: min(36rem, 72vh);
+  block-size: min(42rem, 75dvh);
+  box-sizing: border-box;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 1rem;
@@ -430,6 +466,7 @@ onUnmounted(() => {
 
 .conversation-heading {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 0.75rem;
   padding: 1rem 1.25rem;
@@ -450,6 +487,10 @@ onUnmounted(() => {
   align-items: flex-start;
   gap: 0.75rem;
   min-width: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
   padding: clamp(0.75rem, 2.5vw, 1.5rem);
   background-color: #edf2ef;
   background-image: radial-gradient(#d0dbd5 1px, transparent 1px);
@@ -458,6 +499,11 @@ onUnmounted(() => {
 
 .history-body p {
   margin: 0;
+}
+
+.history-body:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
 }
 
 .history-body .history-empty {
@@ -574,6 +620,7 @@ onUnmounted(() => {
 
 form {
   display: grid;
+  flex: none;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: end;
   gap: 0.625rem;
@@ -596,6 +643,7 @@ form p {
 }
 
 textarea {
+  max-block-size: min(10rem, 25dvh);
   resize: vertical;
 }
 
@@ -611,7 +659,7 @@ form .button--primary {
 
 @media (max-width: 760px) {
   .conversation-history {
-    overflow: clip;
+    block-size: 70dvh;
   }
 
   .conversation-heading {
@@ -633,8 +681,6 @@ form .button--primary {
   }
 
   form {
-    position: sticky;
-    bottom: 0;
     gap: 0.5rem;
     padding: 0.5rem 0.625rem;
     padding-block-end: max(0.5rem, env(safe-area-inset-bottom));
