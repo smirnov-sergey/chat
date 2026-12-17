@@ -904,8 +904,24 @@ test('clears the draft when the sent message arrives on the second history refre
   await expect(sendError).toHaveCount(0)
 })
 
-for (const savedMessagePage of ['first', 'second'] as const) {
-  test(`preserves the draft until a full history refresh succeeds with the sent message on the ${savedMessagePage} page`, async ({ page }) => {
+for (const { scenario, savedMessagePage, editedDraft } of [
+  {
+    scenario: 'clears the draft after retrying a failed second page when the sent message is already visible',
+    savedMessagePage: 'first',
+    editedDraft: undefined,
+  },
+  {
+    scenario: 'clears the draft after recovering the sent message on retry of the second page',
+    savedMessagePage: 'second',
+    editedDraft: undefined,
+  },
+  {
+    scenario: 'preserves an edited draft after retrying a failed second history page',
+    savedMessagePage: 'first',
+    editedDraft: 'Новый черновик после ошибки второй страницы',
+  },
+] as const) {
+  test(scenario, async ({ page }) => {
     let secondPageRequests = 0
     const otherText = await stubPaginatedSendRecovery(page, (route) => {
       secondPageRequests += 1
@@ -940,12 +956,15 @@ for (const savedMessagePage of ['first', 'second'] as const) {
     await expect(composer).toHaveValue(draft)
     await expect(refresh).toBeEnabled()
 
+    if (editedDraft !== undefined) {
+      await composer.fill(editedDraft)
+    }
     await refresh.click()
     await expect(secondMessage).toBeVisible()
     await expect(firstMessage).toHaveCount(1)
     await expect(refreshError).toHaveCount(0)
     await expect(sendError).toHaveCount(0)
-    await expect(composer).toHaveValue('')
+    await expect(composer).toHaveValue(editedDraft ?? '')
     expect(secondPageRequests).toBe(2)
   })
 }
