@@ -743,3 +743,37 @@ test('preserves the draft when a history refresh finds an incoming message with 
   await expect(sendError).toBeVisible()
   await expect(composer).toHaveValue(draft)
 })
+
+test('preserves the draft when the same outgoing text was already in history before sending', async ({ page }) => {
+  const { appendMessage } = await stubLongHistory(page)
+  const draft = 'Сообщение, которое я уже отправлял'
+  const olderMessage = appendMessage(draft, { sender_user_id: 1, sender_username: 'alice' })
+  // Stop SSE reconnects so the catch-up response comes from the manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/api/conversations/1/messages', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+
+    return route.fulfill({ status: 500 })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const existingMessage = history.getByText(draft, { exact: true })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+
+  await expect(existingMessage).toBeVisible()
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+
+  const [response] = await Promise.all([page.waitForResponse(isCatchUp), refresh.click()])
+  expect(new URL(response.url()).searchParams.get('after_id')).toBe(String(olderMessage.id))
+  await expect(refresh).toBeEnabled()
+  await expect(existingMessage).toHaveCount(1)
+  await expect(sendError).toBeVisible()
+  await expect(composer).toHaveValue(draft)
+})
