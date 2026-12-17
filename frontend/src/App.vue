@@ -21,18 +21,13 @@ const showNotifications = ref(false)
 const showProfile = ref(false)
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
-const status = ref<'loading' | 'ok' | 'error'>('loading')
-const statusText = {
-  loading: 'Проверяем ответ сервера…',
-  ok: 'Сервер отвечает: ok',
-  error: 'Не удалось получить статус сервера',
-}
+const healthCheckFailed = ref(false)
 
 onMounted(async () => {
   try {
-    status.value = await getHealth()
+    await getHealth()
   } catch {
-    status.value = 'error'
+    healthCheckFailed.value = true
   }
 })
 
@@ -109,10 +104,7 @@ async function signOut() {
 <template>
   <main class="chat-app" :class="{ 'auth-page': session.status !== 'signed-in' }">
     <header class="app-heading" :class="{ 'workspace-heading': session.status === 'signed-in' }">
-      <div class="app-identity">
-        <h1>Chat</h1>
-        <p class="server-status" :data-state="status" role="status">{{ statusText[status] }}</p>
-      </div>
+      <h1>Chat</h1>
       <div v-if="session.status === 'signed-in'" class="session-controls">
         <p class="session-user" role="status">Вы вошли как <strong>{{ session.user.username }}</strong></p>
         <button
@@ -136,6 +128,7 @@ async function signOut() {
         </button>
       </div>
     </header>
+    <p v-if="healthCheckFailed" class="server-error" role="alert">Сервер недоступен.</p>
     <p v-if="session.status === 'loading'" role="status">Проверяем сессию…</p>
     <template v-else-if="session.status === 'guest'">
       <p v-if="isLoggingOut" role="status">Выходим…</p>
@@ -225,18 +218,6 @@ async function signOut() {
   padding-inline: 0.25rem;
 }
 
-.app-identity {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-width: 0;
-  gap: 0.625rem 1rem;
-}
-
-.auth-page .app-identity {
-  justify-content: space-between;
-}
-
 .app-heading h1 {
   display: flex;
   align-items: center;
@@ -258,18 +239,19 @@ async function signOut() {
   content: '';
 }
 
-.server-status {
-  margin: 0;
-  padding: 0.25rem 0.625rem;
-  border-radius: 1rem;
-  background: #e2ebe6;
-  color: #38564a;
+.server-error {
+  margin: 0 0 1rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.625rem;
+  background: #fff0ec;
+  color: #8c3628;
   font-size: 0.8125rem;
 }
 
-.server-status[data-state='error'] {
-  background: #fff0ec;
-  color: #8c3628;
+.auth-page .server-error {
+  box-sizing: border-box;
+  width: min(100%, 26rem);
+  margin: 0;
 }
 
 .auth-invite-hint {
@@ -295,11 +277,6 @@ async function signOut() {
   border-radius: 1rem;
   background: #193e31;
   color: #f3faf6;
-}
-
-.workspace-heading .server-status:not([data-state='error']) {
-  background: #295243;
-  color: #e1efe7;
 }
 
 .session-controls {

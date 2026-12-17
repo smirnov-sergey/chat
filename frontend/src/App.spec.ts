@@ -75,20 +75,21 @@ function stubFetch({
   return fetchMock
 }
 
-test('shows the Chat heading and reports the server status after loading', async () => {
+test('shows no server status while checking health or after a successful response', async () => {
   const fetchMock = stubFetch()
 
   const wrapper = mount(App)
 
   expect(wrapper.get('main h1').text()).toBe('Chat')
-  expect(wrapper.text()).toContain('Проверяем ответ сервера…')
+  expect(wrapper.find('.server-error').exists()).toBe(false)
   expect(fetchMock).toHaveBeenCalledWith(
     expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/health` }),
   )
 
   await flushPromises()
 
-  expect(wrapper.text()).toContain('Сервер отвечает: ok')
+  expect(wrapper.get('header').text()).toBe('Chat')
+  expect(wrapper.find('.server-error').exists()).toBe(false)
 })
 
 test.each([
@@ -100,7 +101,7 @@ test.each([
   const wrapper = mount(App)
   await flushPromises()
 
-  expect(wrapper.text()).toContain('Не удалось получить статус сервера')
+  expect(wrapper.get('.server-error[role="alert"]').text()).toBe('Сервер недоступен.')
 })
 
 test('restores a signed-in user from the current profile', async () => {
