@@ -168,7 +168,7 @@ onUnmounted(() => {
       </template>
     </div>
     <form @submit.prevent="upload">
-      <label for="profile-photo-file">Новое фото профиля</label>
+      <label class="field-label" for="profile-photo-file">Новое фото профиля</label>
       <input
         id="profile-photo-file"
         ref="photoInput"
@@ -258,11 +258,6 @@ form {
   justify-items: start;
   gap: 0.5rem;
   min-width: 0;
-}
-
-label {
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 input[type='file'] {
