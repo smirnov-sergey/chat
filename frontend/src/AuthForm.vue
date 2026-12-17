@@ -214,4 +214,19 @@ button:disabled {
   color: #8c3628;
   font-size: 0.875rem;
 }
+
+@media (max-width: 760px) {
+  .auth-card {
+    padding: 0.875rem;
+  }
+
+  .auth-card,
+  form {
+    gap: 0.75rem;
+  }
+
+  form > div {
+    gap: 0.25rem;
+  }
+}
 </style>

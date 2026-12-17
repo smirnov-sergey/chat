@@ -388,6 +388,12 @@ async function signOut() {
 }
 
 @media (max-width: 760px) {
+  .auth-page {
+    justify-content: flex-start;
+    gap: 0.75rem;
+    padding: clamp(0.75rem, 3svh, 1.5rem) 0.75rem 0.75rem;
+  }
+
   .session-user {
     flex-basis: 100%;
   }
