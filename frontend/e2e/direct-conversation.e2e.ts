@@ -989,6 +989,13 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRequest, secondP
     editDuringRequest: undefined,
     secondPageFailures: 4,
   },
+  {
+    scenario: 'preserves edits made during the fifth refresh after four failures on the second history page',
+    savedMessagePage: 'first',
+    editedDraft: 'Новый черновик во время пятой попытки обновления',
+    editDuringRequest: 5,
+    secondPageFailures: 4,
+  },
 ] as const) {
   test(scenario, async ({ page }) => {
     let secondPageRequests = 0
