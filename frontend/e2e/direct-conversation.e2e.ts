@@ -417,3 +417,32 @@ test('follows and marks an incoming message as read when already at the bottom',
   await expect(page.getByRole('button', { name: /^К последним сообщениям/ })).toHaveCount(0)
   await expect(history.getByText('Новые сообщения', { exact: true })).toHaveCount(0)
 })
+
+test('caps the height of a long draft and scrolls inside the composer', async ({ page }) => {
+  await stubLongHistory(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const draftWithLines = (count: number) =>
+    Array.from({ length: count }, (_, index) => `Строка ${index + 1}`).join('\n')
+  const height = () => composer.evaluate((field) => field.getBoundingClientRect().height)
+
+  await composer.fill(draftWithLines(24))
+  // At the 800px viewport height the 10rem cap is 160px.
+  await expect.poll(height).toBe(160)
+  await composer.fill(draftWithLines(48))
+  await expect.poll(height).toBe(160)
+
+  const historyScrollTop = await history.evaluate((element) => element.scrollTop)
+  const fieldScroll = await composer.evaluate((field) => {
+    field.scrollTop = 0
+    field.scrollTop = field.scrollHeight
+    return { top: field.scrollTop, max: field.scrollHeight - field.clientHeight }
+  })
+
+  expect(fieldScroll.max).toBeGreaterThan(0)
+  expect(fieldScroll.top).toBe(fieldScroll.max)
+  expect(await history.evaluate((element) => element.scrollTop)).toBe(historyScrollTop)
+})
