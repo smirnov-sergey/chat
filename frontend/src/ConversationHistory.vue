@@ -86,6 +86,13 @@ let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
 const followLatest = ref(true)
+const newMessageCount = ref(0)
+
+watch(followLatest, (followsLatest) => {
+  if (followsLatest) {
+    newMessageCount.value = 0
+  }
+}, { flush: 'sync' })
 
 function updateFollowLatest() {
   const history = historyBody.value
@@ -163,6 +170,10 @@ function mergeMessages(messages: ConversationMessage[]) {
 
   const byId = new Map(history.messages.map((message) => [message.id, message]))
   for (const message of messages) {
+    if (!followLatest.value && message.kind === 'sent' &&
+      message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
+      newMessageCount.value++
+    }
     byId.set(message.id, message)
   }
   state.value = { ...history, messages: [...byId.values()].sort((a, b) => a.id - b.id) }
@@ -435,9 +446,11 @@ onUnmounted(() => {
           v-if="!followLatest && state.messages.length"
           class="button jump-to-latest"
           type="button"
+          :aria-label="newMessageCount ? `К последним сообщениям. Новых сообщений — ${newMessageCount}` : undefined"
           @click="jumpToLatest"
         >
           К последним сообщениям
+          <span v-if="newMessageCount" class="new-message-count" aria-hidden="true">{{ newMessageCount }}</span>
         </button>
         <label class="field-label" for="message-draft">Сообщение</label>
         <textarea
@@ -676,6 +689,19 @@ form .jump-to-latest {
   inset-block-end: calc(100% + 0.5rem);
   max-width: calc(100% - 1.5rem);
   box-shadow: 0 0.125rem 0.5rem #23332d26;
+}
+
+.new-message-count {
+  display: inline-block;
+  min-inline-size: 1.5rem;
+  margin-inline-start: 0.375rem;
+  padding-inline: 0.375rem;
+  border-radius: 0.75rem;
+  background: var(--color-accent);
+  color: var(--color-on-action);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-align: center;
 }
 
 form .button--primary {

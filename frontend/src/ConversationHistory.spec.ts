@@ -223,6 +223,53 @@ test('a stream signal reads past the last history cursor without duplicating a s
   ])
 })
 
+test('counts distinct incoming messages while reading older history and resets at the end', async () => {
+  const [incoming, another, latest] = [13, 16, 17].map((id) => ({
+    ...savedMessage,
+    id,
+    sender_user_id: 2,
+  }))
+  const system = { ...incoming, id: 14, kind: 'joined_by_link' }
+  const outgoing = { ...savedMessage, id: 15 }
+  const streams = stubEventSource()
+  stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({ messages: [incoming, system, outgoing], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [incoming, another], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+  const wrapper = await openHistory()
+  const [stream] = streams
+  const history = wrapper.get('.history-body')
+  Object.defineProperties(history.element, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 200 },
+  })
+  expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+
+  history.element.scrollTop = 100
+  await history.trigger('scroll')
+  expect(wrapper.find('.new-message-count').exists()).toBe(false)
+  stream.dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(wrapper.get('.new-message-count').text()).toBe('1')
+  stream.dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(wrapper.get('.new-message-count').text()).toBe('2')
+  expect(history.element.scrollTop).toBe(100)
+
+  await wrapper.get('.jump-to-latest').trigger('click')
+  expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+  history.element.scrollTop = 100
+  await history.trigger('scroll')
+  expect(wrapper.find('.new-message-count').exists()).toBe(false)
+  stream.dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(wrapper.get('.new-message-count').text()).toBe('1')
+
+  history.element.scrollTop = 600
+  await history.trigger('scroll')
+  expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+})
+
 test('reads messages missed during a reconnect without waiting for a change event', async () => {
   const streams = stubEventSource()
   const fetchMock = stubFetch([savedMessage])
