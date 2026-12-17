@@ -112,7 +112,7 @@ onUnmounted(() => controller.abort())
     <div class="group-settings-body">
       <div v-if="loadFailed" class="group-settings-card">
         <p role="alert">Не удалось загрузить данные группы.</p>
-        <button type="button" @click="loadOwner">Повторить</button>
+        <button class="button" type="button" @click="loadOwner">Повторить</button>
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-if="processed" role="status">Запрос на приглашение обработан.</p>
@@ -129,7 +129,7 @@ onUnmounted(() => controller.abort())
             required
           ></textarea>
           <small id="existing-group-invitees-hint">От 1 до 50 имён через запятую или по одному на строку.</small>
-          <button type="submit" :disabled="isSubmitting">Пригласить</button>
+          <button class="button button--primary" type="submit" :disabled="isSubmitting">Пригласить</button>
         </form>
         <GroupInviteLink
           class="group-settings-card"
@@ -241,42 +241,16 @@ h2 {
   resize: vertical;
 }
 
-.group-settings :deep(button) {
+.group-settings :deep(.button) {
   justify-self: start;
-  max-width: 100%;
-  padding: 0.5rem 0.625rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-accent-strong);
-  cursor: pointer;
 }
 
-.group-settings :deep(button[type='submit']) {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-action);
-}
-
-.group-settings :deep(.group-danger-action),
+.group-settings :deep(.group-danger-action:not(:disabled)),
 .group-settings :deep([role='alert']) {
   color: var(--color-danger);
 }
 
-.group-settings :deep(.group-danger-confirm) {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-on-action);
-}
-
-.group-settings :deep(button:disabled) {
-  border-color: var(--color-border);
-  background: var(--color-disabled-surface);
-  color: var(--color-text-muted);
-  cursor: default;
-}
-
-.group-settings :deep(:is(button, input, textarea):focus-visible) {
+.group-settings :deep(:is(input, textarea):focus-visible) {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -295,8 +269,7 @@ h2 {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .group-settings :deep(:is(button, input)) {
-    box-sizing: border-box;
+  .group-settings :deep(input) {
     min-height: 2.75rem;
   }
 

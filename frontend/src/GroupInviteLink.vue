@@ -101,10 +101,10 @@ onUnmounted(() => controller.abort())
     <h3 id="group-invite-link-title">Приглашение по ссылке</h3>
     <p>Новая ссылка заменяет предыдущую.</p>
     <div class="group-invite-link-actions">
-      <button type="button" :disabled="pendingAction !== null" @click="createLink">
+      <button class="button" type="button" :disabled="pendingAction !== null" @click="createLink">
         Создать ссылку
       </button>
-      <button class="group-danger-action" type="button" :disabled="pendingAction !== null" @click="revokeLink">
+      <button class="button group-danger-action" type="button" :disabled="pendingAction !== null" @click="revokeLink">
         {{ pendingAction === 'revoke' ? 'Отзываем ссылку…' : 'Отозвать ссылку' }}
       </button>
     </div>
@@ -114,7 +114,7 @@ onUnmounted(() => controller.abort())
     <template v-if="inviteLink">
       <label for="group-invite-link">Ссылка для приглашения</label>
       <input id="group-invite-link" type="text" :value="inviteLink" readonly />
-      <button type="button" :disabled="pendingAction !== null" @click="copyLink">Скопировать ссылку</button>
+      <button class="button" type="button" :disabled="pendingAction !== null" @click="copyLink">Скопировать ссылку</button>
       <p v-if="copyStatus === 'copied'" role="status">Ссылка скопирована.</p>
       <p v-if="copyStatus === 'failed'" role="alert">Выделите ссылку и скопируйте её вручную.</p>
     </template>

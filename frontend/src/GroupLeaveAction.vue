@@ -56,16 +56,16 @@ onUnmounted(() => controller.abort())
 
 <template>
   <div class="group-leave" :class="{ 'group-leave-confirm': isConfirming }">
-    <button v-if="!isConfirming" class="group-danger-action" type="button" @click="isConfirming = true">
+    <button v-if="!isConfirming" class="button group-danger-action" type="button" @click="isConfirming = true">
       Выйти из группы
     </button>
     <template v-else>
       <p>После выхода переписка станет недоступна.</p>
       <div class="group-leave-actions">
-        <button class="group-danger-confirm" type="button" :disabled="isLeaving" @click="leave">
+        <button class="button button--danger" type="button" :disabled="isLeaving" @click="leave">
           {{ isLeaving ? 'Выходим…' : 'Подтвердить выход' }}
         </button>
-        <button type="button" :disabled="isLeaving" @click="cancel">Отмена</button>
+        <button class="button" type="button" :disabled="isLeaving" @click="cancel">Отмена</button>
       </div>
       <p v-if="error" role="alert">{{ error }}</p>
     </template>

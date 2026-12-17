@@ -123,7 +123,7 @@ onUnmounted(() => controller.abort())
 <template>
   <section class="group-members" aria-labelledby="group-members-title">
     <h3 id="group-members-title">Участники группы</h3>
-    <button v-if="state.status === 'idle'" type="button" @click="load">Показать участников</button>
+    <button v-if="state.status === 'idle'" class="button" type="button" @click="load">Показать участников</button>
     <p v-else-if="state.status === 'loading'" role="status">Загружаем участников…</p>
     <template v-else-if="state.status === 'ready'">
       <ul class="group-member-list">
@@ -140,18 +140,19 @@ onUnmounted(() => controller.abort())
               <p v-if="selection.type === 'remove'">Исключить {{ member.username }} из группы?</p>
               <p v-else>Передать владение группой пользователю {{ member.username }}? Вы останетесь участником.</p>
               <button
+                class="button"
                 type="button"
-                :class="{ 'group-danger-confirm': selection.type === 'remove' }"
+                :class="{ 'button--danger': selection.type === 'remove' }"
                 :disabled="isSubmitting"
                 @click="submitAction"
               >
                 {{ selection.type === 'remove' ? 'Подтвердить исключение' : 'Подтвердить передачу' }}
               </button>
-              <button type="button" :disabled="isSubmitting" @click="chooseAction(null)">Отмена</button>
+              <button class="button" type="button" :disabled="isSubmitting" @click="chooseAction(null)">Отмена</button>
             </div>
             <template v-else>
               <button
-                class="group-danger-action"
+                class="button group-danger-action"
                 type="button"
                 :aria-label="`Исключить ${member.username}`"
                 :disabled="isSubmitting"
@@ -160,6 +161,7 @@ onUnmounted(() => controller.abort())
                 Исключить
               </button>
               <button
+                class="button"
                 type="button"
                 :aria-label="`Передать владение пользователю ${member.username}`"
                 :disabled="isSubmitting"
@@ -171,12 +173,12 @@ onUnmounted(() => controller.abort())
           </template>
         </li>
       </ul>
-      <button type="button" :disabled="isSubmitting" @click="load">Обновить список</button>
+      <button class="button" type="button" :disabled="isSubmitting" @click="load">Обновить список</button>
       <p v-if="feedback" :role="feedback.role">{{ feedback.message }}</p>
     </template>
     <template v-else-if="state.status === 'error'">
       <p role="alert">{{ state.message }}</p>
-      <button type="button" @click="load">Повторить</button>
+      <button class="button" type="button" @click="load">Повторить</button>
     </template>
   </section>
 </template>

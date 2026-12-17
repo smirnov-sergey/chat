@@ -63,7 +63,9 @@ onUnmounted(() => controller.abort())
     <h3 id="rename-group-title">Переименовать группу</h3>
     <label for="rename-group-name">Название группы</label>
     <input id="rename-group-name" v-model="name" :disabled="isSaving" required @input="feedback = null" />
-    <button type="submit" :disabled="isSaving || name === props.name">Сохранить название</button>
+    <button class="button button--primary" type="submit" :disabled="isSaving || name === props.name">
+      Сохранить название
+    </button>
     <p v-if="feedback" :role="feedback.role">{{ feedback.message }}</p>
   </form>
 </template>

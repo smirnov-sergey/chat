@@ -9,6 +9,7 @@
   --color-on-action: #fff;
   --color-disabled-surface: #e9efeb;
   --color-danger: #8c3628;
+  --color-danger-strong: #702b20;
   --color-danger-surface: #fff0ec;
 }
 
@@ -36,6 +37,17 @@
 
 .button--primary:hover:not(:disabled) {
   background: var(--color-accent-strong);
+}
+
+.button--danger {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-on-action);
+}
+
+.button--danger:hover:not(:disabled) {
+  border-color: var(--color-danger-strong);
+  background: var(--color-danger-strong);
 }
 
 .button:disabled {
