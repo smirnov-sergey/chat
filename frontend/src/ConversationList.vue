@@ -401,9 +401,6 @@ defineExpose({ refresh: load, openAfterRefresh })
       </div>
     </section>
     <div v-if="selectedConversation" class="conversation-pane">
-      <button ref="backButton" class="conversation-back" type="button" @click="backToConversations">
-        К списку переписок
-      </button>
       <ConversationHistory
         :key="selectedConversation.id"
         :conversation-id="selectedConversation.id"
@@ -411,7 +408,17 @@ defineExpose({ refresh: load, openAfterRefresh })
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"
-      />
+      >
+        <template #back>
+          <button
+            ref="backButton"
+            class="conversation-back"
+            type="button"
+            aria-label="К списку переписок"
+            @click="backToConversations"
+          ></button>
+        </template>
+      </ConversationHistory>
       <GroupSettings
         v-if="selectedConversation.type === 'group'"
         :key="`settings-${selectedConversation.id}`"
@@ -723,8 +730,26 @@ defineExpose({ refresh: load, openAfterRefresh })
   }
 
   .conversation-back {
-    display: inline-block;
-    margin-block-end: 0.5rem;
+    box-sizing: border-box;
+    display: grid;
+    flex-shrink: 0;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    place-items: center;
+    border-color: transparent;
+    background: #edf2ef;
+    color: #28664d;
+  }
+
+  .conversation-back::before {
+    width: 0.625rem;
+    height: 0.625rem;
+    margin-inline-start: 0.25rem;
+    border-block-end: 2px solid currentColor;
+    border-inline-start: 2px solid currentColor;
+    transform: rotate(45deg);
+    content: '';
   }
 }
 </style>

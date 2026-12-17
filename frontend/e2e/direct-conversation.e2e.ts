@@ -61,6 +61,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await (await initialRead).finished()
 
     const borisHistory = boris.getByRole('region', { name: 'Алиса', exact: true })
+    await expect(borisHistory.locator('form')).toHaveCSS('position', 'sticky')
     await expect(borisHistory.getByText('В этой переписке пока нет сообщений.')).toBeVisible()
     const liveRead = boris.waitForResponse(isCatchUp)
     await sendMessage(aliceHistory, message)
@@ -83,7 +84,7 @@ test('delivers direct messages live and reads missed messages after reconnecting
     expect(await boris.evaluate(() => performance.timeOrigin)).toBe(beforeDisconnect)
 
     await expect(borisList).toBeHidden()
-    const back = boris.getByRole('button', { name: 'К списку переписок', exact: true })
+    const back = borisHistory.getByRole('button', { name: 'К списку переписок', exact: true })
     await expect(back).toBeFocused()
     await boris.keyboard.press('Enter')
 

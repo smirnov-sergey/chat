@@ -279,7 +279,10 @@ onUnmounted(() => {
 
 <template>
   <section class="conversation-history" aria-labelledby="conversation-history-title">
-    <h2 id="conversation-history-title">{{ title }}</h2>
+    <header class="conversation-heading">
+      <slot name="back" />
+      <h2 id="conversation-history-title">{{ title }}</h2>
+    </header>
     <div class="history-body">
       <div v-if="streamStopped">
         <p role="status">Поток новых сообщений закрыт.</p>
@@ -367,10 +370,17 @@ onUnmounted(() => {
   color: #23332d;
 }
 
-.conversation-history h2 {
-  margin: 0;
+.conversation-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
   padding: 1rem 1.25rem;
   border-block-end: 1px solid #d6dfdb;
+}
+
+.conversation-heading h2 {
+  min-width: 0;
+  margin: 0;
   font-size: 1.125rem;
   line-height: 1.3;
 }
@@ -528,5 +538,46 @@ form button[type='submit'] {
 .conversation-history :is(button, textarea):focus-visible {
   outline: 2px solid #28664d;
   outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+  .conversation-history {
+    overflow: clip;
+  }
+
+  .conversation-heading {
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+  }
+
+  .conversation-heading h2 {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .message-bubble {
+    box-sizing: border-box;
+    max-width: 92%;
+  }
+
+  form {
+    position: sticky;
+    bottom: 0;
+    gap: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    padding-block-end: max(0.5rem, env(safe-area-inset-bottom));
+    background: #fff;
+  }
+
+  form label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 </style>
