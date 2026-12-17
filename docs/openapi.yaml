@@ -13,7 +13,9 @@ info:
 
 servers:
   - url: http://127.0.0.1:8080
-    description: Local development server
+    description: Прямой доступ к HTTP API
+  - url: http://127.0.0.1:8080/api
+    description: HTTP API совместной сборки с веб-интерфейсом
 
 paths:
   /health:
@@ -1806,6 +1808,10 @@ paths:
               schema:
                 type: string
                 const: no-store
+            X-Accel-Buffering:
+              schema:
+                type: string
+                const: 'no'
           content:
             text/event-stream:
               schema:
@@ -2044,8 +2050,8 @@ paths:
         При наличии непрочитанных сообщений также возвращается first_unread_message_id.
         title — «Избранное» для personal, текущее имя собеседника для direct
         и текущее название группы для group. Владелец и состав группы не включаются.
-        last_message содержит последнее сообщение в том же формате, что и история,
-        либо null для пустой переписки.
+        last_message содержит превью последнего сообщения, либо null для пустой
+        переписки. Поле sender_username возвращается при чтении истории сообщений.
         Пагинации нет. Список отсортирован по убыванию времени последнего
         сообщения (с наибольшим ID внутри переписки). Для пустой переписки
         используется её дата создания. При одинаковом времени первыми идут
@@ -2100,7 +2106,7 @@ paths:
             maximum: 9223372036854775807
         - name: before_created_at
           in: query
-          description: Время из курсора предыдущей страницы в формате RFC 3339. Передаётся один раз вместе с before_id.
+          description: Время из курсора предыдущей страницы в формате RFC 3339, с допустимой дробной частью секунды. Передаётся один раз вместе с before_id.
           schema:
             type: string
             format: date-time
