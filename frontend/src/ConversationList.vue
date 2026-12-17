@@ -412,7 +412,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         <template #back>
           <button
             ref="backButton"
-            class="conversation-back"
+            class="button conversation-back"
             type="button"
             aria-label="К списку переписок"
             @click="backToConversations"
@@ -474,8 +474,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   list-style: none;
 }
 
-.conversation-sidebar button,
-.conversation-back {
+.conversation-sidebar button {
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
@@ -649,8 +648,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   cursor: default;
 }
 
-.conversation-sidebar :is(button, summary, input, textarea, h2):focus-visible,
-.conversation-back:focus-visible {
+.conversation-sidebar :is(button, summary, input, textarea, h2):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }

@@ -286,16 +286,17 @@ onUnmounted(() => {
     <div class="history-body">
       <div v-if="streamStopped">
         <p role="status">Поток новых сообщений закрыт.</p>
-        <button type="button" @click="connectToEvents">Подключиться снова</button>
+        <button class="button" type="button" @click="connectToEvents">Подключиться снова</button>
       </div>
       <p v-if="state.status === 'loading'" role="status">Загружаем сообщения…</p>
       <div v-else-if="state.status === 'error'">
         <p role="alert">Не удалось загрузить сообщения.</p>
-        <button type="button" @click="load">Повторить</button>
+        <button class="button" type="button" @click="load">Повторить</button>
       </div>
       <template v-else-if="state.status === 'ready'">
         <button
           v-if="state.nextCursor !== null"
+          class="button"
           type="button"
           :disabled="pendingAction !== null"
           @click="loadOlder"
@@ -306,7 +307,7 @@ onUnmounted(() => {
         <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
         <div v-if="readMarkerFailed">
           <p role="alert">Не удалось отметить переписку прочитанной.</p>
-          <button type="button" @click="saveReadMarker">Повторить отметку чтения</button>
+          <button class="button" type="button" @click="saveReadMarker">Повторить отметку чтения</button>
         </div>
         <ul v-if="state.messages.length" class="message-list">
           <li
@@ -340,12 +341,13 @@ onUnmounted(() => {
           :disabled="pendingAction === 'sending'"
           required
         ></textarea>
-        <button type="submit" :disabled="pendingAction !== null || draft === ''">
+        <button class="button button--primary" type="submit" :disabled="pendingAction !== null || draft === ''">
           {{ pendingAction === 'sending' ? 'Отправляем…' : 'Отправить' }}
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
         <button
           v-if="sendError === 'unconfirmed' || newLoadFailed"
+          class="button"
           type="button"
           :disabled="isLoadingNew"
           @click="loadNewMessages"
@@ -510,32 +512,17 @@ textarea {
   resize: vertical;
 }
 
-.conversation-history button {
+form .button {
   justify-self: start;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-  cursor: pointer;
 }
 
-form button[type='submit'] {
+form .button--primary {
   min-height: 2.75rem;
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-action);
+  padding: 0.5rem 0.75rem;
   font-weight: 600;
 }
 
-.conversation-history button:disabled {
-  border-color: var(--color-border);
-  background: var(--color-disabled-surface);
-  color: var(--color-text-muted);
-  cursor: default;
-}
-
-.conversation-history :is(button, textarea):focus-visible {
+textarea:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
