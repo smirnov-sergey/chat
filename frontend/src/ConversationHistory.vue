@@ -324,7 +324,7 @@ onUnmounted(() => {
           >
             <div class="message-bubble">
               <p
-                v-if="conversationType === 'group' && message.kind === 'sent' &&
+                v-if="conversationType !== 'personal' && message.kind === 'sent' &&
                   (message.sender_username || message.sender_user_id === currentUserId)"
                 class="message-author"
               >

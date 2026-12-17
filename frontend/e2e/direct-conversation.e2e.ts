@@ -65,7 +65,10 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await expect(borisHistory.getByText('В этой переписке пока нет сообщений.')).toBeVisible()
     const liveRead = boris.waitForResponse(isCatchUp)
     await sendMessage(aliceHistory, message)
-    await expect(borisHistory.getByText(message, { exact: true })).toBeVisible()
+    const sentMessage = aliceHistory.getByRole('listitem').filter({ hasText: message })
+    const receivedMessage = borisHistory.getByRole('listitem').filter({ hasText: message })
+    await expect(sentMessage.getByText(aliceUsername, { exact: true })).toBeVisible()
+    await expect(receivedMessage.getByText(aliceUsername, { exact: true })).toBeVisible()
     const liveHistory = await (await liveRead).json()
     const lastReadId: number = liveHistory.messages[0].id
 

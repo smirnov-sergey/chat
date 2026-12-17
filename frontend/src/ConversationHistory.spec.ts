@@ -63,6 +63,16 @@ test('distinguishes incoming, outgoing, and system messages', async () => {
   expect(received.classes()).not.toContain('message-outgoing')
   expect(sent.classes()).toContain('message-outgoing')
   expect(sent.get('time').attributes('datetime')).toBe(savedMessage.created_at)
+  expect(notice.find('.message-author').exists()).toBe(false)
+  expect(received.get('.message-author').text()).toBe('boris')
+  expect(sent.get('.message-author').text()).toBe(currentUser.username)
+})
+
+test('omits the author label in saved messages', async () => {
+  stubFetch([{ ...savedMessage, sender_username: currentUser.username }])
+  const wrapper = await openHistory(true, 'personal')
+
+  expect(wrapper.get('.message-text').text()).toBe(draft.trim())
   expect(wrapper.find('.message-author').exists()).toBe(false)
 })
 
