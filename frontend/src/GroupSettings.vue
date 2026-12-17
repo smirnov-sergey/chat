@@ -120,7 +120,7 @@ onUnmounted(() => controller.abort())
       <div v-if="isOwner" class="group-settings-grid">
         <form class="group-settings-card" aria-labelledby="invite-group-title" @submit.prevent="submit">
           <h3 id="invite-group-title">Пригласить в группу</h3>
-          <label for="existing-group-invitees">Имена пользователей</label>
+          <label class="field-label" for="existing-group-invitees">Имена пользователей</label>
           <textarea
             id="existing-group-invitees"
             v-model="input"
@@ -129,7 +129,9 @@ onUnmounted(() => controller.abort())
             :disabled="isSubmitting"
             required
           ></textarea>
-          <small id="existing-group-invitees-hint">От 1 до 50 имён через запятую или по одному на строку.</small>
+          <small id="existing-group-invitees-hint" class="field-hint">
+            От 1 до 50 имён через запятую или по одному на строку.
+          </small>
           <button class="button button--primary" type="submit" :disabled="isSubmitting">Пригласить</button>
         </form>
         <GroupInviteLink
@@ -218,12 +220,6 @@ h2 {
 
 .group-settings-body > p {
   margin-block-end: 0.75rem;
-}
-
-.group-settings :deep(label),
-.group-settings :deep(small) {
-  color: var(--color-text-muted);
-  font-size: 0.875rem;
 }
 
 textarea {
