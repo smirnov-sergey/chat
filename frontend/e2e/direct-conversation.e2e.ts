@@ -904,60 +904,66 @@ test('clears the draft when the sent message arrives on the second history refre
   await expect(sendError).toHaveCount(0)
 })
 
-for (const { scenario, savedMessagePage, editedDraft, editDuringRetry, secondPageFailures } of [
+for (const { scenario, savedMessagePage, editedDraft, editDuringRequest, secondPageFailures } of [
   {
     scenario: 'clears the draft after retrying a failed second page when the sent message is already visible',
     savedMessagePage: 'first',
     editedDraft: undefined,
-    editDuringRetry: false,
+    editDuringRequest: undefined,
     secondPageFailures: 1,
   },
   {
     scenario: 'clears the draft after recovering the sent message on retry of the second page',
     savedMessagePage: 'second',
     editedDraft: undefined,
-    editDuringRetry: false,
+    editDuringRequest: undefined,
     secondPageFailures: 1,
   },
   {
     scenario: 'preserves an edited draft after retrying a failed second history page',
     savedMessagePage: 'first',
     editedDraft: 'Новый черновик после ошибки второй страницы',
-    editDuringRetry: false,
+    editDuringRequest: undefined,
     secondPageFailures: 1,
   },
   {
     scenario: 'preserves edits made while retrying the second history page',
     savedMessagePage: 'first',
     editedDraft: 'Новый черновик во время повтора обновления',
-    editDuringRetry: true,
+    editDuringRequest: 2,
     secondPageFailures: 1,
   },
   {
     scenario: 'preserves an edited draft and allows another retry when the second history page fails again',
     savedMessagePage: 'first',
     editedDraft: 'Изменённый черновик после повторного сбоя',
-    editDuringRetry: true,
+    editDuringRequest: 2,
     secondPageFailures: 2,
   },
   {
     scenario: 'clears an unchanged draft after two failed requests for the second history page',
     savedMessagePage: 'first',
     editedDraft: undefined,
-    editDuringRetry: false,
+    editDuringRequest: undefined,
+    secondPageFailures: 2,
+  },
+  {
+    scenario: 'preserves edits made during the third refresh after two failures on the second history page',
+    savedMessagePage: 'first',
+    editedDraft: 'Новый черновик во время третьей попытки обновления',
+    editDuringRequest: 3,
     secondPageFailures: 2,
   },
 ] as const) {
   test(scenario, async ({ page }) => {
     let secondPageRequests = 0
-    let releaseRetry!: () => void
-    const retryReady = new Promise<void>((resolve) => { releaseRetry = resolve })
+    let releaseResponse!: () => void
+    const responseReady = new Promise<void>((resolve) => { releaseResponse = resolve })
     const otherText = await stubPaginatedSendRecovery(page, async (route) => {
-      secondPageRequests += 1
-      if (secondPageRequests === 1) return route.fulfill({ status: 500 })
+      const requestNumber = ++secondPageRequests
+      if (requestNumber === editDuringRequest) await responseReady
 
-      await retryReady
-      if (secondPageRequests <= secondPageFailures) return route.fulfill({ status: 500 })
+      if (requestNumber <= secondPageFailures) return route.fulfill({ status: 500 })
 
       return route.fallback()
     }, savedMessagePage)
@@ -988,29 +994,36 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRetry, secondPag
     await expect(composer).toHaveValue(draft)
     await expect(refresh).toBeEnabled()
 
-    if (editedDraft !== undefined && !editDuringRetry) {
+    let currentDraft = draft
+    if (editedDraft !== undefined && editDuringRequest === undefined) {
       await composer.fill(editedDraft)
-    }
-    try {
-      await refresh.click()
-      if (editDuringRetry) {
-        await expect.poll(() => secondPageRequests).toBe(2)
-        await expect(refresh).toBeDisabled()
-        await expect(refreshError).toHaveCount(0)
-        await expect(secondMessage).toHaveCount(0)
-        await composer.fill(editedDraft)
-      }
-    } finally {
-      releaseRetry()
+      currentDraft = editedDraft
     }
 
-    if (secondPageFailures === 2) {
-      await expect(refreshError).toBeVisible()
-      await expect(sendError).toBeVisible()
-      await expect(secondMessage).toHaveCount(0)
-      await expect(composer).toHaveValue(editedDraft ?? draft)
-      await expect(refresh).toBeEnabled()
-      await refresh.click()
+    for (let requestNumber = 2; requestNumber <= secondPageFailures + 1; requestNumber += 1) {
+      const editWhilePending = requestNumber === editDuringRequest
+      try {
+        await refresh.click()
+        if (editWhilePending && editedDraft !== undefined) {
+          await expect.poll(() => secondPageRequests).toBe(requestNumber)
+          await expect(refresh).toBeDisabled()
+          await expect(refreshError).toHaveCount(0)
+          await expect(secondMessage).toHaveCount(0)
+          await expect(composer).toHaveValue(currentDraft)
+          await composer.fill(editedDraft)
+          currentDraft = editedDraft
+        }
+      } finally {
+        if (editWhilePending) releaseResponse()
+      }
+
+      if (requestNumber <= secondPageFailures) {
+        await expect(refreshError).toBeVisible()
+        await expect(sendError).toBeVisible()
+        await expect(secondMessage).toHaveCount(0)
+        await expect(composer).toHaveValue(currentDraft)
+        await expect(refresh).toBeEnabled()
+      }
     }
 
     await expect(secondMessage).toBeVisible()
