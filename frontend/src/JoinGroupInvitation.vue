@@ -53,10 +53,10 @@ onUnmounted(() => controller.abort())
   <section aria-labelledby="join-group-title">
     <h2 id="join-group-title">Приглашение в группу</h2>
     <div class="join-group-actions">
-      <button type="button" :disabled="isJoining || error === 'invalid-link'" @click="join">
+      <button class="button button--primary" type="button" :disabled="isJoining || error === 'invalid-link'" @click="join">
         {{ isJoining ? 'Вступаем…' : 'Вступить в группу' }}
       </button>
-      <button type="button" :disabled="isJoining" @click="emit('dismiss')">Отмена</button>
+      <button class="button" type="button" :disabled="isJoining" @click="emit('dismiss')">Отмена</button>
     </div>
     <p v-if="error" role="alert">{{ errors[error] }}</p>
   </section>
