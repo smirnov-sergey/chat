@@ -113,6 +113,9 @@ test.each(['direct', 'group'] as const)('shows each consecutive author once and 
   expect(messages.map((message) => message.classes('message-continuation'))).toEqual([
     false, true, true, false, false, false, false,
   ])
+  expect(messages.map((message) => message.classes('message-continues'))).toEqual([
+    true, true, false, false, false, false, false,
+  ])
 })
 
 test('joins author runs at the boundary when older messages are loaded', async () => {
@@ -131,7 +134,9 @@ test('joins author runs at the boundary when older messages are loaded', async (
   expect(older.get('.message-author').text()).toBe('boris')
   expect(newer.find('.message-author').exists()).toBe(false)
   expect(older.classes()).not.toContain('message-continuation')
+  expect(older.classes()).toContain('message-continues')
   expect(newer.classes()).toContain('message-continuation')
+  expect(newer.classes()).not.toContain('message-continues')
 })
 
 test('catches up from the initial history on stream open and follows the next cursor', async () => {

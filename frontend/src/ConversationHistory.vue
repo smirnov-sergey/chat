@@ -15,6 +15,11 @@ type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
+function belongsToSameSeries(message: ConversationMessage, neighbor?: ConversationMessage) {
+  return message.kind === 'sent' && neighbor?.kind === 'sent' &&
+    neighbor.sender_user_id === message.sender_user_id
+}
+
 const props = defineProps<{
   conversationId: number
   conversationType: ConversationSummary['type']
@@ -34,9 +39,8 @@ const messagesForDisplay = computed(() => {
   const isPersonal = props.conversationType === 'personal'
   let authorShown = false
   return messages.map((message, index) => {
-    const previous = messages[index - 1]
-    const continuesSeries = !isPersonal && message.kind === 'sent' &&
-      previous?.kind === 'sent' && previous.sender_user_id === message.sender_user_id
+    const continuesSeries = !isPersonal && belongsToSameSeries(message, messages[index - 1])
+    const hasNextInSeries = !isPersonal && belongsToSameSeries(message, messages[index + 1])
     if (!continuesSeries) {
       authorShown = false
     }
@@ -44,7 +48,7 @@ const messagesForDisplay = computed(() => {
       ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
       : undefined
     authorShown ||= Boolean(author)
-    return { message, author, continuesSeries }
+    return { message, author, continuesSeries, hasNextInSeries }
   })
 })
 const controller = new AbortController()
@@ -336,13 +340,14 @@ onUnmounted(() => {
         </div>
         <ul v-if="state.messages.length" class="message-list">
           <li
-            v-for="{ message, author, continuesSeries } in messagesForDisplay"
+            v-for="{ message, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
             :key="message.id"
             class="message"
             :class="{
               'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
               'message-system': message.kind !== 'sent',
               'message-continuation': continuesSeries,
+              'message-continues': hasNextInSeries,
             }"
           >
             <div class="message-bubble">
@@ -445,6 +450,7 @@ onUnmounted(() => {
 }
 
 .message-list {
+  --message-joined-radius: 0.125rem;
   display: grid;
   align-self: stretch;
   margin: auto 0 0;
@@ -503,6 +509,22 @@ onUnmounted(() => {
   border-end-start-radius: 0.875rem;
   border-end-end-radius: 0.25rem;
   background: #d7ecdf;
+}
+
+.message-continuation:not(.message-outgoing) .message-bubble {
+  border-start-start-radius: var(--message-joined-radius);
+}
+
+.message-continues:not(.message-outgoing) .message-bubble {
+  border-end-start-radius: var(--message-joined-radius);
+}
+
+.message-outgoing.message-continuation .message-bubble {
+  border-start-end-radius: var(--message-joined-radius);
+}
+
+.message-outgoing.message-continues .message-bubble {
+  border-end-end-radius: var(--message-joined-radius);
 }
 
 .message-system {
