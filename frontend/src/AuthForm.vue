@@ -77,6 +77,7 @@ function toggleMode() {
         <input
           id="auth-username"
           v-model="username"
+          class="field"
           name="username"
           autocomplete="username"
           :aria-describedby="mode === 'register' ? 'username-hint' : undefined"
@@ -88,13 +89,14 @@ function toggleMode() {
       </div>
       <div v-if="mode === 'register'">
         <label for="auth-name">Отображаемое имя</label>
-        <input id="auth-name" v-model="name" name="name" autocomplete="name" required />
+        <input id="auth-name" v-model="name" class="field" name="name" autocomplete="name" required />
       </div>
       <div>
         <label for="auth-password">Пароль</label>
         <input
           id="auth-password"
           v-model="password"
+          class="field"
           name="password"
           type="password"
           :autocomplete="mode === 'register' ? 'new-password' : 'current-password'"
@@ -153,31 +155,18 @@ label {
   font-weight: 600;
 }
 
-input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 2.875rem;
-  padding: 0.625rem 0.75rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: #fafcfb;
-  color: inherit;
-}
-
 small {
   color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 
+.field,
 .button {
   min-height: 2.875rem;
-  padding: 0.625rem 1rem;
 }
 
-input:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
+.button {
+  padding: 0.625rem 1rem;
 }
 
 .auth-error {
