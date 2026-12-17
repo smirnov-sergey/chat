@@ -674,3 +674,38 @@ test('recovers a saved outgoing message without duplicating it on another refres
   await expect(savedMessage).toHaveCount(1)
   expect(sendAttempts).toBe(1)
 })
+
+test('preserves the edited draft when refreshing history recovers a sent message', async ({ page }) => {
+  const { appendMessage } = await stubLongHistory(page)
+  // Stop SSE reconnects so recovery happens through the manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/api/conversations/1/messages', (route) => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+
+    appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+    return route.fulfill({ status: 500 })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const originalDraft = 'Исходное сообщение'
+  const editedDraft = 'Новый черновик после ошибки'
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const savedMessage = history.getByText(originalDraft, { exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+
+  await composer.fill(originalDraft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+  await expect(savedMessage).toHaveCount(0)
+
+  await composer.fill(editedDraft)
+  await page.getByRole('button', { name: 'Обновить историю', exact: true }).click()
+
+  await expect(savedMessage).toBeVisible()
+  await expect(sendError).toHaveCount(0)
+  await expect(composer).toHaveValue(editedDraft)
+})
