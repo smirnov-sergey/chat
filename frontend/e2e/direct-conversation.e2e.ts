@@ -105,6 +105,112 @@ test('delivers direct messages live and reads missed messages after reconnecting
   }
 })
 
+async function prepareUnreadDialog(alice: Page, boris: Page) {
+  const suffix = randomBytes(8).toString('hex')
+  const borisUsername = `boris_${suffix}`
+  const longMessage = Array.from({ length: 28 }, (_, index) => `Строка ${index + 1}`).join('\n')
+  const lastMessage = 'Последнее непрочитанное сообщение'
+  await registerUser(alice, `alice_${suffix}`, 'Алиса')
+  await registerUser(boris, borisUsername, 'Борис')
+
+  await alice.getByText('Новый диалог', { exact: true }).click()
+  await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
+  await alice.getByRole('button', { name: 'Начать диалог', exact: true }).click()
+  await alice.getByRole('button', { name: 'Борис', exact: true }).click()
+  const aliceHistory = alice.getByRole('region', { name: 'Борис', exact: true })
+  async function send(text: string): Promise<{ id: number; conversation_id: number }> {
+    const sent = alice.waitForResponse((response) =>
+      response.status() === 201 && response.request().method() === 'POST' &&
+      /\/api\/conversations\/\d+\/messages$/.test(new URL(response.url()).pathname),
+    )
+    await sendMessage(aliceHistory, text)
+    return (await sent).json()
+  }
+  const { id: firstId, conversation_id: conversationId } = await send(longMessage)
+  const { id: lastId } = await send(lastMessage)
+  const row = boris.getByRole('region', { name: 'Переписки', exact: true })
+    .getByRole('button', { name: 'Алиса', exact: true })
+  const badge = row.getByText('Непрочитано', { exact: true })
+  await expect(row.getByText(lastMessage, { exact: true })).toBeVisible()
+  await expect(badge).toBeVisible()
+
+  const list = await boris.request.get('/api/conversations')
+  expect(list.ok()).toBe(true)
+  expect(await list.json(), 'The running backend must return first_unread_message_id').toContainEqual(
+    expect.objectContaining({ id: conversationId, first_unread_message_id: firstId }),
+  )
+
+  const isReadMarker = (response: Response) =>
+    response.status() === 204 && response.request().method() === 'PUT' &&
+    new URL(response.url()).pathname === `/api/conversations/${conversationId}/messages/read-marker`
+  return { row, badge, firstId, lastId, lastMessage, conversationId, isReadMarker }
+}
+
+test('clears the unread badge after the last message enters view', async ({ page: alice, browser, baseURL }) => {
+  const borisContext = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } })
+
+  try {
+    const boris = await borisContext.newPage()
+    const { row, badge, firstId, lastId, lastMessage, isReadMarker } = await prepareUnreadDialog(alice, boris)
+
+    const firstRead = boris.waitForResponse(isReadMarker)
+    await row.click()
+    const history = boris.getByRole('region', { name: 'История сообщений', exact: true })
+    const last = history.getByText(lastMessage, { exact: true })
+    await expect(last).toBeAttached()
+    await expect(last).not.toBeInViewport()
+    expect((await firstRead).request().postDataJSON().message_id).toBe(firstId)
+    await expect(badge).toBeVisible()
+
+    const finalRead = boris.waitForResponse((response) =>
+      isReadMarker(response) && response.request().postDataJSON().message_id === lastId,
+    )
+    await history.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    await expect(last).toBeInViewport()
+    await finalRead
+    await expect(badge).toHaveCount(0)
+  } finally {
+    await borisContext.close()
+  }
+})
+
+test('reopens the conversation at the first unread message after a partial read', async ({ page }) => {
+  const firstUnreadId = 15
+  const readMarkers = await stubLongHistory(page, firstUnreadId)
+  await page.route('**/api/conversations/events', (route) => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 100\nevent: conversations_changed\ndata: {}\n\n',
+  }))
+
+  await page.goto('/')
+  const row = page.getByRole('button', { name: 'Борис', exact: true })
+  await row.click()
+  const history = page.getByRole('region', { name: 'История сообщений', exact: true })
+  await expect(history.getByText('Сообщение 40', { exact: true })).not.toBeInViewport()
+  await expect.poll(() => readMarkers.at(-1) ?? 0).toBeGreaterThanOrEqual(firstUnreadId)
+
+  await page.getByRole('button', { name: 'К списку переписок', exact: true }).click()
+  await expect(history).toBeHidden()
+  const firstRemaining = (readMarkers.at(-1) ?? 0) + 1
+  expect(firstRemaining).toBeGreaterThan(firstUnreadId)
+  expect(firstRemaining).toBeLessThanOrEqual(40)
+  await page.waitForResponse(async (response) => {
+    if (!response.ok() || new URL(response.url()).pathname !== '/api/conversations') {
+      return false
+    }
+    const [conversation] = await response.json()
+    return conversation.first_unread_message_id === firstRemaining
+  })
+  await expect(row).toHaveAccessibleDescription('Непрочитано')
+  await row.click()
+
+  const divider = history.getByText('Непрочитанные сообщения', { exact: true })
+  await expect(divider).toBeInViewport()
+  await expect(history.getByText(`Сообщение ${firstRemaining}`, { exact: true })).toBeInViewport()
+  await expect.poll(() => divider.evaluate((element) => element.nextElementSibling?.getAttribute('data-message-id')))
+    .toBe(String(firstRemaining))
+})
+
 async function stubLongHistory(page: Page, firstUnreadId?: number) {
   const createdAt = '2026-12-17T10:00:00Z'
   const readMarkers: number[] = []
@@ -121,17 +227,23 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
   await page.route('**/api/users/me', (route) => route.fulfill({
     json: { id: 1, username: 'alice', name: 'Алиса', created_at: createdAt },
   }))
-  await page.route('**/api/conversations', (route) => route.fulfill({
-    json: [{
-      id: 1,
-      type: 'direct',
-      title: 'Борис',
-      created_at: createdAt,
-      has_unread: firstUnreadId !== undefined,
-      first_unread_message_id: firstUnreadId,
-      last_message: messages[0],
-    }],
-  }))
+  await page.route('**/api/conversations', (route) => {
+    const nextUnreadId = firstUnreadId === undefined
+      ? undefined
+      : Math.max(firstUnreadId, (readMarkers.at(-1) ?? 0) + 1)
+    const hasUnread = nextUnreadId !== undefined && nextUnreadId <= messages[0].id
+    return route.fulfill({
+      json: [{
+        id: 1,
+        type: 'direct',
+        title: 'Борис',
+        created_at: createdAt,
+        has_unread: hasUnread,
+        first_unread_message_id: hasUnread ? nextUnreadId : undefined,
+        last_message: messages[0],
+      }],
+    })
+  })
   await page.route('**/api/conversations/invitations', (route) => route.fulfill({ json: [] }))
   await page.route('**/api/conversations/1/messages/read-marker', (route) => {
     const request = route.request()
