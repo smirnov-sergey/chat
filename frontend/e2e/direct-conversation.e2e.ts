@@ -940,6 +940,13 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRetry, secondPag
     editDuringRetry: true,
     secondPageFailures: 2,
   },
+  {
+    scenario: 'clears an unchanged draft after two failed requests for the second history page',
+    savedMessagePage: 'first',
+    editedDraft: undefined,
+    editDuringRetry: false,
+    secondPageFailures: 2,
+  },
 ] as const) {
   test(scenario, async ({ page }) => {
     let secondPageRequests = 0
@@ -1001,7 +1008,7 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRetry, secondPag
       await expect(refreshError).toBeVisible()
       await expect(sendError).toBeVisible()
       await expect(secondMessage).toHaveCount(0)
-      await expect(composer).toHaveValue(editedDraft)
+      await expect(composer).toHaveValue(editedDraft ?? draft)
       await expect(refresh).toBeEnabled()
       await refresh.click()
     }
