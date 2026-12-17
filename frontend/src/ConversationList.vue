@@ -353,7 +353,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         <details>
           <summary>Новый диалог</summary>
           <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
-            <label for="recipient-username">Имя пользователя собеседника</label>
+            <label class="field-label" for="recipient-username">Имя пользователя собеседника</label>
             <input
               id="recipient-username"
               v-model="recipientUsername"
@@ -375,9 +375,9 @@ defineExpose({ refresh: load, openAfterRefresh })
         <details>
           <summary id="create-group-title">Новая группа</summary>
           <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
-            <label for="group-name">Название группы</label>
+            <label class="field-label" for="group-name">Название группы</label>
             <input id="group-name" v-model="groupName" class="field" :disabled="pendingAction === 'group'" required />
-            <label for="group-invitees">Имена пользователей для приглашения</label>
+            <label class="field-label" for="group-invitees">Имена пользователей для приглашения</label>
             <textarea
               id="group-invitees"
               v-model="groupInvitees"
@@ -386,7 +386,9 @@ defineExpose({ refresh: load, openAfterRefresh })
               :disabled="pendingAction === 'group'"
               required
             ></textarea>
-            <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
+            <small id="group-invitees-hint" class="field-hint">
+              От 1 до 49 имён через запятую или по одному на строку.
+            </small>
             <button
               class="button button--primary"
               type="submit"
