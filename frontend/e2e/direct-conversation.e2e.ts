@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { expect, test, type Page, type Response } from '@playwright/test'
+import { expect, test, type Page, type Response, type Route } from '@playwright/test'
 import { narrowViewport, registerUser, sendMessage, signIn } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 
@@ -831,13 +831,11 @@ test('clears the draft when a history refresh recovers the sent message among ot
   await expect(sendError).toHaveCount(0)
 })
 
-test('clears the draft when the sent message arrives on the second history refresh page', async ({ page }) => {
+async function stubPaginatedSendRecovery(page: Page, handleSecondPage: (route: Route) => Promise<void>) {
   const { appendMessage, appendIncomingMessage } = await stubLongHistory(page)
   const firstText = 'Сообщение с первой страницы обновления'
   let firstMessage: ReturnType<typeof appendIncomingMessage> | undefined
-  let releaseSecondPage!: () => void
-  const secondPageReady = new Promise<void>((resolve) => { releaseSecondPage = resolve })
-  // Stop SSE reconnects so the two requests come from the same manual refresh.
+  // Stop SSE reconnects so only manual refreshes request the history pages.
   await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
   await page.route((url) => url.pathname === '/api/conversations/1/messages', async (route) => {
     const request = route.request()
@@ -854,6 +852,16 @@ test('clears the draft when the sent message arrives on the second history refre
     }
 
     expect(afterId).toBe(String(firstMessage.id))
+    return handleSecondPage(route)
+  })
+
+  return firstText
+}
+
+test('clears the draft when the sent message arrives on the second history refresh page', async ({ page }) => {
+  let releaseSecondPage!: () => void
+  const secondPageReady = new Promise<void>((resolve) => { releaseSecondPage = resolve })
+  const firstText = await stubPaginatedSendRecovery(page, async (route) => {
     await secondPageReady
     return route.fallback()
   })
@@ -883,4 +891,45 @@ test('clears the draft when the sent message arrives on the second history refre
   await expect(savedMessage).toBeVisible()
   await expect(composer).toHaveValue('')
   await expect(sendError).toHaveCount(0)
+})
+
+test('preserves the draft when the second history page fails and recovers it on retry', async ({ page }) => {
+  let secondPageRequests = 0
+  const firstText = await stubPaginatedSendRecovery(page, (route) => {
+    secondPageRequests += 1
+    if (secondPageRequests === 1) return route.fulfill({ status: 500 })
+
+    return route.fallback()
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const draft = 'Сообщение со второй страницы после повтора'
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const firstMessage = history.getByText(firstText, { exact: true })
+  const savedMessage = history.getByText(draft, { exact: true })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+  const refreshError = history.getByRole('alert').filter({ hasText: 'Не удалось загрузить новые сообщения.' })
+  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+
+  await refresh.click()
+  await expect(firstMessage).toBeVisible()
+  await expect(refreshError).toBeVisible()
+  await expect(savedMessage).toHaveCount(0)
+  await expect(composer).toHaveValue(draft)
+  await expect(refresh).toBeEnabled()
+
+  await refresh.click()
+  await expect(savedMessage).toBeVisible()
+  await expect(firstMessage).toHaveCount(1)
+  await expect(refreshError).toHaveCount(0)
+  await expect(sendError).toHaveCount(0)
+  await expect(composer).toHaveValue('')
+  expect(secondPageRequests).toBe(2)
 })
