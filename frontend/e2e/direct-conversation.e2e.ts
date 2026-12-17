@@ -831,17 +831,28 @@ test('clears the draft when a history refresh recovers the sent message among ot
   await expect(sendError).toHaveCount(0)
 })
 
-async function stubPaginatedSendRecovery(page: Page, handleSecondPage: (route: Route) => Promise<void>) {
+async function stubPaginatedSendRecovery(
+  page: Page,
+  handleSecondPage: (route: Route) => Promise<void>,
+  savedMessagePage: 'first' | 'second' = 'second',
+) {
   const { appendMessage, appendIncomingMessage } = await stubLongHistory(page)
-  const firstText = 'Сообщение с первой страницы обновления'
+  const otherText = 'Другое сообщение из обновления истории'
   let firstMessage: ReturnType<typeof appendIncomingMessage> | undefined
   // Stop SSE reconnects so only manual refreshes request the history pages.
   await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
   await page.route((url) => url.pathname === '/api/conversations/1/messages', async (route) => {
     const request = route.request()
     if (request.method() === 'POST') {
-      firstMessage = appendIncomingMessage(firstText)
-      appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+      const storeSentMessage = () =>
+        appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+      if (savedMessagePage === 'first') {
+        firstMessage = storeSentMessage()
+        appendIncomingMessage(otherText)
+      } else {
+        firstMessage = appendIncomingMessage(otherText)
+        storeSentMessage()
+      }
       return route.fulfill({ status: 500 })
     }
 
@@ -855,7 +866,7 @@ async function stubPaginatedSendRecovery(page: Page, handleSecondPage: (route: R
     return handleSecondPage(route)
   })
 
-  return firstText
+  return otherText
 }
 
 test('clears the draft when the sent message arrives on the second history refresh page', async ({ page }) => {
@@ -893,43 +904,48 @@ test('clears the draft when the sent message arrives on the second history refre
   await expect(sendError).toHaveCount(0)
 })
 
-test('preserves the draft when the second history page fails and recovers it on retry', async ({ page }) => {
-  let secondPageRequests = 0
-  const firstText = await stubPaginatedSendRecovery(page, (route) => {
-    secondPageRequests += 1
-    if (secondPageRequests === 1) return route.fulfill({ status: 500 })
+for (const savedMessagePage of ['first', 'second'] as const) {
+  test(`preserves the draft until a full history refresh succeeds with the sent message on the ${savedMessagePage} page`, async ({ page }) => {
+    let secondPageRequests = 0
+    const otherText = await stubPaginatedSendRecovery(page, (route) => {
+      secondPageRequests += 1
+      if (secondPageRequests === 1) return route.fulfill({ status: 500 })
 
-    return route.fallback()
+      return route.fallback()
+    }, savedMessagePage)
+
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+    const draft = 'Сообщение, сохранённое до ошибки отправки'
+    const history = page.getByRole('region', { name: 'История сообщений' })
+    const otherMessage = history.getByText(otherText, { exact: true })
+    const savedMessage = history.getByText(draft, { exact: true })
+    const [firstMessage, secondMessage] = savedMessagePage === 'first'
+      ? [savedMessage, otherMessage]
+      : [otherMessage, savedMessage]
+    const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+    const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+    const refreshError = history.getByRole('alert').filter({ hasText: 'Не удалось загрузить новые сообщения.' })
+    const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+
+    await composer.fill(draft)
+    await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+    await expect(sendError).toBeVisible()
+
+    await refresh.click()
+    await expect(firstMessage).toBeVisible()
+    await expect(refreshError).toBeVisible()
+    await expect(secondMessage).toHaveCount(0)
+    await expect(composer).toHaveValue(draft)
+    await expect(refresh).toBeEnabled()
+
+    await refresh.click()
+    await expect(secondMessage).toBeVisible()
+    await expect(firstMessage).toHaveCount(1)
+    await expect(refreshError).toHaveCount(0)
+    await expect(sendError).toHaveCount(0)
+    await expect(composer).toHaveValue('')
+    expect(secondPageRequests).toBe(2)
   })
-
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Борис', exact: true }).click()
-
-  const draft = 'Сообщение со второй страницы после повтора'
-  const history = page.getByRole('region', { name: 'История сообщений' })
-  const firstMessage = history.getByText(firstText, { exact: true })
-  const savedMessage = history.getByText(draft, { exact: true })
-  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
-  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
-  const refreshError = history.getByRole('alert').filter({ hasText: 'Не удалось загрузить новые сообщения.' })
-  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
-
-  await composer.fill(draft)
-  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
-  await expect(sendError).toBeVisible()
-
-  await refresh.click()
-  await expect(firstMessage).toBeVisible()
-  await expect(refreshError).toBeVisible()
-  await expect(savedMessage).toHaveCount(0)
-  await expect(composer).toHaveValue(draft)
-  await expect(refresh).toBeEnabled()
-
-  await refresh.click()
-  await expect(savedMessage).toBeVisible()
-  await expect(firstMessage).toHaveCount(1)
-  await expect(refreshError).toHaveCount(0)
-  await expect(sendError).toHaveCount(0)
-  await expect(composer).toHaveValue('')
-  expect(secondPageRequests).toBe(2)
-})
+}
