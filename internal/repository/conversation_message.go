@@ -12,9 +12,10 @@ import (
 const conversationMessagePageSize = 50
 
 const conversationMessagesQuery = `
-	SELECT id, conversation_id, sender_user_id, kind, text, created_at
-	FROM conversations_messages
-	WHERE conversation_id = $1`
+	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.kind, m.text, m.created_at
+	FROM conversations_messages AS m
+		JOIN users AS u ON u.id = m.sender_user_id
+	WHERE m.conversation_id = $1`
 
 type conversationMessageQueryer interface {
 	rowQueryer
@@ -31,16 +32,16 @@ func NewConversationMessageRepository(db conversationMessageQueryer) *Conversati
 
 func (repo *ConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	if beforeID != nil {
-		query := conversationMessagesQuery + " AND id < $2 ORDER BY id DESC LIMIT $3"
+		query := conversationMessagesQuery + " AND m.id < $2 ORDER BY m.id DESC LIMIT $3"
 		return repo.listPage(ctx, query, conversationID, *beforeID, conversationMessagePageSize+1)
 	}
 
-	query := conversationMessagesQuery + " ORDER BY id DESC LIMIT $2"
+	query := conversationMessagesQuery + " ORDER BY m.id DESC LIMIT $2"
 	return repo.listPage(ctx, query, conversationID, conversationMessagePageSize+1)
 }
 
 func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
-	query := conversationMessagesQuery + " AND id > $2 ORDER BY id ASC LIMIT $3"
+	query := conversationMessagesQuery + " AND m.id > $2 ORDER BY m.id ASC LIMIT $3"
 	return repo.listPage(ctx, query, conversationID, afterID, conversationMessagePageSize+1)
 }
 
@@ -54,7 +55,10 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 	page := &conversation.MessagePage{Messages: make([]conversation.Message, 0, conversationMessagePageSize+1)}
 	for rows.Next() {
 		var message conversation.Message
-		if err := rows.Scan(&message.ID, &message.ConversationID, &message.SenderUserID, &message.Kind, &message.Text, &message.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
+			&message.Kind, &message.Text, &message.CreatedAt,
+		); err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
 		}
 		page.Messages = append(page.Messages, message)

@@ -155,14 +155,16 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		}
 		record := page.Messages[0]
 		if record.ID <= 0 || record.CreatedAt.IsZero() || record.ConversationID != created[0].ID ||
-			record.Kind != conversation.MessageKindJoinedByInvitation || record.SenderUserID != member.ID ||
+			record.Kind != conversation.MessageKindJoinedByInvitation || record.SenderUserID != member.ID || record.SenderUsername != member.Username ||
 			record.Text != "anna вступил(а) в группу по персональному приглашению" {
 			t.Fatalf("unexpected invitation join record: %+v", record)
 		}
 		items := readAppConversationList(t, ctx, client, baseURL, cookie)
 		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
-		if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != record {
-			t.Fatalf("list = %+v, want group %d with last_message %+v", items, created[0].ID, record)
+		preview := record
+		preview.SenderUsername = ""
+		if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != preview {
+			t.Fatalf("list = %+v, want group %d with last_message %+v", items, created[0].ID, preview)
 		}
 		return record
 	}
@@ -223,11 +225,20 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 			t.Fatalf("unexpected group message: %+v", message)
 		}
 	}
-	if history.Messages[0].SenderUserID == history.Messages[1].SenderUserID {
-		t.Fatal("history must include messages from both participants")
+	if history.Messages[0].SenderUserID != member.ID || history.Messages[0].SenderUsername != member.Username ||
+		history.Messages[1].SenderUserID != owner.ID || history.Messages[1].SenderUsername != owner.Username {
+		t.Fatalf("unexpected authors in group history: %+v", history.Messages[:2])
 	}
 	if history.Messages[2] != invitationJoin {
 		t.Fatalf("history contains invitation join record %+v, want %+v", history.Messages[2], invitationJoin)
+	}
+	var newer dto.ConversationMessagePageResponse
+	afterPath := path + "/messages?after_id=" + strconv.FormatInt(invitationJoin.ID, 10)
+	if err := json.Unmarshal(request("GET", afterPath, "", secondCookie, 200), &newer); err != nil {
+		t.Fatal(err)
+	}
+	if newer.NextCursor != nil || !slices.Equal(newer.Messages, []dto.ConversationMessageResponse{history.Messages[1], history.Messages[0]}) {
+		t.Fatalf("history after the join record = %+v, want both messages with their authors in ascending order", newer)
 	}
 	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
 	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
@@ -266,6 +277,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	}
 	assertLastMessage := func(want dto.ConversationMessageResponse) {
 		t.Helper()
+		want.SenderUsername = ""
 		items := readAppConversationList(t, ctx, client, baseURL, firstCookie)
 		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
 		if index < 0 || items[index].LastMessage == nil || *items[index].LastMessage != want {

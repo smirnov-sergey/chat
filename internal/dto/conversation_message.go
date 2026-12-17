@@ -31,6 +31,7 @@ type ConversationMessageResponse struct {
 	ID             int64                    `json:"id"`
 	ConversationID int64                    `json:"conversation_id"`
 	SenderUserID   int64                    `json:"sender_user_id"`
+	SenderUsername string                   `json:"sender_username,omitempty"`
 	Kind           conversation.MessageKind `json:"kind"`
 	Text           string                   `json:"text"`
 	CreatedAt      time.Time                `json:"created_at"`
@@ -41,6 +42,7 @@ func ToConversationMessageResponse(message *conversation.Message) ConversationMe
 		ID:             message.ID,
 		ConversationID: message.ConversationID,
 		SenderUserID:   message.SenderUserID,
+		SenderUsername: message.SenderUsername,
 		Kind:           message.Kind,
 		Text:           message.Text,
 		CreatedAt:      message.CreatedAt.UTC(),

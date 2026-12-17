@@ -876,7 +876,10 @@ export interface components {
             message_id: number;
         };
         ConversationMessagePageResponse: {
-            /** @description Сообщения по возрастанию ID при after_id и по убыванию при чтении назад. Пустой результат — массив []. */
+            /**
+             * @description История по возрастанию ID при after_id и по убыванию при чтении назад.
+             *     Каждая запись содержит sender_username. Пустой результат — массив [].
+             */
             messages: components["schemas"]["ConversationMessageResponse"][];
             /**
              * Format: int64
@@ -912,6 +915,11 @@ export interface components {
              * @example 42
              */
             sender_user_id: number;
+            /**
+             * @description Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории.
+             * @example anna
+             */
+            sender_username?: string;
             /**
              * @description Отправленное сообщение или системная запись о вступлении, выходе или исключении из группы.
              * @example sent

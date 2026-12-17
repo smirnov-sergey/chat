@@ -1583,6 +1583,7 @@ paths:
                       - id: 149
                         conversation_id: 7
                         sender_user_id: 42
+                        sender_username: anna
                         kind: sent
                         text: Привет!
                         created_at: '2026-11-23T12:00:00.123456Z'
@@ -2384,7 +2385,9 @@ components:
         messages:
           type: array
           maxItems: 50
-          description: Сообщения по возрастанию ID при after_id и по убыванию при чтении назад. Пустой результат — массив [].
+          description: |
+            История по возрастанию ID при after_id и по убыванию при чтении назад.
+            Каждая запись содержит sender_username. Пустой результат — массив [].
           items:
             $ref: '#/components/schemas/ConversationMessageResponse'
         next_cursor:
@@ -2436,6 +2439,12 @@ components:
           minimum: 1
           description: ID автора сообщения или инициатора события в системной записи.
           example: 42
+        sender_username:
+          type: string
+          description: Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории.
+          minLength: 3
+          maxLength: 32
+          example: anna
         kind:
           type: string
           enum: [sent, joined_by_link, joined_by_invitation, left_group, removed_from_group]

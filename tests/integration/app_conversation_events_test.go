@@ -49,7 +49,9 @@ func testAppConversationReconnect(t *testing.T, ctx context.Context, sender *htt
 
 	send := func(text string) dto.ConversationMessageResponse {
 		t.Helper()
-		return sendAppConversationMessage(t, ctx, sender, conversationURL, senderCookie, text)
+		message := sendAppConversationMessage(t, ctx, sender, conversationURL, senderCookie, text)
+		message.SenderUsername = "ivan"
+		return message
 	}
 	read := func(query string) dto.ConversationMessagePageResponse {
 		t.Helper()

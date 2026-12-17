@@ -80,13 +80,16 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 			t.Fatal(err)
 		}
 		cookie := firstCookie
+		username := "ivan"
 		if i%2 != 0 {
 			cookie = secondCookie
+			username = "anna"
 		}
 		var message dto.ConversationMessageResponse
 		if err := json.Unmarshal(request(http.MethodPost, directID, "", string(body), cookie, 201), &message); err != nil {
 			t.Fatal(err)
 		}
+		message.SenderUsername = username
 		want = append(want, message)
 	}
 	page := read(directID, "", firstCookie)

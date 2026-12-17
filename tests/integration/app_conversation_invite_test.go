@@ -108,11 +108,13 @@ func testAppGroupInvite(t *testing.T, ctx context.Context, client *http.Client, 
 
 	assertEventFrame(t, ownerListStream, conversationsChangedFrame)
 	assertEventFrame(t, inviteeListStream, conversationsChangedFrame)
+	preview := record
+	preview.SenderUsername = ""
 	for _, cookie := range []*http.Cookie{ownerCookie, inviteeCookie} {
 		list := readAppConversationList(t, ctx, client, baseURL, cookie)
 		index := slices.IndexFunc(list, func(item dto.ConversationListItemResponse) bool { return item.ID == group.ID })
-		if index < 0 || list[index].LastMessage == nil || *list[index].LastMessage != record {
-			t.Fatalf("list = %+v, want group %d with last_message %+v", list, group.ID, record)
+		if index < 0 || list[index].LastMessage == nil || *list[index].LastMessage != preview {
+			t.Fatalf("list = %+v, want group %d with last_message %+v", list, group.ID, preview)
 		}
 	}
 	inviteeHistory := readHistory(inviteeCookie, "")
