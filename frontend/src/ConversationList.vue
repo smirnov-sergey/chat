@@ -357,6 +357,7 @@ defineExpose({ refresh: load, openAfterRefresh })
             <input
               id="recipient-username"
               v-model="recipientUsername"
+              class="field"
               name="recipient_username"
               :disabled="pendingAction === 'direct'"
               required
@@ -375,11 +376,12 @@ defineExpose({ refresh: load, openAfterRefresh })
           <summary id="create-group-title">Новая группа</summary>
           <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
             <label for="group-name">Название группы</label>
-            <input id="group-name" v-model="groupName" :disabled="pendingAction === 'group'" required />
+            <input id="group-name" v-model="groupName" class="field" :disabled="pendingAction === 'group'" required />
             <label for="group-invitees">Имена пользователей для приглашения</label>
             <textarea
               id="group-invitees"
               v-model="groupInvitees"
+              class="field"
               aria-describedby="group-invitees-hint"
               :disabled="pendingAction === 'group'"
               required
@@ -630,25 +632,13 @@ defineExpose({ refresh: load, openAfterRefresh })
   justify-self: start;
 }
 
-.conversation-sidebar input,
-.conversation-sidebar textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  padding: 0.5rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.5rem;
-  background: var(--color-surface);
-  color: inherit;
-}
-
 .conversation-list button:disabled {
   opacity: 0.65;
   cursor: default;
 }
 
 .conversation-list button:focus-visible,
-.conversation-sidebar :is(summary, input, textarea, h2):focus-visible {
+.conversation-sidebar :is(summary, h2):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
