@@ -332,7 +332,7 @@ onUnmounted(() => {
     </div>
     <template v-if="state.status === 'ready'">
       <form @submit.prevent="send">
-        <label for="message-draft">Сообщение</label>
+        <label class="field-label" for="message-draft">Сообщение</label>
         <textarea
           id="message-draft"
           v-model="draft"
@@ -484,11 +484,9 @@ form {
   border-block-start: 1px solid var(--color-border);
 }
 
-form label {
+.field-label {
   grid-column: 1 / -1;
   color: #38564a;
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 form p,
@@ -546,7 +544,7 @@ form .button--primary {
     background: var(--color-surface);
   }
 
-  form label {
+  .field-label {
     position: absolute;
     width: 1px;
     height: 1px;
