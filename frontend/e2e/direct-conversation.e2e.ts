@@ -830,3 +830,57 @@ test('clears the draft when a history refresh recovers the sent message among ot
   await expect(composer).toHaveValue('')
   await expect(sendError).toHaveCount(0)
 })
+
+test('clears the draft when the sent message arrives on the second history refresh page', async ({ page }) => {
+  const { appendMessage, appendIncomingMessage } = await stubLongHistory(page)
+  const firstText = 'Сообщение с первой страницы обновления'
+  let firstMessage: ReturnType<typeof appendIncomingMessage> | undefined
+  let releaseSecondPage!: () => void
+  const secondPageReady = new Promise<void>((resolve) => { releaseSecondPage = resolve })
+  // Stop SSE reconnects so the two requests come from the same manual refresh.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+  await page.route((url) => url.pathname === '/api/conversations/1/messages', async (route) => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      firstMessage = appendIncomingMessage(firstText)
+      appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+      return route.fulfill({ status: 500 })
+    }
+
+    const afterId = new URL(request.url()).searchParams.get('after_id')
+    if (afterId === null || !firstMessage) return route.fallback()
+    if (afterId === String(firstMessage.id - 1)) {
+      return route.fulfill({ json: { messages: [firstMessage], next_cursor: firstMessage.id } })
+    }
+
+    expect(afterId).toBe(String(firstMessage.id))
+    await secondPageReady
+    return route.fallback()
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const draft = 'Сохранённое сообщение со второй страницы'
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const savedMessage = history.getByText(draft, { exact: true })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(sendError).toBeVisible()
+
+  try {
+    await page.getByRole('button', { name: 'Обновить историю', exact: true }).click()
+    await expect(history.getByText(firstText, { exact: true })).toBeVisible()
+    await expect(savedMessage).toHaveCount(0)
+    await expect(composer).toHaveValue(draft)
+  } finally {
+    releaseSecondPage()
+  }
+
+  await expect(savedMessage).toBeVisible()
+  await expect(composer).toHaveValue('')
+  await expect(sendError).toHaveCount(0)
+})
