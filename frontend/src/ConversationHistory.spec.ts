@@ -21,6 +21,19 @@ const savedMessage = {
 } satisfies ConversationMessage
 
 const savedReadMarker = () => Promise.resolve(new Response(null, { status: 204 }))
+const incomingForReading = { ...savedMessage, sender_user_id: 2 }
+
+function stubVisibleMessages(isVisible = (_id: number) => true) {
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    queueMicrotask(() => callback(0))
+    return 1
+  })
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const id = this.dataset.readableMessageId
+    return new DOMRect(0, id && !isVisible(Number(id)) ? 250 : 0, 100, 40)
+  })
+}
 
 function stubFetch(
   messages: ConversationMessage[] = [],
@@ -196,6 +209,7 @@ test('catches up from the initial history on stream open and follows the next cu
 })
 
 test('a stream signal reads past the last history cursor without duplicating a sent message', async () => {
+  stubVisibleMessages()
   const streams = stubEventSource()
   const incoming = { ...savedMessage, id: 13, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
   const sent = { ...savedMessage, id: 14, text: 'Исходящее' }
@@ -207,14 +221,14 @@ test('a stream signal reads past the last history cursor without duplicating a s
   await wrapper.get('textarea').setValue(sent.text)
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  expect(markRead).toHaveBeenCalledTimes(1)
+  expect(markRead).not.toHaveBeenCalled()
   expect(wrapper.findAll('.message-author').map((item) => item.text())).toEqual([currentUser.username])
 
   streams[0].dispatchEvent(new Event('messages_changed'))
   await flushPromises()
 
   expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
-  expect(await markRead.mock.calls[1][0].json()).toEqual({ message_id: 14 })
+  expect(await markRead.mock.calls[0][0].json()).toEqual({ message_id: 13 })
   expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'Входящее', 'Исходящее',
   ])
@@ -452,8 +466,9 @@ test.each([
 })
 
 test('prepends older messages using each returned cursor until the history ends', async () => {
+  stubVisibleMessages()
   const markRead = vi.fn(savedReadMarker)
-  const fetchMock = stubFetch([{ ...savedMessage, text: 'Четвёртое' }], 12, markRead)
+  const fetchMock = stubFetch([{ ...incomingForReading, text: 'Четвёртое' }], 12, markRead)
     .mockResolvedValueOnce(Response.json({
       messages: [
         { ...savedMessage, id: 11, text: 'Третье' },
@@ -511,7 +526,8 @@ test('keeps visible messages and retries the same cursor after an older page fai
   expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
 })
 
-test('marks the latest loaded message and advances to the newest one after an in-flight request', async () => {
+test('advances to the newest visible message after an in-flight request', async () => {
+  stubVisibleMessages()
   const streams = stubEventSource()
   let confirmMark: (() => void) | undefined
   const pendingMark = new Promise<Response>((resolve) => {
@@ -519,9 +535,9 @@ test('marks the latest loaded message and advances to the newest one after an in
   })
   const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
     .mockReturnValueOnce(pendingMark)
-  stubFetch([savedMessage], null, markRead)
-    .mockResolvedValueOnce(Response.json({ messages: [{ ...savedMessage, id: 13 }], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ messages: [{ ...savedMessage, id: 14 }], next_cursor: null }))
+  stubFetch([incomingForReading], null, markRead)
+    .mockResolvedValueOnce(Response.json({ messages: [{ ...incomingForReading, id: 13 }], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [{ ...incomingForReading, id: 14 }], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   await openHistory()
   const [stream] = streams
@@ -544,10 +560,29 @@ test('marks the latest loaded message and advances to the newest one after an in
   expect(markRead).toHaveBeenCalledTimes(2)
 })
 
+test('waits for a loaded message to enter the scroller before marking it', async () => {
+  let latestVisibleId = 12
+  stubVisibleMessages((id) => id <= latestVisibleId)
+  const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
+  stubFetch([{ ...incomingForReading, id: 13 }, incomingForReading], null, markRead)
+  const wrapper = await openHistory()
+
+  expect(markRead).toHaveBeenCalledOnce()
+  expect(await markRead.mock.calls[0][0].json()).toEqual({ message_id: 12 })
+
+  latestVisibleId = 13
+  await wrapper.get('.history-body').trigger('scroll')
+  await flushPromises()
+
+  expect(markRead).toHaveBeenCalledTimes(2)
+  expect(await markRead.mock.calls[1][0].json()).toEqual({ message_id: 13 })
+})
+
 test('waits until both the page and the history pane are visible before marking', async () => {
+  stubVisibleMessages()
   const pageVisibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
   const markRead = vi.fn(savedReadMarker)
-  stubFetch([savedMessage], null, markRead)
+  stubFetch([incomingForReading], null, markRead)
   const wrapper = await openHistory(false)
   expect(markRead).not.toHaveBeenCalled()
 
@@ -562,9 +597,10 @@ test('waits until both the page and the history pane are visible before marking'
 })
 
 test('allows retrying a failed read marker without reloading history', async () => {
+  stubVisibleMessages()
   const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
-  const fetchHistory = stubFetch([savedMessage], null, markRead)
+  const fetchHistory = stubFetch([incomingForReading], null, markRead)
   const wrapper = await openHistory()
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось отметить переписку прочитанной.')
 
@@ -578,8 +614,9 @@ test('allows retrying a failed read marker without reloading history', async () 
 })
 
 test('reports an expired session when the read marker returns 401', async () => {
+  stubVisibleMessages()
   const markRead = vi.fn(savedReadMarker).mockResolvedValueOnce(new Response(null, { status: 401 }))
-  stubFetch([savedMessage], null, markRead)
+  stubFetch([incomingForReading], null, markRead)
   const wrapper = await openHistory()
 
   expect(wrapper.emitted('session-expired')).toHaveLength(1)

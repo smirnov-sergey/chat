@@ -95,6 +95,8 @@ let initialScrollMessageId: number | undefined
 const isPageVisible = ref(document.visibilityState !== 'hidden')
 const readMarkerFailed = ref(false)
 let confirmedReadId = 0
+let visibleReadId = 0
+let readFrame: number | undefined
 let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
@@ -111,6 +113,7 @@ function updateFollowLatest() {
   if (history && props.isVisible) {
     followLatest.value = history.scrollHeight - history.clientHeight - history.scrollTop <= 24
   }
+  scheduleVisibleReadMarker()
 }
 
 function jumpToLatest() {
@@ -270,6 +273,46 @@ function updatePageVisibility() {
   isPageVisible.value = document.visibilityState !== 'hidden'
 }
 
+function scheduleVisibleReadMarker() {
+  if (readFrame !== undefined || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+    return
+  }
+
+  readFrame = window.requestAnimationFrame(() => {
+    readFrame = undefined
+    const history = historyBody.value
+    if (!history || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+      return
+    }
+
+    const bounds = history.getBoundingClientRect()
+    const top = Math.max(bounds.top + history.clientTop, 0)
+    const bottom = Math.min(bounds.top + history.clientTop + history.clientHeight, window.innerHeight)
+    if (bottom <= top) {
+      return
+    }
+
+    let latestVisibleId = visibleReadId
+    for (const message of history.querySelectorAll<HTMLElement>('[data-readable-message-id]')) {
+      const id = Number(message.dataset.readableMessageId)
+      if (id <= latestVisibleId) {
+        continue
+      }
+      const rect = message.getBoundingClientRect()
+      if (rect.top >= bottom) {
+        break
+      }
+      if (rect.height > 0 && rect.bottom > top) {
+        latestVisibleId = id
+      }
+    }
+    if (latestVisibleId > visibleReadId) {
+      visibleReadId = latestVisibleId
+      void saveReadMarker()
+    }
+  })
+}
+
 async function saveReadMarker() {
   if (savingReadMarker || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
     return
@@ -278,8 +321,8 @@ async function saveReadMarker() {
   savingReadMarker = true
   readMarkerFailed.value = false
   try {
-    while (props.isVisible && isPageVisible.value && lastHistoryId.value > confirmedReadId) {
-      const messageId = lastHistoryId.value
+    while (props.isVisible && isPageVisible.value && visibleReadId > confirmedReadId) {
+      const messageId = visibleReadId
       const result = await advanceConversationReadMarker(props.conversationId, messageId, controller.signal)
       if (controller.signal.aborted) {
         return
@@ -299,7 +342,7 @@ async function saveReadMarker() {
   }
 }
 
-watch([lastHistoryId, () => props.isVisible, isPageVisible], saveReadMarker, { flush: 'post' })
+watch([messagesForDisplay, () => props.isVisible, isPageVisible], scheduleVisibleReadMarker, { flush: 'post' })
 
 async function loadOlder() {
   const history = state.value
@@ -410,11 +453,18 @@ function connectToEvents() {
 
 onMounted(() => {
   document.addEventListener('visibilitychange', updatePageVisibility)
+  window.addEventListener('scroll', scheduleVisibleReadMarker, { passive: true })
+  window.addEventListener('resize', scheduleVisibleReadMarker)
   connectToEvents()
   void load()
 })
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', updatePageVisibility)
+  window.removeEventListener('scroll', scheduleVisibleReadMarker)
+  window.removeEventListener('resize', scheduleVisibleReadMarker)
+  if (readFrame !== undefined) {
+    window.cancelAnimationFrame(readFrame)
+  }
   events?.close()
   controller.abort()
 })
@@ -478,6 +528,7 @@ onUnmounted(() => {
             <li
               class="message"
               :data-message-id="message.id"
+              :data-readable-message-id="message.kind === 'sent' && message.sender_user_id !== currentUserId ? message.id : undefined"
               :class="{
                 'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
                 'message-system': message.kind !== 'sent',
