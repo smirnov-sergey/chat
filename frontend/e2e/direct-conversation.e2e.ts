@@ -332,7 +332,7 @@ test('advances the read marker only as unread messages enter the viewport', asyn
   await expect.poll(() => readMarkers.at(-1)).toBe(40)
 })
 
-async function receiveMessageWhileViewingOlderHistory(page: Page) {
+async function openHistoryWithIncomingUpdates(page: Page) {
   const { readMarkers, appendIncomingMessage } = await stubLongHistory(page)
   await page.route('**/api/conversations/1/events', (route) => route.fulfill({
     contentType: 'text/event-stream',
@@ -343,7 +343,11 @@ async function receiveMessageWhileViewingOlderHistory(page: Page) {
   await page.getByRole('button', { name: 'Борис', exact: true }).click()
   const history = page.getByRole('region', { name: 'История сообщений' })
   await expect.poll(() => readMarkers.at(-1)).toBe(40)
+  return { history, readMarkers, appendIncomingMessage }
+}
 
+async function receiveMessageWhileViewingOlderHistory(page: Page) {
+  const { history, readMarkers, appendIncomingMessage } = await openHistoryWithIncomingUpdates(page)
   await history.evaluate((element) => { element.scrollTop = 0 })
   const jump = page.getByRole('button', { name: /^К последним сообщениям/ })
   await expect(jump).toBeInViewport()
@@ -382,4 +386,20 @@ test('jumping to the latest messages clears the new-message count and divider', 
   await history.evaluate((element) => { element.scrollTop = 0 })
   await expect(jump).toHaveAccessibleName('К последним сообщениям')
   await expect(divider).toHaveCount(0)
+})
+
+test('follows and marks an incoming message as read when already at the bottom', async ({ page }) => {
+  const { history, readMarkers, appendIncomingMessage } = await openHistoryWithIncomingUpdates(page)
+  const distanceFromBottom = () => history.evaluate((element) =>
+    Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop),
+  )
+  await expect.poll(distanceFromBottom).toBeLessThan(2)
+
+  const incoming = appendIncomingMessage('Новое сообщение в конце открытой истории')
+
+  await expect(history.getByText(incoming.text, { exact: true })).toBeInViewport({ ratio: 1 })
+  await expect.poll(distanceFromBottom).toBeLessThan(2)
+  await expect.poll(() => readMarkers.at(-1)).toBe(incoming.id)
+  await expect(page.getByRole('button', { name: /^К последним сообщениям/ })).toHaveCount(0)
+  await expect(history.getByText('Новые сообщения', { exact: true })).toHaveCount(0)
 })

@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page } from '@playwright/test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 export const narrowViewport = { width: 360, height: 800 }
 const testPassword = 'example password for browser test'
@@ -9,7 +10,28 @@ export async function registerUser(page: Page, username: string, name: string) {
   await page.getByLabel('Имя пользователя', { exact: true }).fill(username)
   await page.getByLabel('Отображаемое имя', { exact: true }).fill(name)
   await page.getByLabel('Пароль', { exact: true }).fill(testPassword)
-  await page.getByRole('button', { name: 'Зарегистрироваться' }).click()
+  const submit = page.getByRole('button', { name: 'Зарегистрироваться' })
+  async function submitRegistration() {
+    const [response] = await Promise.all([
+      page.waitForResponse((response) =>
+        response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/auth/register',
+      ),
+      submit.click(),
+    ])
+    return response
+  }
+
+  let response = await submitRegistration()
+  if (response.status() === 429) {
+    const retryAfter = Number(response.headers()['retry-after'])
+    if (Number.isSafeInteger(retryAfter) && retryAfter > 0) {
+      const delayMs = retryAfter * 1000
+      test.setTimeout(test.info().timeout + delayMs)
+      await delay(delayMs)
+      response = await submitRegistration()
+    }
+  }
+  expect(response.status(), `Registration failed for ${username}`).toBe(201)
   await expect(page.getByText(`Вы вошли как ${username}`, { exact: true })).toBeVisible()
 }
 
