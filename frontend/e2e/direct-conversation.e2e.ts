@@ -996,6 +996,13 @@ for (const { scenario, savedMessagePage, editedDraft, editDuringRequest, secondP
     editDuringRequest: 5,
     secondPageFailures: 4,
   },
+  {
+    scenario: 'preserves an edited draft and allows another retry after the fifth history refresh fails',
+    savedMessagePage: 'first',
+    editedDraft: 'Черновик, изменённый во время пятой попытки',
+    editDuringRequest: 5,
+    secondPageFailures: 5,
+  },
 ] as const) {
   test(scenario, async ({ page }) => {
     let secondPageRequests = 0
