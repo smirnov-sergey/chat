@@ -2041,6 +2041,7 @@ paths:
       description: |
         Возвращает все переписки текущего пользователя, определённого по сессии.
         Каждый элемент содержит id, type, title, created_at, last_message и has_unread.
+        При наличии непрочитанных сообщений также возвращается first_unread_message_id.
         title — «Избранное» для personal, текущее имя собеседника для direct
         и текущее название группы для group. Владелец и состав группы не включаются.
         last_message содержит последнее сообщение в том же формате, что и история,
@@ -2655,6 +2656,12 @@ components:
             вся история. Свои сообщения и системные записи не учитываются. Для personal
             значение всегда false.
           example: true
+        first_unread_message_id:
+          type: integer
+          format: int64
+          minimum: 1
+          description: ID первого непрочитанного входящего сообщения при has_unread=true.
+          example: 42
     UserRegistrationRequest:
       type: object
       additionalProperties: false

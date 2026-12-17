@@ -79,21 +79,23 @@ type ConversationResponse struct {
 }
 
 type ConversationListItemResponse struct {
-	ID          int64                        `json:"id"`
-	Type        conversation.Type            `json:"type"`
-	Title       string                       `json:"title"`
-	CreatedAt   time.Time                    `json:"created_at"`
-	LastMessage *ConversationMessageResponse `json:"last_message"`
-	HasUnread   bool                         `json:"has_unread"`
+	ID                   int64                        `json:"id"`
+	Type                 conversation.Type            `json:"type"`
+	Title                string                       `json:"title"`
+	CreatedAt            time.Time                    `json:"created_at"`
+	LastMessage          *ConversationMessageResponse `json:"last_message"`
+	HasUnread            bool                         `json:"has_unread"`
+	FirstUnreadMessageID *int64                       `json:"first_unread_message_id,omitempty"`
 }
 
 func ToConversationListItemResponse(item conversation.ListItem) ConversationListItemResponse {
 	response := ConversationListItemResponse{
-		ID:        item.ID,
-		Type:      item.Type,
-		Title:     item.Title,
-		CreatedAt: item.CreatedAt.UTC(),
-		HasUnread: item.HasUnread,
+		ID:                   item.ID,
+		Type:                 item.Type,
+		Title:                item.Title,
+		CreatedAt:            item.CreatedAt.UTC(),
+		HasUnread:            item.HasUnread,
+		FirstUnreadMessageID: item.FirstUnreadMessageID,
 	}
 
 	if item.LastMessage != nil {

@@ -223,6 +223,27 @@ test('a stream signal reads past the last history cursor without duplicating a s
   ])
 })
 
+test('loads the first unread message outside the latest page and catches up without counting existing unread messages', async () => {
+  const firstUnread = { ...savedMessage, id: 12, sender_user_id: 2, text: 'Первое непрочитанное' }
+  const latest = { ...firstUnread, id: 80, text: 'Последнее сообщение' }
+  const fetchMock = stubFetch([latest], latest.id)
+    .mockResolvedValueOnce(Response.json({ messages: [firstUnread], next_cursor: firstUnread.id }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+  const wrapper = mount(ConversationHistory, {
+    props: { ...historyProps, conversationType: 'direct', isVisible: true, firstUnreadMessageId: firstUnread.id },
+  })
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '', '?after_id=11', '?after_id=12',
+  ])
+  expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
+    firstUnread.text, latest.text,
+  ])
+  expect(wrapper.get('.history-body button').text()).toBe('Загрузить более ранние сообщения')
+  expect(wrapper.find('.new-message-count').exists()).toBe(false)
+})
+
 test('marks and counts distinct incoming messages while reading older history', async () => {
   const [incoming, another, latest] = [13, 16, 17].map((id) => ({
     ...savedMessage,

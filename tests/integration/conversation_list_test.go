@@ -150,7 +150,7 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 		}
 		return message.ID
 	}
-	assertUnread := func(userID, conversationID int64, want bool) {
+	assertUnread := func(userID, conversationID, wantID int64) {
 		t.Helper()
 		list, err := repo.ListByUser(ctx, userID)
 		if err != nil {
@@ -158,8 +158,12 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 		}
 		for _, item := range list {
 			if item.ID == conversationID {
-				if item.HasUnread != want {
-					t.Fatalf("user %d, chat %d: has_unread = %t, want %t", userID, conversationID, item.HasUnread, want)
+				var gotID int64
+				if item.FirstUnreadMessageID != nil {
+					gotID = *item.FirstUnreadMessageID
+				}
+				if item.HasUnread != (wantID != 0) || gotID != wantID {
+					t.Fatalf("user %d, chat %d: has_unread = %t, first unread ID = %d, want ID %d", userID, conversationID, item.HasUnread, gotID, wantID)
 				}
 				return
 			}
@@ -167,30 +171,31 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 		t.Fatalf("chat %d missing from user %d's list", conversationID, userID)
 	}
 
-	assertUnread(readerID, direct.ID, false)
+	assertUnread(readerID, direct.ID, 0)
 	incomingID := addMessage(direct.ID, otherID, conversation.MessageKindSent)
-	assertUnread(readerID, direct.ID, true)
-	assertUnread(otherID, direct.ID, false)
-	addMessage(direct.ID, readerID, conversation.MessageKindSent)
-	assertUnread(readerID, direct.ID, true)
+	assertUnread(readerID, direct.ID, incomingID)
+	assertUnread(otherID, direct.ID, 0)
+	outgoingID := addMessage(direct.ID, readerID, conversation.MessageKindSent)
+	assertUnread(readerID, direct.ID, incomingID)
 
 	if _, err := db.ExecContext(ctx, `
 		UPDATE conversations_members SET last_read_message_id = $3 WHERE conversation_id = $1 AND user_id = $2`,
 		direct.ID, readerID, incomingID); err != nil {
 		t.Fatal(err)
 	}
-	assertUnread(readerID, direct.ID, false)
-	assertUnread(otherID, direct.ID, true)
+	assertUnread(readerID, direct.ID, 0)
+	assertUnread(otherID, direct.ID, outgoingID)
+	nextIncomingID := addMessage(direct.ID, otherID, conversation.MessageKindSent)
 	addMessage(direct.ID, otherID, conversation.MessageKindSent)
-	assertUnread(readerID, direct.ID, true)
+	assertUnread(readerID, direct.ID, nextIncomingID)
 
 	addMessage(group.ID, otherID, conversation.MessageKindJoinedByLink)
-	assertUnread(readerID, group.ID, false)
-	addMessage(group.ID, otherID, conversation.MessageKindSent)
+	assertUnread(readerID, group.ID, 0)
+	groupIncomingID := addMessage(group.ID, otherID, conversation.MessageKindSent)
 	addMessage(group.ID, ids[2], conversation.MessageKindJoinedByLink)
-	assertUnread(readerID, group.ID, true)
+	assertUnread(readerID, group.ID, groupIncomingID)
 	addMessage(personal.ID, readerID, conversation.MessageKindSent)
-	assertUnread(readerID, personal.ID, false)
+	assertUnread(readerID, personal.ID, 0)
 }
 
 func TestConversationRepositoryListTitles(t *testing.T) {

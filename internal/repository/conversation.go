@@ -215,14 +215,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.kind,
 			   last_message.text,
 			   last_message.created_at,
-			   c.type <> 'personal' AND EXISTS (
-				   SELECT 1
-				   FROM conversations_messages unread
-				   WHERE unread.conversation_id = c.id
-					 AND unread.id > COALESCE(m.last_read_message_id, 0)
-					 AND unread.sender_user_id <> m.user_id
-					 AND unread.kind = 'sent'
-			   ) AS has_unread
+			   first_unread.id
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
 			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
@@ -238,6 +231,17 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				ORDER BY cm.id DESC
 				LIMIT 1
 			) last_message ON true
+			LEFT JOIN LATERAL (
+				SELECT cm.id
+				FROM conversations_messages cm
+				WHERE c.type <> 'personal'
+				  AND cm.conversation_id = c.id
+				  AND cm.id > COALESCE(m.last_read_message_id, 0)
+				  AND cm.sender_user_id <> m.user_id
+				  AND cm.kind = 'sent'
+				ORDER BY cm.id
+				LIMIT 1
+			) first_unread ON true
 		WHERE m.user_id = $1
 		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
 		currentUserID,
@@ -257,10 +261,11 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
 			&messageID, &senderUserID, &messageKind, &messageText, &messageCreatedAt,
-			&c.HasUnread,
+			&c.FirstUnreadMessageID,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
 		}
+		c.HasUnread = c.FirstUnreadMessageID != nil
 
 		if messageID.Valid {
 			c.LastMessage = &conversation.Message{

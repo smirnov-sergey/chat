@@ -767,6 +767,7 @@ export interface paths {
          * Список собственных переписок
          * @description Возвращает все переписки текущего пользователя, определённого по сессии.
          *     Каждый элемент содержит id, type, title, created_at, last_message и has_unread.
+         *     При наличии непрочитанных сообщений также возвращается first_unread_message_id.
          *     title — «Избранное» для personal, текущее имя собеседника для direct
          *     и текущее название группы для group. Владелец и состав группы не включаются.
          *     last_message содержит последнее сообщение в том же формате, что и история,
@@ -1063,6 +1064,12 @@ export interface components {
              * @example true
              */
             has_unread: boolean;
+            /**
+             * Format: int64
+             * @description ID первого непрочитанного входящего сообщения при has_unread=true.
+             * @example 42
+             */
+            first_unread_message_id?: number;
         };
         UserRegistrationRequest: {
             /**

@@ -426,6 +426,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         :conversation-type="selectedConversation.type"
         :current-user-id="currentUserId"
         :current-username="currentUsername"
+        :first-unread-message-id="selectedConversation.first_unread_message_id"
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"

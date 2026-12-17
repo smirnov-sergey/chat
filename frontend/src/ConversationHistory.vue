@@ -35,6 +35,7 @@ const props = defineProps<{
   conversationType: ConversationSummary['type']
   currentUserId: number
   currentUsername: string
+  firstUnreadMessageId?: number
   title: string
   isVisible: boolean
 }>()
@@ -85,6 +86,8 @@ const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
+let latestIdAtOpen = 0
+let initialScrollMessageId: number | undefined
 const isPageVisible = ref(document.visibilityState !== 'hidden')
 const readMarkerFailed = ref(false)
 let confirmedReadId = 0
@@ -115,9 +118,24 @@ function jumpToLatest() {
   }
 }
 
-watch([messagesForDisplay, () => props.isVisible], () => {
+watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible]) => {
   const history = historyBody.value
-  if (history && props.isVisible && followLatest.value && pendingAction.value !== 'loading-older') {
+  if (!history || !visible) {
+    return
+  }
+  if (!wasVisible && initialScrollMessageId === undefined && state.value.status === 'ready') {
+    initialScrollMessageId = props.firstUnreadMessageId
+  }
+  if (initialScrollMessageId !== undefined) {
+    const firstUnread = history.querySelector(`[data-message-id="${initialScrollMessageId}"]`)
+    if (firstUnread) {
+      initialScrollMessageId = undefined
+      history.scrollTop += firstUnread.getBoundingClientRect().top - history.getBoundingClientRect().top - 8
+      updateFollowLatest()
+      return
+    }
+  }
+  if (followLatest.value && pendingAction.value !== 'loading-older') {
     history.scrollTop = history.scrollHeight
   }
 }, { flush: 'post' })
@@ -147,16 +165,33 @@ async function load() {
 
   state.value = { status: 'loading' }
   olderLoadFailed.value = false
+  const firstUnreadId = props.firstUnreadMessageId
+  initialScrollMessageId = undefined
   try {
     const page = await requestPage()
     if (page !== null) {
-      lastHistoryId.value = page.messages[0]?.id ?? 0
-      state.value = {
-        status: 'ready',
-        messages: [...page.messages].reverse(),
-        nextCursor: page.next_cursor,
+      latestIdAtOpen = page.messages[0]?.id ?? 0
+      let messages = [...page.messages].reverse()
+      let olderCursor = page.next_cursor
+      let needsCatchUp = false
+      if (firstUnreadId !== undefined && firstUnreadId <= latestIdAtOpen &&
+        !messages.some((message) => message.id === firstUnreadId)) {
+        const unreadPage = await requestPage({ after_id: firstUnreadId - 1 })
+        if (unreadPage === null) {
+          return
+        }
+        if (unreadPage.messages[0]?.id === firstUnreadId) {
+          messages = unreadPage.messages
+          olderCursor = firstUnreadId
+          needsCatchUp = unreadPage.next_cursor !== null
+        }
       }
-      if (newMessagesRequested) {
+      if (messages.some((message) => message.id === firstUnreadId)) {
+        initialScrollMessageId = firstUnreadId
+      }
+      lastHistoryId.value = messages.at(-1)?.id ?? 0
+      state.value = { status: 'ready', messages, nextCursor: olderCursor }
+      if (newMessagesRequested || needsCatchUp) {
         void loadNewMessages()
       }
     }
@@ -176,7 +211,7 @@ function mergeMessages(messages: ConversationMessage[]) {
   const byId = new Map(history.messages.map((message) => [message.id, message]))
   let pendingNewMessages = newMessages.value
   for (const message of messages) {
-    if (!followLatest.value && message.kind === 'sent' &&
+    if (!followLatest.value && message.id > latestIdAtOpen && message.kind === 'sent' &&
       message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
       pendingNewMessages = {
         firstId: Math.min(pendingNewMessages?.firstId ?? message.id, message.id),

@@ -62,6 +62,12 @@ func TestToConversationListItemResponse(t *testing.T) {
 				ID: 7, Type: tt.kind, Title: tt.title, HasUnread: tt.hasUnread,
 				CreatedAt: time.Date(2026, 11, 24, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800)),
 			}
+			wantFields := 6
+			if tt.hasUnread {
+				firstUnreadID := int64(42)
+				item.FirstUnreadMessageID = &firstUnreadID
+				wantFields++
+			}
 			before := item
 			response := dto.ToConversationListItemResponse(item)
 			data, err := json.Marshal(response)
@@ -76,10 +82,13 @@ func TestToConversationListItemResponse(t *testing.T) {
 			if err := json.Unmarshal(fields["title"], &title); err != nil {
 				t.Fatal(err)
 			}
-			if len(fields) != 6 || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" ||
+			if len(fields) != wantFields || title != tt.title || string(fields["type"]) != `"`+string(tt.kind)+`"` || string(fields["id"]) != "7" ||
 				string(fields["created_at"]) != `"2026-11-24T12:00:00Z"` || string(fields["last_message"]) != "null" ||
 				string(fields["has_unread"]) != strconv.FormatBool(tt.hasUnread) {
 				t.Fatalf("unexpected list item: %s", data)
+			}
+			if tt.hasUnread && string(fields["first_unread_message_id"]) != "42" {
+				t.Fatalf("unexpected first unread message ID: %s", data)
 			}
 			if item != before || response.CreatedAt.Location() != time.UTC {
 				t.Fatal("conversion must use UTC without changing the model")
