@@ -41,6 +41,8 @@ const props = defineProps<{
 const emit = defineEmits<{ 'session-expired': [] }>()
 const historyBody = useTemplateRef('historyBody')
 const state = ref<HistoryState>({ status: 'loading' })
+const newMessages = ref<{ firstId: number; count: number } | null>(null)
+const newMessageCount = computed(() => newMessages.value?.count ?? 0)
 const messagesForDisplay = computed(() => {
   if (state.value.status !== 'ready') {
     return []
@@ -51,13 +53,17 @@ const messagesForDisplay = computed(() => {
     return { message, date, day: localDay(date) }
   })
   const isPersonal = props.conversationType === 'personal'
+  const firstNewId = newMessages.value?.firstId
   let authorShown = false
   return messages.map(({ message, date, day }, index) => {
     const previous = messages[index - 1]
     const next = messages[index + 1]
     const startsDay = previous?.day !== day
-    const continuesSeries = !isPersonal && !startsDay && belongsToSameSeries(message, previous?.message)
-    const hasNextInSeries = !isPersonal && next?.day === day && belongsToSameSeries(message, next.message)
+    const startsNewMessages = message.id === firstNewId
+    const continuesSeries = !isPersonal && !startsDay && !startsNewMessages &&
+      belongsToSameSeries(message, previous?.message)
+    const hasNextInSeries = !isPersonal && next?.day === day && next.message.id !== firstNewId &&
+      belongsToSameSeries(message, next.message)
     if (!continuesSeries) {
       authorShown = false
     }
@@ -65,7 +71,7 @@ const messagesForDisplay = computed(() => {
       ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
       : undefined
     authorShown ||= Boolean(author)
-    return { message, date, day, startsDay, author, continuesSeries, hasNextInSeries }
+    return { message, date, day, startsDay, startsNewMessages, author, continuesSeries, hasNextInSeries }
   })
 })
 const controller = new AbortController()
@@ -86,11 +92,10 @@ let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
 const followLatest = ref(true)
-const newMessageCount = ref(0)
 
 watch(followLatest, (followsLatest) => {
   if (followsLatest) {
-    newMessageCount.value = 0
+    newMessages.value = null
   }
 }, { flush: 'sync' })
 
@@ -169,13 +174,18 @@ function mergeMessages(messages: ConversationMessage[]) {
   }
 
   const byId = new Map(history.messages.map((message) => [message.id, message]))
+  let pendingNewMessages = newMessages.value
   for (const message of messages) {
     if (!followLatest.value && message.kind === 'sent' &&
       message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
-      newMessageCount.value++
+      pendingNewMessages = {
+        firstId: Math.min(pendingNewMessages?.firstId ?? message.id, message.id),
+        count: (pendingNewMessages?.count ?? 0) + 1,
+      }
     }
     byId.set(message.id, message)
   }
+  newMessages.value = pendingNewMessages
   state.value = { ...history, messages: [...byId.values()].sort((a, b) => a.id - b.id) }
 }
 
@@ -409,12 +419,13 @@ onUnmounted(() => {
         </div>
         <ul v-if="state.messages.length" class="message-list">
           <template
-            v-for="{ message, date, day, startsDay, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
+            v-for="{ message, date, day, startsDay, startsNewMessages, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
             :key="message.id"
           >
             <li v-if="startsDay" class="message-day">
               <time :datetime="day">{{ messageDate.format(date) }}</time>
             </li>
+            <li v-if="startsNewMessages" class="new-messages-divider">Новые сообщения</li>
             <li
               class="message"
               :data-message-id="message.id"
@@ -576,6 +587,23 @@ onUnmounted(() => {
   color: var(--color-text-muted);
   font-size: 0.8125rem;
   font-weight: 600;
+}
+
+.new-messages-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--color-accent-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.new-messages-divider::before,
+.new-messages-divider::after {
+  flex: 1;
+  block-size: 1px;
+  background: currentColor;
+  content: '';
 }
 
 .message-bubble {

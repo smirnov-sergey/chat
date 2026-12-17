@@ -223,7 +223,7 @@ test('a stream signal reads past the last history cursor without duplicating a s
   ])
 })
 
-test('counts distinct incoming messages while reading older history and resets at the end', async () => {
+test('marks and counts distinct incoming messages while reading older history', async () => {
   const [incoming, another, latest] = [13, 16, 17].map((id) => ({
     ...savedMessage,
     id,
@@ -251,23 +251,31 @@ test('counts distinct incoming messages while reading older history and resets a
   stream.dispatchEvent(new Event('messages_changed'))
   await flushPromises()
   expect(wrapper.get('.new-message-count').text()).toBe('1')
+  const divider = () => wrapper.get('.new-messages-divider')
+  expect(divider().text()).toBe('Новые сообщения')
+  expect(divider().element.nextElementSibling?.getAttribute('data-message-id')).toBe('13')
   stream.dispatchEvent(new Event('messages_changed'))
   await flushPromises()
   expect(wrapper.get('.new-message-count').text()).toBe('2')
+  expect(wrapper.findAll('.new-messages-divider')).toHaveLength(1)
+  expect(divider().element.nextElementSibling?.getAttribute('data-message-id')).toBe('13')
   expect(history.element.scrollTop).toBe(100)
 
   await wrapper.get('.jump-to-latest').trigger('click')
   expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+  expect(wrapper.find('.new-messages-divider').exists()).toBe(false)
   history.element.scrollTop = 100
   await history.trigger('scroll')
   expect(wrapper.find('.new-message-count').exists()).toBe(false)
   stream.dispatchEvent(new Event('messages_changed'))
   await flushPromises()
   expect(wrapper.get('.new-message-count').text()).toBe('1')
+  expect(divider().element.nextElementSibling?.getAttribute('data-message-id')).toBe('17')
 
   history.element.scrollTop = 600
   await history.trigger('scroll')
   expect(wrapper.find('.jump-to-latest').exists()).toBe(false)
+  expect(wrapper.find('.new-messages-divider').exists()).toBe(false)
 })
 
 test('reads messages missed during a reconnect without waiting for a change event', async () => {
