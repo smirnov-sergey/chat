@@ -148,6 +148,15 @@ test('scrolls long history inside the conversation and keeps the view when loadi
   await expect(conversation.getByRole('textbox', { name: 'Сообщение' })).toBeInViewport()
   const panelHeight = await conversation.evaluate((panel) => panel.getBoundingClientRect().height)
 
+  const jump = conversation.getByRole('button', { name: 'К последним сообщениям' })
+  await expect(jump).toHaveCount(0)
+  await history.evaluate((element) => { element.scrollTop = 0 })
+  await expect(jump).toBeInViewport()
+  await jump.press('Enter')
+  await expect(history.getByText('Сообщение 40', { exact: true })).toBeInViewport()
+  await expect(jump).toHaveCount(0)
+  await expect(history).toBeFocused()
+
   await history.evaluate((element) => { element.scrollTop = 0 })
   const first = history.getByText('Сообщение 11', { exact: true })
   const offset = () => first.evaluate((element) =>

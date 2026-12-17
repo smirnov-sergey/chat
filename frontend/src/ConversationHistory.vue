@@ -85,18 +85,27 @@ let confirmedReadId = 0
 let savingReadMarker = false
 let newMessagesRequested = false
 let checkingSession = false
-let followLatest = true
+const followLatest = ref(true)
 
 function updateFollowLatest() {
   const history = historyBody.value
   if (history && props.isVisible) {
-    followLatest = history.scrollHeight - history.clientHeight - history.scrollTop <= 24
+    followLatest.value = history.scrollHeight - history.clientHeight - history.scrollTop <= 24
+  }
+}
+
+function jumpToLatest() {
+  const history = historyBody.value
+  if (history) {
+    followLatest.value = true
+    history.scrollTop = history.scrollHeight
+    history.focus({ preventScroll: true })
   }
 }
 
 watch([messagesForDisplay, () => props.isVisible], () => {
   const history = historyBody.value
-  if (history && props.isVisible && followLatest && pendingAction.value !== 'loading-older') {
+  if (history && props.isVisible && followLatest.value && pendingAction.value !== 'loading-older') {
     history.scrollTop = history.scrollHeight
   }
 }, { flush: 'post' })
@@ -285,7 +294,7 @@ async function send() {
       return
     }
     if (result.status === 'sent') {
-      followLatest = true
+      followLatest.value = true
       mergeMessages([result.message])
       draft.value = ''
     } else {
@@ -422,6 +431,14 @@ onUnmounted(() => {
     </div>
     <template v-if="state.status === 'ready'">
       <form @submit.prevent="send">
+        <button
+          v-if="!followLatest && state.messages.length"
+          class="button jump-to-latest"
+          type="button"
+          @click="jumpToLatest"
+        >
+          К последним сообщениям
+        </button>
         <label class="field-label" for="message-draft">Сообщение</label>
         <textarea
           id="message-draft"
@@ -619,6 +636,7 @@ onUnmounted(() => {
 }
 
 form {
+  position: relative;
   display: grid;
   flex: none;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -649,6 +667,15 @@ textarea {
 
 form .button {
   justify-self: start;
+}
+
+form .jump-to-latest {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0.75rem;
+  inset-block-end: calc(100% + 0.5rem);
+  max-width: calc(100% - 1.5rem);
+  box-shadow: 0 0.125rem 0.5rem #23332d26;
 }
 
 form .button--primary {
