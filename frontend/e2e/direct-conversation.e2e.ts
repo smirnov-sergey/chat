@@ -578,3 +578,46 @@ test('clears and shrinks the composer after refreshing history and retrying a fa
   await expect(sendError).toHaveCount(0)
   expect(sendAttempts).toBe(2)
 })
+
+test('preserves the draft and allows retrying a failed history refresh after a send error', async ({ page }) => {
+  const { appendIncomingMessage } = await stubLongHistory(page)
+  // Stop SSE reconnects so only the refresh button starts catch-up requests.
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
+
+  let failRefresh = true
+  await page.route((url) => url.pathname === '/api/conversations/1/messages', (route) => {
+    const request = route.request()
+    const isRefresh = request.method() === 'GET' && new URL(request.url()).searchParams.has('after_id')
+    if (request.method() === 'POST' || (isRefresh && failRefresh)) {
+      return route.fulfill({ status: 500 })
+    }
+    return route.fallback()
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+  const refreshError = history.getByRole('alert').filter({ hasText: 'Не удалось загрузить новые сообщения.' })
+  const draft = Array.from({ length: 24 }, (_, index) => `Строка ${index + 1}`).join('\n')
+
+  await composer.fill(draft)
+  await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })).toBeVisible()
+
+  const missed = appendIncomingMessage('Сообщение после повтора обновления')
+  const missedMessage = history.getByText(missed.text, { exact: true })
+  await refresh.click()
+  await expect(refreshError).toBeVisible()
+  await expect(missedMessage).toHaveCount(0)
+  await expect(composer).toHaveValue(draft)
+  await expect(refresh).toBeEnabled()
+
+  failRefresh = false
+  await refresh.click()
+  await expect(missedMessage).toBeVisible()
+  await expect(refreshError).toHaveCount(0)
+  await expect(composer).toHaveValue(draft)
+})
