@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { expect, test, type Response } from '@playwright/test'
+import { expect, test, type Page, type Response } from '@playwright/test'
 import { narrowViewport, registerUser, sendMessage, signIn } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 
@@ -105,8 +105,9 @@ test('delivers direct messages live and reads missed messages after reconnecting
   }
 })
 
-test('scrolls long history inside the conversation and keeps the view when loading older messages', async ({ page }) => {
+async function stubLongHistory(page: Page, firstUnreadId?: number) {
   const createdAt = '2026-12-17T10:00:00Z'
+  const readMarkers: number[] = []
   const messages = Array.from({ length: 40 }, (_, index) => ({
     id: 40 - index,
     conversation_id: 1,
@@ -121,10 +122,23 @@ test('scrolls long history inside the conversation and keeps the view when loadi
     json: { id: 1, username: 'alice', name: 'Алиса', created_at: createdAt },
   }))
   await page.route('**/api/conversations', (route) => route.fulfill({
-    json: [{ id: 1, type: 'direct', title: 'Борис', created_at: createdAt, has_unread: false, last_message: messages[0] }],
+    json: [{
+      id: 1,
+      type: 'direct',
+      title: 'Борис',
+      created_at: createdAt,
+      has_unread: firstUnreadId !== undefined,
+      first_unread_message_id: firstUnreadId,
+      last_message: messages[0],
+    }],
   }))
   await page.route('**/api/conversations/invitations', (route) => route.fulfill({ json: [] }))
-  await page.route('**/api/conversations/1/messages/read-marker', (route) => route.fulfill({ status: 204 }))
+  await page.route('**/api/conversations/1/messages/read-marker', (route) => {
+    const request = route.request()
+    expect(request.method()).toBe('PUT')
+    readMarkers.push(request.postDataJSON().message_id)
+    return route.fulfill({ status: 204 })
+  })
   await page.route(/\/api\/conversations(?:\/1)?\/events$/, (route) => route.fulfill({
     contentType: 'text/event-stream',
     body: ': connected\n\n',
@@ -139,7 +153,11 @@ test('scrolls long history inside the conversation and keeps the view when loadi
           : { messages: messages.slice(0, 30), next_cursor: 11 },
     })
   })
+  return readMarkers
+}
 
+test('scrolls long history inside the conversation and keeps the view when loading older messages', async ({ page }) => {
+  await stubLongHistory(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Борис', exact: true }).click()
   const conversation = page.getByRole('region', { name: 'Борис', exact: true })
@@ -168,4 +186,29 @@ test('scrolls long history inside the conversation and keeps the view when loadi
   await expect(history.getByText('Сообщение 1', { exact: true })).toBeAttached()
   await expect.poll(async () => Math.abs(await offset() - before)).toBeLessThan(2)
   expect(await conversation.evaluate((panel) => panel.getBoundingClientRect().height)).toBe(panelHeight)
+})
+
+test('advances the read marker only as unread messages enter the viewport', async ({ page }) => {
+  const firstUnreadId = 15
+  const readMarkers = await stubLongHistory(page, firstUnreadId)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const latest = history.getByText('Сообщение 40', { exact: true })
+  await expect(history.getByText(`Сообщение ${firstUnreadId}`, { exact: true })).toBeInViewport()
+  await expect(latest).toBeAttached()
+  await expect(latest).not.toBeInViewport()
+  await expect.poll(() => readMarkers.at(-1) ?? 0).toBeGreaterThanOrEqual(firstUnreadId)
+  const initialMarker = readMarkers.at(-1) ?? 0
+  expect(initialMarker).toBeLessThan(40)
+
+  await history.evaluate((element) => { element.scrollTop += element.clientHeight })
+  await expect.poll(() => readMarkers.at(-1) ?? 0).toBeGreaterThan(initialMarker)
+  await expect(latest).not.toBeInViewport()
+  expect(readMarkers.at(-1)).toBeLessThan(40)
+
+  await history.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(latest).toBeInViewport()
+  await expect.poll(() => readMarkers.at(-1)).toBe(40)
 })
