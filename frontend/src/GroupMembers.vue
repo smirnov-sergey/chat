@@ -198,7 +198,7 @@ onUnmounted(() => controller.abort())
   padding: 0.625rem;
   border: 1px solid #e4ebe7;
   border-radius: 0.625rem;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .group-member-name {
@@ -209,7 +209,7 @@ onUnmounted(() => controller.abort())
 }
 
 .group-member-owner {
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
   font-weight: 400;
 }
@@ -225,7 +225,7 @@ onUnmounted(() => controller.abort())
 }
 
 .group-member-confirm-remove {
-  background: #fff0ec;
+  background: var(--color-danger-surface);
 }
 
 .group-member-confirm p {

@@ -209,7 +209,7 @@ async function signOut() {
     radial-gradient(ellipse at 18% 8%, #d2e8dc, transparent 53%),
     radial-gradient(ellipse at 92% 93%, #e9e2d4, transparent 49%),
     #eef3ef;
-  color: #23332d;
+  color: var(--color-text);
 }
 
 .auth-page .app-heading {
@@ -235,7 +235,7 @@ async function signOut() {
   background:
     linear-gradient(#fff, #fff) center 40% / 0.875rem 2px no-repeat,
     linear-gradient(#fff, #fff) 42% 60% / 0.625rem 2px no-repeat,
-    #28664d;
+    var(--color-accent);
   content: '';
 }
 
@@ -243,8 +243,8 @@ async function signOut() {
   margin: 0 0 1rem;
   padding: 0.625rem 0.875rem;
   border-radius: 0.625rem;
-  background: #fff0ec;
-  color: #8c3628;
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
   font-size: 0.8125rem;
 }
 
@@ -262,7 +262,7 @@ async function signOut() {
   border: 1px solid #b6d2c3;
   border-radius: 0.625rem;
   background: #e5f1ea;
-  color: #23513d;
+  color: var(--color-accent-strong);
   font-size: 0.875rem;
 }
 
@@ -337,22 +337,22 @@ async function signOut() {
   margin: 0 0 1rem;
   padding: 0.625rem 0.875rem;
   border-radius: 0.625rem;
-  background: #fff0ec;
-  color: #8c3628;
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
 }
 
 .current-profile {
   margin-block: 0.75rem 1rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .current-profile h2 {
   margin: 0;
   padding: 1rem 1.25rem;
-  border-block-end: 1px solid #d6dfdb;
+  border-block-end: 1px solid var(--color-border);
   font-size: 1.125rem;
 }
 
@@ -374,11 +374,11 @@ async function signOut() {
 }
 
 .profile-field + .profile-field {
-  border-block-start: 1px solid #d6dfdb;
+  border-block-start: 1px solid var(--color-border);
 }
 
 .profile-field dt {
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 

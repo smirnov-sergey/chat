@@ -364,10 +364,10 @@ onUnmounted(() => {
   min-width: 0;
   min-height: min(36rem, 72vh);
   overflow: hidden;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .conversation-heading {
@@ -375,7 +375,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.75rem;
   padding: 1rem 1.25rem;
-  border-block-end: 1px solid #d6dfdb;
+  border-block-end: 1px solid var(--color-border);
 }
 
 .conversation-heading h2 {
@@ -430,9 +430,9 @@ onUnmounted(() => {
   min-width: 0;
   max-width: min(86%, 34rem);
   padding: 0.5rem 0.75rem 0.375rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
-  background: #fff;
+  background: var(--color-surface);
 }
 
 .message-text {
@@ -442,7 +442,7 @@ onUnmounted(() => {
 
 .message time {
   display: block;
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.75rem;
   text-align: end;
 }
@@ -478,7 +478,7 @@ form {
   align-items: end;
   gap: 0.625rem;
   padding: 0.75rem;
-  border-block-start: 1px solid #d6dfdb;
+  border-block-start: 1px solid var(--color-border);
 }
 
 form label {
@@ -503,7 +503,7 @@ textarea {
   min-width: 0;
   min-height: 2.75rem;
   padding: 0.625rem 0.75rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
   background: #fafcfb;
   color: inherit;
@@ -513,30 +513,30 @@ textarea {
 .conversation-history button {
   justify-self: start;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
   cursor: pointer;
 }
 
 form button[type='submit'] {
   min-height: 2.75rem;
-  border-color: #28664d;
-  background: #28664d;
-  color: #fff;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-action);
   font-weight: 600;
 }
 
 .conversation-history button:disabled {
-  border-color: #d6dfdb;
-  background: #e9efeb;
-  color: #51665c;
+  border-color: var(--color-border);
+  background: var(--color-disabled-surface);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
 .conversation-history :is(button, textarea):focus-visible {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -569,7 +569,7 @@ form button[type='submit'] {
     gap: 0.5rem;
     padding: 0.5rem 0.625rem;
     padding-block-end: max(0.5rem, env(safe-area-inset-bottom));
-    background: #fff;
+    background: var(--color-surface);
   }
 
   form label {

@@ -78,7 +78,7 @@ onUnmounted(() => controller.abort())
   gap: 0.5rem;
   padding: 0.75rem;
   border-radius: 0.625rem;
-  background: #fff0ec;
+  background: var(--color-danger-surface);
 }
 
 .group-leave-actions {

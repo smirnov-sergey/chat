@@ -136,16 +136,16 @@ onUnmounted(() => controller.abort())
 <style scoped>
 .notification-panel {
   margin-block: 0.75rem 1rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .notification-panel h2 {
   margin: 0;
   padding: 1rem 1.25rem;
-  border-block-end: 1px solid #d6dfdb;
+  border-block-end: 1px solid var(--color-border);
   font-size: 1.125rem;
 }
 
@@ -169,7 +169,7 @@ onUnmounted(() => controller.abort())
 
 .notification-unread {
   border-color: #b6d2c3;
-  border-inline-start: 0.25rem solid #28664d;
+  border-inline-start: 0.25rem solid var(--color-accent);
   background: #edf5f0;
 }
 
@@ -189,7 +189,7 @@ onUnmounted(() => controller.abort())
   flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem 0.5rem;
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 
@@ -201,17 +201,17 @@ onUnmounted(() => controller.abort())
 
 .notification-unread .notification-state {
   background: #d7ecdf;
-  color: #23513d;
+  color: var(--color-accent-strong);
 }
 
 .notification-panel button {
   max-width: 100%;
   min-height: 2.5rem;
   padding: 0.375rem 0.625rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23513d;
+  background: var(--color-surface);
+  color: var(--color-accent-strong);
   cursor: pointer;
 }
 
@@ -220,20 +220,20 @@ onUnmounted(() => controller.abort())
 }
 
 .notification-panel button:disabled {
-  background: #e9efeb;
-  color: #51665c;
+  background: var(--color-disabled-surface);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
 .notification-panel button:focus-visible {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
 .notification-feedback {
   margin: 0;
   padding: 0.75rem 1.25rem;
-  color: #51665c;
+  color: var(--color-text-muted);
 }
 
 .notification-item [role='alert'] {
@@ -243,7 +243,7 @@ onUnmounted(() => controller.abort())
 }
 
 .notification-panel [role='alert'] {
-  color: #8c3628;
+  color: var(--color-danger);
 }
 
 .notification-more {

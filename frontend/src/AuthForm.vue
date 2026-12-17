@@ -121,9 +121,9 @@ function toggleMode() {
   gap: 1.25rem;
   width: min(100%, 26rem);
   padding: clamp(1.125rem, 4vw, 2rem);
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
+  background: var(--color-surface);
   box-shadow: 0 1rem 2.5rem #23332d12;
 }
 
@@ -159,35 +159,35 @@ input {
   min-width: 0;
   min-height: 2.875rem;
   padding: 0.625rem 0.75rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
   background: #fafcfb;
   color: inherit;
 }
 
 small {
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 
 button {
   min-height: 2.875rem;
   padding: 0.625rem 1rem;
-  border: 1px solid #28664d;
+  border: 1px solid var(--color-accent);
   border-radius: 0.625rem;
-  background: #28664d;
-  color: #fff;
+  background: var(--color-accent);
+  color: var(--color-on-action);
   cursor: pointer;
 }
 
 button[type='submit']:not(:disabled):hover {
-  background: #23513d;
+  background: var(--color-accent-strong);
 }
 
 .auth-switch {
-  border-color: #b9c9c0;
-  background: #fff;
-  color: #23513d;
+  border-color: var(--color-control-border);
+  background: var(--color-surface);
+  color: var(--color-accent-strong);
 }
 
 .auth-switch:not(:disabled):hover {
@@ -195,14 +195,14 @@ button[type='submit']:not(:disabled):hover {
 }
 
 button:disabled {
-  border-color: #d6dfdb;
-  background: #e9efeb;
-  color: #51665c;
+  border-color: var(--color-border);
+  background: var(--color-disabled-surface);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
 :is(input, button):focus-visible {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -210,8 +210,8 @@ button:disabled {
   margin: 0;
   padding: 0.625rem 0.75rem;
   border-radius: 0.625rem;
-  background: #fff0ec;
-  color: #8c3628;
+  background: var(--color-danger-surface);
+  color: var(--color-danger);
   font-size: 0.875rem;
 }
 

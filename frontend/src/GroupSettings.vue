@@ -168,16 +168,16 @@ onUnmounted(() => controller.abort())
 <style scoped>
 .group-settings {
   margin-block-start: 1rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 h2 {
   margin: 0;
   padding: 1rem 1.25rem;
-  border-block-end: 1px solid #d6dfdb;
+  border-block-end: 1px solid var(--color-border);
   font-size: 1.125rem;
 }
 
@@ -221,7 +221,7 @@ h2 {
 
 .group-settings :deep(label),
 .group-settings :deep(small) {
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.875rem;
 }
 
@@ -230,10 +230,10 @@ h2 {
   width: 100%;
   min-width: 0;
   padding: 0.5rem 0.625rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .group-settings :deep(textarea) {
@@ -245,39 +245,39 @@ h2 {
   justify-self: start;
   max-width: 100%;
   padding: 0.5rem 0.625rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23513d;
+  background: var(--color-surface);
+  color: var(--color-accent-strong);
   cursor: pointer;
 }
 
 .group-settings :deep(button[type='submit']) {
-  border-color: #28664d;
-  background: #28664d;
-  color: #fff;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-action);
 }
 
 .group-settings :deep(.group-danger-action),
 .group-settings :deep([role='alert']) {
-  color: #8c3628;
+  color: var(--color-danger);
 }
 
 .group-settings :deep(.group-danger-confirm) {
-  border-color: #8c3628;
-  background: #8c3628;
-  color: #fff;
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-on-action);
 }
 
 .group-settings :deep(button:disabled) {
-  border-color: #d6dfdb;
-  background: #e9efeb;
-  color: #51665c;
+  border-color: var(--color-border);
+  background: var(--color-disabled-surface);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
 .group-settings :deep(:is(button, input, textarea):focus-visible) {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 

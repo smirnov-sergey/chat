@@ -211,7 +211,7 @@ onUnmounted(() => {
   gap: 0.875rem;
   min-width: 0;
   padding: 0.875rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 0.875rem;
   background: #f3f7f5;
 }
@@ -245,7 +245,7 @@ img {
 
 p {
   margin: 0;
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.875rem;
 }
 
@@ -266,9 +266,9 @@ input {
   width: 100%;
   min-width: 0;
   padding: 0.25rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
+  background: var(--color-surface);
   font-size: 0.875rem;
 }
 
@@ -277,7 +277,7 @@ input::file-selector-button {
   border: 0;
   border-radius: 0.375rem;
   background: #e2ebe6;
-  color: #23513d;
+  color: var(--color-accent-strong);
   font: inherit;
   cursor: pointer;
 }
@@ -285,17 +285,17 @@ input::file-selector-button {
 button {
   max-width: 100%;
   padding: 0.5rem 0.75rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
   cursor: pointer;
 }
 
 button[type='submit'] {
-  border-color: #28664d;
-  background: #28664d;
-  color: #fff;
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-on-action);
 }
 
 .photo-delete {
@@ -308,7 +308,7 @@ button[type='submit'] {
 .photo-delete-confirm {
   padding: 0.625rem;
   border-radius: 0.625rem;
-  background: #fff0ec;
+  background: var(--color-danger-surface);
 }
 
 .photo-delete p {
@@ -316,28 +316,28 @@ button[type='submit'] {
 }
 
 .delete-trigger {
-  color: #8c3628;
+  color: var(--color-danger);
 }
 
 .delete-confirm {
-  border-color: #8c3628;
-  background: #8c3628;
-  color: #fff;
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+  color: var(--color-on-action);
 }
 
 button:disabled {
-  border-color: #d6dfdb;
-  background: #e9efeb;
-  color: #51665c;
+  border-color: var(--color-border);
+  background: var(--color-disabled-surface);
+  color: var(--color-text-muted);
   cursor: default;
 }
 
 [role='alert'] {
-  color: #8c3628;
+  color: var(--color-danger);
 }
 
 :is(input, button):focus-visible {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 

@@ -451,10 +451,10 @@ defineExpose({ refresh: load, openAfterRefresh })
 
 .conversation-sidebar {
   padding: 0.875rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .sidebar-title {
@@ -477,10 +477,10 @@ defineExpose({ refresh: load, openAfterRefresh })
 .conversation-sidebar button,
 .conversation-back {
   padding: 0.5rem 0.75rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.625rem;
-  background: #fff;
-  color: #23332d;
+  background: var(--color-surface);
+  color: var(--color-text);
   cursor: pointer;
 }
 
@@ -512,7 +512,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   height: 2.25rem;
   border-radius: 50%;
   background: #e0eee8;
-  color: #28664d;
+  color: var(--color-accent);
   font-weight: 700;
 }
 
@@ -547,7 +547,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 }
 
 .conversation-preview {
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 
@@ -555,7 +555,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   padding: 0.125rem 0.375rem;
   border-radius: 0.75rem;
   background: #e1eee6;
-  color: #23513d;
+  color: var(--color-accent-strong);
   font-size: 0.6875rem;
   font-weight: 600;
 }
@@ -570,7 +570,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   gap: 0.375rem;
   margin-block-start: 0.875rem;
   padding-block-start: 0.75rem;
-  border-block-start: 1px solid #d6dfdb;
+  border-block-start: 1px solid var(--color-border);
 }
 
 .sidebar-actions details {
@@ -580,7 +580,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 
 .sidebar-actions summary {
   padding: 0.625rem 0.75rem;
-  color: #23513d;
+  color: var(--color-accent-strong);
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
@@ -593,7 +593,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 
 .sidebar-invitations :deep(p) {
   margin-block: 0.375rem;
-  color: #51665c;
+  color: var(--color-text-muted);
   font-size: 0.8125rem;
 }
 
@@ -638,9 +638,9 @@ defineExpose({ refresh: load, openAfterRefresh })
   width: 100%;
   min-width: 0;
   padding: 0.5rem;
-  border: 1px solid #b9c9c0;
+  border: 1px solid var(--color-control-border);
   border-radius: 0.5rem;
-  background: #fff;
+  background: var(--color-surface);
   color: inherit;
 }
 
@@ -651,7 +651,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 
 .conversation-sidebar :is(button, summary, input, textarea, h2):focus-visible,
 .conversation-back:focus-visible {
-  outline: 2px solid #28664d;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -661,7 +661,7 @@ defineExpose({ refresh: load, openAfterRefresh })
   place-items: center;
   margin: 0;
   padding-inline: 1rem;
-  border: 1px solid #d6dfdb;
+  border: 1px solid var(--color-border);
   border-radius: 1rem;
   background: #edf2ef;
   color: #38564a;
@@ -705,7 +705,7 @@ defineExpose({ refresh: load, openAfterRefresh })
     width: 0.5rem;
     height: 0.5rem;
     padding: 0;
-    background: #28664d;
+    background: var(--color-accent);
   }
 
   .conversation-unread-label {
@@ -739,7 +739,7 @@ defineExpose({ refresh: load, openAfterRefresh })
     place-items: center;
     border-color: transparent;
     background: #edf2ef;
-    color: #28664d;
+    color: var(--color-accent);
   }
 
   .conversation-back::before {
