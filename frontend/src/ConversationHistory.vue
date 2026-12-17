@@ -382,6 +382,16 @@ async function loadOlder() {
   }
 }
 
+function handleEnter(event: KeyboardEvent) {
+  if (event.isComposing || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+    return
+  }
+  event.preventDefault()
+  if (!event.repeat) {
+    void send()
+  }
+}
+
 async function send() {
   const history = state.value
   if (history.status !== 'ready' || draft.value === '' || pendingAction.value !== null) {
@@ -571,6 +581,7 @@ onUnmounted(() => {
           placeholder="Написать сообщение…"
           rows="1"
           :disabled="pendingAction === 'sending'"
+          @keydown.enter="handleEnter"
           required
         ></textarea>
         <button class="button button--primary" type="submit" :disabled="pendingAction !== null || draft === ''">

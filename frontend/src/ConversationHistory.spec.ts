@@ -401,6 +401,26 @@ test('allows reconnecting a closed stream when the session check is unavailable'
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
 })
 
+test('submits the draft only on an unmodified Enter outside IME composition', async () => {
+  const fetchMock = stubFetch().mockResolvedValueOnce(Response.json(savedMessage, { status: 201 }))
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  await field.setValue(draft)
+
+  for (const options of [{ isComposing: true }, { shiftKey: true }, { repeat: true }]) {
+    await field.trigger('keydown', { key: 'Enter', ...options })
+  }
+  expect(fetchMock).toHaveBeenCalledOnce()
+
+  await field.trigger('keydown', { key: 'Enter' })
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('POST')
+  expect(await request.json()).toEqual({ text: draft })
+  expect(field.element.value).toBe('')
+})
+
 test('shows the saved message and clears the draft after the server confirms the send', async () => {
   let confirmSend: (response: Response) => void = () => {
     throw new Error('Send response is not pending')

@@ -22,7 +22,9 @@ test('delivers direct messages live and reads missed messages after reconnecting
   const suffix = randomBytes(8).toString('hex')
   const aliceUsername = `alice_${suffix}`
   const borisUsername = `boris_${suffix}`
-  const message = 'Привет, Борис!'
+  const greeting = 'Привет, Борис!'
+  const secondLine = 'Пишу с новой строки.'
+  const message = `${greeting}\n${secondLine}`
   const missedMessage = 'Это сообщение отправлено во время разрыва'
   const proxy = await createConversationStreamProxy(baseURL)
   const borisContext = await browser.newContext({ baseURL: proxy.url, viewport: narrowViewport })
@@ -64,7 +66,14 @@ test('delivers direct messages live and reads missed messages after reconnecting
     await expect(borisHistory.getByRole('region', { name: 'История сообщений' })).toHaveCSS('overflow-y', 'auto')
     await expect(borisHistory.getByText('В этой переписке пока нет сообщений.')).toBeVisible()
     const liveRead = boris.waitForResponse(isCatchUp)
-    await sendMessage(aliceHistory, message)
+    const composer = aliceHistory.getByRole('textbox', { name: 'Сообщение' })
+    await composer.fill(greeting)
+    await composer.press('End')
+    await composer.press('Shift+Enter')
+    await expect(composer).toHaveValue(`${greeting}\n`)
+    await composer.pressSequentially(secondLine)
+    await expect(composer).toHaveValue(message)
+    await composer.press('Enter')
     const sentMessage = aliceHistory.getByRole('listitem').filter({ hasText: message })
     const receivedMessage = borisHistory.getByRole('listitem').filter({ hasText: message })
     await expect(sentMessage.getByText(aliceUsername, { exact: true })).toBeVisible()
