@@ -340,4 +340,29 @@ button:disabled {
   outline: 2px solid #28664d;
   outline-offset: 2px;
 }
+
+@media (max-width: 760px) {
+  .profile-photo {
+    padding: 0.75rem;
+  }
+
+  .photo-preview {
+    justify-items: center;
+    text-align: center;
+  }
+
+  .photo-delete {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  button {
+    width: 100%;
+    min-height: 2.75rem;
+  }
+
+  input::file-selector-button {
+    min-height: 2.75rem;
+  }
+}
 </style>

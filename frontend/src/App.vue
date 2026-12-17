@@ -392,9 +392,14 @@ async function signOut() {
     flex-basis: 100%;
   }
 
+  .current-profile h2 {
+    padding: 0.875rem 0.75rem;
+  }
+
   .profile-content {
     grid-template-columns: minmax(0, 1fr);
-    gap: 1rem;
+    gap: 0.75rem;
+    padding: 0.75rem;
   }
 }
 
