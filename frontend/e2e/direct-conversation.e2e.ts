@@ -332,7 +332,7 @@ test('advances the read marker only as unread messages enter the viewport', asyn
   await expect.poll(() => readMarkers.at(-1)).toBe(40)
 })
 
-test('keeps new incoming messages unread while older history is visible', async ({ page }) => {
+async function receiveMessageWhileViewingOlderHistory(page: Page) {
   const { readMarkers, appendIncomingMessage } = await stubLongHistory(page)
   await page.route('**/api/conversations/1/events', (route) => route.fulfill({
     contentType: 'text/event-stream',
@@ -354,10 +354,32 @@ test('keeps new incoming messages unread while older history is visible', async 
   await expect(message).toBeAttached()
   await expect(message).not.toBeInViewport()
   await expect(jump).toHaveAccessibleName('К последним сообщениям. Новых сообщений — 1')
+  return { history, jump, message, incoming, readMarkers, previousScrollTop }
+}
+
+test('keeps new incoming messages unread while older history is visible', async ({ page }) => {
+  const { history, message, incoming, readMarkers, previousScrollTop } = await receiveMessageWhileViewingOlderHistory(page)
   expect(await history.evaluate((element) => element.scrollTop)).toBe(previousScrollTop)
   expect(readMarkers.at(-1)).toBe(40)
 
   await history.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(message).toBeInViewport()
   await expect.poll(() => readMarkers.at(-1)).toBe(incoming.id)
+})
+
+test('jumping to the latest messages clears the new-message count and divider', async ({ page }) => {
+  const { history, jump, message, incoming, readMarkers } = await receiveMessageWhileViewingOlderHistory(page)
+  const divider = history.getByText('Новые сообщения', { exact: true })
+  await expect(divider).toBeAttached()
+
+  await jump.click()
+
+  await expect(message).toBeInViewport()
+  await expect(jump).toHaveCount(0)
+  await expect(divider).toHaveCount(0)
+  await expect.poll(() => readMarkers.at(-1)).toBe(incoming.id)
+
+  await history.evaluate((element) => { element.scrollTop = 0 })
+  await expect(jump).toHaveAccessibleName('К последним сообщениям')
+  await expect(divider).toHaveCount(0)
 })
