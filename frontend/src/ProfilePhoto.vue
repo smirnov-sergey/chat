@@ -172,6 +172,7 @@ onUnmounted(() => {
       <input
         id="profile-photo-file"
         ref="photoInput"
+        class="field"
         type="file"
         accept="image/jpeg,image/png"
         :disabled="pendingAction !== null || isConfirmingDelete"
@@ -264,14 +265,8 @@ label {
   font-weight: 600;
 }
 
-input {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
+input[type='file'] {
   padding: 0.25rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
   font-size: 0.875rem;
 }
 
@@ -308,11 +303,6 @@ input::file-selector-button {
 
 [role='alert'] {
   color: var(--color-danger);
-}
-
-input:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {
