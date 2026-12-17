@@ -336,6 +336,7 @@ onUnmounted(() => {
         <textarea
           id="message-draft"
           v-model="draft"
+          class="field"
           placeholder="Написать сообщение…"
           rows="1"
           :disabled="pendingAction === 'sending'"
@@ -500,15 +501,6 @@ form p {
 }
 
 textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 2.75rem;
-  padding: 0.625rem 0.75rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: #fafcfb;
-  color: inherit;
   resize: vertical;
 }
 
@@ -520,11 +512,6 @@ form .button--primary {
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
   font-weight: 600;
-}
-
-textarea:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
 }
 
 @media (max-width: 760px) {
