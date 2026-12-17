@@ -25,30 +25,27 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<HistoryState>({ status: 'loading' })
-const messageAuthors = computed(() => {
-  const authors = new Map<number, string>()
-  if (state.value.status !== 'ready' || props.conversationType === 'personal') {
-    return authors
+const messagesForDisplay = computed(() => {
+  if (state.value.status !== 'ready') {
+    return []
   }
 
-  let labeledSenderId: number | undefined
-  for (const message of state.value.messages) {
-    if (message.kind !== 'sent') {
-      labeledSenderId = undefined
-      continue
+  const { messages } = state.value
+  const isPersonal = props.conversationType === 'personal'
+  let authorShown = false
+  return messages.map((message, index) => {
+    const previous = messages[index - 1]
+    const continuesSeries = !isPersonal && message.kind === 'sent' &&
+      previous?.kind === 'sent' && previous.sender_user_id === message.sender_user_id
+    if (!continuesSeries) {
+      authorShown = false
     }
-    if (message.sender_user_id === labeledSenderId) {
-      continue
-    }
-
-    const author = message.sender_username ||
-      (message.sender_user_id === props.currentUserId ? props.currentUsername : '')
-    labeledSenderId = author ? message.sender_user_id : undefined
-    if (author) {
-      authors.set(message.id, author)
-    }
-  }
-  return authors
+    const author = !isPersonal && message.kind === 'sent' && !authorShown
+      ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
+      : undefined
+    authorShown ||= Boolean(author)
+    return { message, author, continuesSeries }
+  })
 })
 const controller = new AbortController()
 const draft = ref('')
@@ -339,17 +336,18 @@ onUnmounted(() => {
         </div>
         <ul v-if="state.messages.length" class="message-list">
           <li
-            v-for="message in state.messages"
+            v-for="{ message, author, continuesSeries } in messagesForDisplay"
             :key="message.id"
             class="message"
             :class="{
               'message-outgoing': message.kind === 'sent' && message.sender_user_id === currentUserId,
               'message-system': message.kind !== 'sent',
+              'message-continuation': continuesSeries,
             }"
           >
             <div class="message-bubble">
-              <p v-if="messageAuthors.has(message.id)" class="message-author">
-                {{ messageAuthors.get(message.id) }}
+              <p v-if="author" class="message-author">
+                {{ author }}
               </p>
               <p class="message-text">{{ message.text }}</p>
               <time v-if="message.kind === 'sent'" :datetime="message.created_at">
@@ -448,7 +446,6 @@ onUnmounted(() => {
 
 .message-list {
   display: grid;
-  gap: 0.625rem;
   align-self: stretch;
   margin: auto 0 0;
   padding: 0;
@@ -458,6 +455,14 @@ onUnmounted(() => {
 .message {
   display: flex;
   min-width: 0;
+}
+
+.message + .message {
+  margin-block-start: 0.625rem;
+}
+
+.message + .message-continuation {
+  margin-block-start: 0.25rem;
 }
 
 .message-bubble {

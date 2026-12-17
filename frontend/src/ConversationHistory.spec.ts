@@ -90,7 +90,7 @@ test('shows author usernames for group messages when identity is available', asy
   expect(sent.get('.message-author').text()).toBe(currentUser.username)
 })
 
-test.each(['direct', 'group'] as const)('shows each consecutive author once in %s history', async (type) => {
+test.each(['direct', 'group'] as const)('shows each consecutive author once and marks the series in %s history', async (type) => {
   const incoming = { ...savedMessage, sender_user_id: 2, sender_username: 'boris' }
   stubFetch([
     { ...incoming, id: 17 },
@@ -103,11 +103,15 @@ test.each(['direct', 'group'] as const)('shows each consecutive author once in %
   ])
   const wrapper = await openHistory(true, type)
 
-  const authors = wrapper.findAll('.message').map((message) =>
+  const messages = wrapper.findAll('.message')
+  const authors = messages.map((message) =>
     message.element.querySelector('.message-author')?.textContent?.trim(),
   )
   expect(authors).toEqual([
     'boris', undefined, undefined, currentUser.username, 'boris', undefined, 'boris',
+  ])
+  expect(messages.map((message) => message.classes('message-continuation'))).toEqual([
+    false, true, true, false, false, false, false,
   ])
 })
 
@@ -126,6 +130,8 @@ test('joins author runs at the boundary when older messages are loaded', async (
   const [older, newer] = wrapper.findAll('.message')
   expect(older.get('.message-author').text()).toBe('boris')
   expect(newer.find('.message-author').exists()).toBe(false)
+  expect(older.classes()).not.toContain('message-continuation')
+  expect(newer.classes()).toContain('message-continuation')
 })
 
 test('catches up from the initial history on stream open and follows the next cursor', async () => {
