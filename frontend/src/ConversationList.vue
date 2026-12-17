@@ -290,17 +290,17 @@ defineExpose({ refresh: load, openAfterRefresh })
       <h2 id="conversations-title" ref="sidebarHeading" class="sidebar-title" tabindex="-1">Переписки</h2>
       <div v-if="streamStopped">
         <p role="status">Поток обновлений списка закрыт.</p>
-        <button type="button" @click="connectToListEvents">Подключить обновления списка</button>
+        <button class="button" type="button" @click="connectToListEvents">Подключить обновления списка</button>
       </div>
       <p v-if="state.status === 'loading'" role="status">Загружаем переписки…</p>
       <div v-else-if="state.status === 'error'">
         <p role="alert">Не удалось загрузить переписки.</p>
-        <button type="button" @click="load">Повторить</button>
+        <button class="button" type="button" @click="load">Повторить</button>
       </div>
       <template v-else-if="state.status === 'ready'">
         <div v-if="refreshFailed">
           <p role="alert">Не удалось обновить переписки.</p>
-          <button type="button" @click="load">Повторить</button>
+          <button class="button" type="button" @click="load">Повторить</button>
         </div>
         <ul v-if="state.conversations.length" class="conversation-list">
           <li v-for="conversation in state.conversations" :key="conversation.id">
@@ -337,7 +337,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         <p v-else role="status">У вас пока нет переписок.</p>
         <template v-if="!state.conversations.some((conversation) => conversation.type === 'personal')">
           <button
-            class="favorites-action"
+            class="button favorites-action"
             type="button"
             :disabled="pendingAction !== null"
             @click="openNewConversation('favorites')"
@@ -361,7 +361,11 @@ defineExpose({ refresh: load, openAfterRefresh })
               :disabled="pendingAction === 'direct'"
               required
             />
-            <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+            <button
+              class="button button--primary"
+              type="submit"
+              :disabled="pendingAction !== null || state.status !== 'ready'"
+            >
               {{ pendingAction === 'direct' ? 'Открываем диалог…' : 'Начать диалог' }}
             </button>
             <p v-if="dialogFeedback" :role="dialogFeedback.role">{{ dialogFeedback.message }}</p>
@@ -381,12 +385,17 @@ defineExpose({ refresh: load, openAfterRefresh })
               required
             ></textarea>
             <small id="group-invitees-hint">От 1 до 49 имён через запятую или по одному на строку.</small>
-            <button type="submit" :disabled="pendingAction !== null || state.status !== 'ready'">
+            <button
+              class="button button--primary"
+              type="submit"
+              :disabled="pendingAction !== null || state.status !== 'ready'"
+            >
               {{ pendingAction === 'group' ? 'Создаём группу…' : 'Создать группу' }}
             </button>
             <p v-if="groupError" role="alert">{{ groupErrors[groupError] }}</p>
             <button
               v-if="groupError === 'unconfirmed' && state.status === 'ready'"
+              class="button"
               type="button"
               :disabled="pendingAction !== null"
               @click="load"
@@ -474,15 +483,6 @@ defineExpose({ refresh: load, openAfterRefresh })
   list-style: none;
 }
 
-.conversation-sidebar button {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-  cursor: pointer;
-}
-
 .conversation-list button {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -491,8 +491,12 @@ defineExpose({ refresh: load, openAfterRefresh })
   width: 100%;
   min-height: 3.375rem;
   padding: 0.375rem 0.5rem;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 0.625rem;
+  background: var(--color-surface);
+  color: var(--color-text);
   text-align: start;
+  cursor: pointer;
 }
 
 .conversation-list button:not(:disabled):hover {
@@ -643,12 +647,13 @@ defineExpose({ refresh: load, openAfterRefresh })
   color: inherit;
 }
 
-.conversation-sidebar button:disabled {
+.conversation-list button:disabled {
   opacity: 0.65;
   cursor: default;
 }
 
-.conversation-sidebar :is(button, summary, input, textarea, h2):focus-visible {
+.conversation-list button:focus-visible,
+.conversation-sidebar :is(summary, input, textarea, h2):focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -685,8 +690,9 @@ defineExpose({ refresh: load, openAfterRefresh })
   }
 
   .conversation-list button {
+    box-sizing: border-box;
     grid-template-columns: auto minmax(0, 1fr) 0.625rem;
-    min-height: 3.75rem;
+    min-height: 2.75rem;
     gap: 0.75rem;
   }
 
@@ -714,7 +720,6 @@ defineExpose({ refresh: load, openAfterRefresh })
     clip-path: inset(50%);
   }
 
-  .conversation-sidebar button,
   .sidebar-actions summary,
   .sidebar-invitations :deep(button) {
     box-sizing: border-box;

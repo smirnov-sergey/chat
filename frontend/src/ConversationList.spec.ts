@@ -645,7 +645,9 @@ test('allows retrying a failed history request and shows an empty conversation',
 
   const history = wrapper.getComponent(ConversationHistory)
   expect(history.get('[role="alert"]').text()).toBe('Не удалось загрузить сообщения.')
-  await history.get('button').trigger('click')
+  const retry = history.findAll('button').find((button) => button.text() === 'Повторить')
+  expect(retry).toBeDefined()
+  await retry?.trigger('click')
   await flushPromises()
 
   expect(history.get('[role="status"]').text()).toBe('В этой переписке пока нет сообщений.')
