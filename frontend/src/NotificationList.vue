@@ -106,6 +106,7 @@ onUnmounted(() => controller.abort())
           </div>
           <button
             v-if="!isRead(notification)"
+            class="button"
             type="button"
             :disabled="readMarks.get(notification.id) === 'saving'"
             @click="markRead(notification)"
@@ -123,7 +124,7 @@ onUnmounted(() => controller.abort())
     <p v-if="loadFailed" class="notification-feedback" role="alert">Не удалось загрузить уведомления.</p>
     <button
       v-if="loadFailed || page?.next_cursor"
-      class="notification-more"
+      class="button notification-more"
       type="button"
       :disabled="isLoading"
       @click="load"
@@ -204,32 +205,6 @@ onUnmounted(() => controller.abort())
   color: var(--color-accent-strong);
 }
 
-.notification-panel button {
-  max-width: 100%;
-  min-height: 2.5rem;
-  padding: 0.375rem 0.625rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-accent-strong);
-  cursor: pointer;
-}
-
-.notification-panel button:not(:disabled):hover {
-  background: #e2ebe6;
-}
-
-.notification-panel button:disabled {
-  background: var(--color-disabled-surface);
-  color: var(--color-text-muted);
-  cursor: default;
-}
-
-.notification-panel button:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-
 .notification-feedback {
   margin: 0;
   padding: 0.75rem 1.25rem;
@@ -263,10 +238,6 @@ onUnmounted(() => controller.abort())
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 0.75rem;
-  }
-
-  .notification-panel button {
-    min-height: 2.75rem;
   }
 
   .notification-more {

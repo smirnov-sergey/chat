@@ -104,11 +104,11 @@ function toggleMode() {
         <small v-if="mode === 'register'" id="password-hint">От 15 до 128 символов.</small>
       </div>
       <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
-      <button type="submit" :disabled="isSubmitting">
+      <button class="button button--primary" type="submit" :disabled="isSubmitting">
         {{ isSubmitting ? text.pending : text.submit }}
       </button>
     </form>
-    <button class="auth-switch" type="button" :disabled="isSubmitting" @click="toggleMode">
+    <button class="button" type="button" :disabled="isSubmitting" @click="toggleMode">
       {{ text.switchMode }}
     </button>
   </section>
@@ -170,38 +170,12 @@ small {
   font-size: 0.8125rem;
 }
 
-button {
+.button {
   min-height: 2.875rem;
   padding: 0.625rem 1rem;
-  border: 1px solid var(--color-accent);
-  border-radius: 0.625rem;
-  background: var(--color-accent);
-  color: var(--color-on-action);
-  cursor: pointer;
 }
 
-button[type='submit']:not(:disabled):hover {
-  background: var(--color-accent-strong);
-}
-
-.auth-switch {
-  border-color: var(--color-control-border);
-  background: var(--color-surface);
-  color: var(--color-accent-strong);
-}
-
-.auth-switch:not(:disabled):hover {
-  background: #edf2ef;
-}
-
-button:disabled {
-  border-color: var(--color-border);
-  background: var(--color-disabled-surface);
-  color: var(--color-text-muted);
-  cursor: default;
-}
-
-:is(input, button):focus-visible {
+input:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
