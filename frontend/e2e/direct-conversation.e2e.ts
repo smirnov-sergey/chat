@@ -176,7 +176,7 @@ test('clears the unread badge after the last message enters view', async ({ page
 
 test('reopens the conversation at the first unread message after a partial read', async ({ page }) => {
   const firstUnreadId = 15
-  const readMarkers = await stubLongHistory(page, firstUnreadId)
+  const { readMarkers } = await stubLongHistory(page, firstUnreadId)
   await page.route('**/api/conversations/events', (route) => route.fulfill({
     contentType: 'text/event-stream',
     body: 'retry: 100\nevent: conversations_changed\ndata: {}\n\n',
@@ -257,15 +257,22 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
   }))
   await page.route((url) => url.pathname === '/api/conversations/1/messages', (route) => {
     const query = new URL(route.request().url()).searchParams
+    const afterId = query.get('after_id')
     return route.fulfill({
-      json: query.has('after_id')
-        ? { messages: [], next_cursor: null }
+      json: afterId !== null
+        ? { messages: messages.filter((message) => message.id > Number(afterId)).reverse(), next_cursor: null }
         : query.has('before_id')
           ? { messages: messages.slice(30), next_cursor: null }
           : { messages: messages.slice(0, 30), next_cursor: 11 },
     })
   })
-  return readMarkers
+  function appendIncomingMessage(text: string) {
+    const message = { ...messages[0], id: messages[0].id + 1, text }
+    messages.unshift(message)
+    return message
+  }
+
+  return { readMarkers, appendIncomingMessage }
 }
 
 test('scrolls long history inside the conversation and keeps the view when loading older messages', async ({ page }) => {
@@ -302,7 +309,7 @@ test('scrolls long history inside the conversation and keeps the view when loadi
 
 test('advances the read marker only as unread messages enter the viewport', async ({ page }) => {
   const firstUnreadId = 15
-  const readMarkers = await stubLongHistory(page, firstUnreadId)
+  const { readMarkers } = await stubLongHistory(page, firstUnreadId)
   await page.goto('/')
   await page.getByRole('button', { name: 'Борис', exact: true }).click()
 
@@ -323,4 +330,34 @@ test('advances the read marker only as unread messages enter the viewport', asyn
   await history.evaluate((element) => { element.scrollTop = element.scrollHeight })
   await expect(latest).toBeInViewport()
   await expect.poll(() => readMarkers.at(-1)).toBe(40)
+})
+
+test('keeps new incoming messages unread while older history is visible', async ({ page }) => {
+  const { readMarkers, appendIncomingMessage } = await stubLongHistory(page)
+  await page.route('**/api/conversations/1/events', (route) => route.fulfill({
+    contentType: 'text/event-stream',
+    body: 'retry: 100\nevent: messages_changed\ndata: {}\n\n',
+  }))
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  await expect.poll(() => readMarkers.at(-1)).toBe(40)
+
+  await history.evaluate((element) => { element.scrollTop = 0 })
+  const jump = page.getByRole('button', { name: /^К последним сообщениям/ })
+  await expect(jump).toBeInViewport()
+  const previousScrollTop = await history.evaluate((element) => element.scrollTop)
+
+  const incoming = appendIncomingMessage('Новое сообщение во время чтения истории')
+  const message = history.getByText(incoming.text, { exact: true })
+  await expect(message).toBeAttached()
+  await expect(message).not.toBeInViewport()
+  await expect(jump).toHaveAccessibleName('К последним сообщениям. Новых сообщений — 1')
+  expect(await history.evaluate((element) => element.scrollTop)).toBe(previousScrollTop)
+  expect(readMarkers.at(-1)).toBe(40)
+
+  await history.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(message).toBeInViewport()
+  await expect.poll(() => readMarkers.at(-1)).toBe(incoming.id)
 })
