@@ -319,7 +319,13 @@ defineExpose({ refresh: load, openAfterRefresh })
                 aria-hidden="true"
               ></span>
               <span class="conversation-summary">
-                <span :id="`conversation-title-${conversation.id}`" class="conversation-title">{{ conversation.title }}</span>
+                <span
+                  :id="`conversation-title-${conversation.id}`"
+                  class="conversation-title"
+                  :class="{ 'conversation-title-unread': conversation.has_unread }"
+                >
+                  {{ conversation.title }}
+                </span>
                 <span v-if="conversation.last_message" class="conversation-preview">
                   {{ conversation.last_message.text }}
                 </span>
@@ -539,6 +545,7 @@ defineExpose({ refresh: load, openAfterRefresh })
 
 .conversation-summary {
   display: grid;
+  gap: 0.125rem;
   min-width: 0;
 }
 
@@ -550,19 +557,25 @@ defineExpose({ refresh: load, openAfterRefresh })
 }
 
 .conversation-title {
-  font-weight: 600;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.conversation-title-unread {
+  color: var(--color-accent-strong);
 }
 
 .conversation-preview {
   color: var(--color-text-muted);
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
+  line-height: 1.3;
 }
 
 .conversation-unread {
   padding: 0.125rem 0.375rem;
   border-radius: 0.75rem;
-  background: #e1eee6;
-  color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+  color: var(--color-on-action);
   font-size: 0.6875rem;
   font-weight: 600;
 }
@@ -693,10 +706,9 @@ defineExpose({ refresh: load, openAfterRefresh })
 
   .conversation-unread {
     justify-self: center;
-    width: 0.5rem;
-    height: 0.5rem;
+    width: 0.625rem;
+    height: 0.625rem;
     padding: 0;
-    background: var(--color-accent);
   }
 
   .conversation-unread-label {
