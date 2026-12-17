@@ -41,6 +41,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const historyBody = useTemplateRef('historyBody')
+const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
 const openedUnreadMessageId = ref<number>()
 const newMessages = ref<{ firstId: number; count: number } | null>(null)
@@ -124,6 +125,28 @@ function jumpToLatest() {
     history.focus({ preventScroll: true })
   }
 }
+
+function resizeComposer() {
+  const field = composer.value
+  if (!field || !props.isVisible) {
+    return
+  }
+
+  const previousHeight = field.offsetHeight
+  field.style.height = 'auto'
+  if (field.value !== '') {
+    const borderHeight = field.offsetHeight - field.clientHeight
+    field.style.height = `${field.scrollHeight + borderHeight}px`
+  }
+
+  const history = historyBody.value
+  if (history && followLatest.value && initialScrollMessageId === undefined && field.offsetHeight !== previousHeight) {
+    history.scrollTop = history.scrollHeight
+  }
+  scheduleVisibleReadMarker()
+}
+
+watch([composer, draft, () => props.isVisible], resizeComposer, { flush: 'post' })
 
 watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible]) => {
   const history = historyBody.value
@@ -465,6 +488,7 @@ onMounted(() => {
   document.addEventListener('visibilitychange', updatePageVisibility)
   window.addEventListener('scroll', scheduleVisibleReadMarker, { passive: true })
   window.addEventListener('resize', scheduleVisibleReadMarker)
+  window.addEventListener('resize', resizeComposer)
   connectToEvents()
   void load()
 })
@@ -472,6 +496,7 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', updatePageVisibility)
   window.removeEventListener('scroll', scheduleVisibleReadMarker)
   window.removeEventListener('resize', scheduleVisibleReadMarker)
+  window.removeEventListener('resize', resizeComposer)
   if (readFrame !== undefined) {
     window.cancelAnimationFrame(readFrame)
   }
@@ -576,6 +601,7 @@ onUnmounted(() => {
         <label class="field-label" for="message-draft">Сообщение</label>
         <textarea
           id="message-draft"
+          ref="composer"
           v-model="draft"
           class="field"
           placeholder="Написать сообщение…"
@@ -814,7 +840,8 @@ form p {
 
 textarea {
   max-block-size: min(10rem, 25dvh);
-  resize: vertical;
+  overflow-y: auto;
+  resize: none;
 }
 
 form .button {
