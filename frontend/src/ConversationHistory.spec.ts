@@ -242,6 +242,26 @@ test('loads the first unread message outside the latest page and catches up with
   ])
   expect(wrapper.get('.history-body button').text()).toBe('Загрузить более ранние сообщения')
   expect(wrapper.find('.new-message-count').exists()).toBe(false)
+  expect(wrapper.get('.unread-messages-divider').element.nextElementSibling?.getAttribute('data-message-id')).toBe('12')
+})
+
+test('preserves the unread boundary while the open conversation is marked as read', async () => {
+  const incoming = { ...savedMessage, sender_user_id: 2, sender_username: 'boris' }
+  stubFetch([{ ...incoming, id: 13 }, incoming])
+  const wrapper = mount(ConversationHistory, {
+    props: { ...historyProps, conversationType: 'direct', isVisible: true, firstUnreadMessageId: 13 },
+  })
+  await flushPromises()
+  await wrapper.setProps({ firstUnreadMessageId: undefined })
+
+  const divider = wrapper.get('.unread-messages-divider')
+  expect(divider.text()).toBe('Непрочитанные сообщения')
+  expect(divider.element.nextElementSibling?.getAttribute('data-message-id')).toBe('13')
+  expect(wrapper.findAll('.message-author').map((author) => author.text())).toEqual(['boris', 'boris'])
+
+  await wrapper.setProps({ isVisible: false })
+  await wrapper.setProps({ isVisible: true })
+  expect(wrapper.find('.unread-messages-divider').exists()).toBe(false)
 })
 
 test('marks and counts distinct incoming messages while reading older history', async () => {

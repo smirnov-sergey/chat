@@ -42,6 +42,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'session-expired': [] }>()
 const historyBody = useTemplateRef('historyBody')
 const state = ref<HistoryState>({ status: 'loading' })
+const openedUnreadMessageId = ref<number>()
 const newMessages = ref<{ firstId: number; count: number } | null>(null)
 const newMessageCount = computed(() => newMessages.value?.count ?? 0)
 const messagesForDisplay = computed(() => {
@@ -55,15 +56,18 @@ const messagesForDisplay = computed(() => {
   })
   const isPersonal = props.conversationType === 'personal'
   const firstNewId = newMessages.value?.firstId
+  const firstUnreadId = openedUnreadMessageId.value
   let authorShown = false
   return messages.map(({ message, date, day }, index) => {
     const previous = messages[index - 1]
     const next = messages[index + 1]
     const startsDay = previous?.day !== day
     const startsNewMessages = message.id === firstNewId
-    const continuesSeries = !isPersonal && !startsDay && !startsNewMessages &&
+    const startsUnreadMessages = message.id === firstUnreadId
+    const continuesSeries = !isPersonal && !startsDay && !startsNewMessages && !startsUnreadMessages &&
       belongsToSameSeries(message, previous?.message)
-    const hasNextInSeries = !isPersonal && next?.day === day && next.message.id !== firstNewId &&
+    const hasNextInSeries = !isPersonal && next?.day === day &&
+      next.message.id !== firstNewId && next.message.id !== firstUnreadId &&
       belongsToSameSeries(message, next.message)
     if (!continuesSeries) {
       authorShown = false
@@ -72,7 +76,7 @@ const messagesForDisplay = computed(() => {
       ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
       : undefined
     authorShown ||= Boolean(author)
-    return { message, date, day, startsDay, startsNewMessages, author, continuesSeries, hasNextInSeries }
+    return { message, date, day, startsDay, startsNewMessages, startsUnreadMessages, author, continuesSeries, hasNextInSeries }
   })
 })
 const controller = new AbortController()
@@ -125,9 +129,10 @@ watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible])
   }
   if (!wasVisible && initialScrollMessageId === undefined && state.value.status === 'ready') {
     initialScrollMessageId = props.firstUnreadMessageId
+    openedUnreadMessageId.value = initialScrollMessageId
   }
   if (initialScrollMessageId !== undefined) {
-    const firstUnread = history.querySelector(`[data-message-id="${initialScrollMessageId}"]`)
+    const firstUnread = history.querySelector(`[data-unread-message-id="${initialScrollMessageId}"]`)
     if (firstUnread) {
       initialScrollMessageId = undefined
       history.scrollTop += firstUnread.getBoundingClientRect().top - history.getBoundingClientRect().top - 8
@@ -167,6 +172,7 @@ async function load() {
   olderLoadFailed.value = false
   const firstUnreadId = props.firstUnreadMessageId
   initialScrollMessageId = undefined
+  openedUnreadMessageId.value = undefined
   try {
     const page = await requestPage()
     if (page !== null) {
@@ -188,6 +194,7 @@ async function load() {
       }
       if (messages.some((message) => message.id === firstUnreadId)) {
         initialScrollMessageId = firstUnreadId
+        openedUnreadMessageId.value = firstUnreadId
       }
       lastHistoryId.value = messages.at(-1)?.id ?? 0
       state.value = { status: 'ready', messages, nextCursor: olderCursor }
@@ -454,13 +461,20 @@ onUnmounted(() => {
         </div>
         <ul v-if="state.messages.length" class="message-list">
           <template
-            v-for="{ message, date, day, startsDay, startsNewMessages, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
+            v-for="{ message, date, day, startsDay, startsNewMessages, startsUnreadMessages, author, continuesSeries, hasNextInSeries } in messagesForDisplay"
             :key="message.id"
           >
             <li v-if="startsDay" class="message-day">
               <time :datetime="day">{{ messageDate.format(date) }}</time>
             </li>
-            <li v-if="startsNewMessages" class="new-messages-divider">Новые сообщения</li>
+            <li
+              v-if="startsUnreadMessages"
+              class="message-divider unread-messages-divider"
+              :data-unread-message-id="message.id"
+            >
+              Непрочитанные сообщения
+            </li>
+            <li v-else-if="startsNewMessages" class="message-divider new-messages-divider">Новые сообщения</li>
             <li
               class="message"
               :data-message-id="message.id"
@@ -624,7 +638,7 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-.new-messages-divider {
+.message-divider {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -633,8 +647,8 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-.new-messages-divider::before,
-.new-messages-divider::after {
+.message-divider::before,
+.message-divider::after {
   flex: 1;
   block-size: 1px;
   background: currentColor;
