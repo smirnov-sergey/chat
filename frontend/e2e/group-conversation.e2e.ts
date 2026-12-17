@@ -57,6 +57,18 @@ test('group members exchange messages after the invitation is accepted', async (
       .getByRole('button', { name: groupName, exact: true })
       .click()
     await expect(ownerHistory.getByText(inviteeMessage, { exact: true })).toBeVisible()
+
+    await owner.setViewportSize({ width: 320, height: narrowViewport.height })
+    const settings = owner.getByRole('region', { name: 'Настройки группы' })
+    await settings.getByRole('button', { name: 'Показать участников', exact: true }).click()
+    await settings.getByRole('button', { name: `Исключить ${inviteeUsername}`, exact: true }).click()
+    const confirmRemoval = settings.getByRole('button', { name: 'Подтвердить исключение', exact: true })
+    await expect(confirmRemoval).toHaveCSS('min-height', '44px')
+    await expect
+      .poll(() => owner.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(320)
+    await settings.getByRole('button', { name: 'Отмена', exact: true }).click()
+    await expect(confirmRemoval).toHaveCount(0)
   } finally {
     await inviteeContext.close()
   }

@@ -86,4 +86,14 @@ onUnmounted(() => controller.abort())
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+@media (max-width: 760px) {
+  .group-leave-actions {
+    display: grid;
+  }
+
+  .group-leave button {
+    width: 100%;
+  }
+}
 </style>

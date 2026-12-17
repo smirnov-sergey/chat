@@ -127,4 +127,15 @@ onUnmounted(() => controller.abort())
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+@media (max-width: 760px) {
+  .group-invite-link-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .group-invite-link-actions button {
+    width: 100%;
+  }
+}
 </style>

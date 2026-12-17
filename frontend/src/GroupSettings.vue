@@ -280,4 +280,28 @@ h2 {
   outline: 2px solid #28664d;
   outline-offset: 2px;
 }
+
+@media (max-width: 760px) {
+  h2 {
+    padding: 0.75rem 0.875rem;
+  }
+
+  .group-settings-body,
+  .group-settings-card {
+    padding: 0.625rem;
+  }
+
+  .group-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .group-settings :deep(:is(button, input)) {
+    box-sizing: border-box;
+    min-height: 2.75rem;
+  }
+
+  .group-settings :deep(form button[type='submit']) {
+    width: 100%;
+  }
+}
 </style>

@@ -231,4 +231,28 @@ onUnmounted(() => controller.abort())
 .group-member-confirm p {
   flex-basis: 100%;
 }
+
+@media (max-width: 760px) {
+  .group-member-list li {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.375rem;
+  }
+
+  .group-member-name,
+  .group-member-confirm {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .group-member-list button {
+    width: 100%;
+  }
+
+  .group-member-confirm {
+    display: grid;
+    gap: 0.375rem;
+    overflow-wrap: anywhere;
+  }
+}
 </style>
