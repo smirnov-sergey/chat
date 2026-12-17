@@ -249,4 +249,28 @@ onUnmounted(() => controller.abort())
 .notification-more {
   margin: 0 0.75rem 0.75rem;
 }
+
+@media (max-width: 760px) {
+  .notification-panel h2 {
+    padding: 0.875rem 0.75rem;
+  }
+
+  .notification-feedback {
+    padding-inline: 0.75rem;
+  }
+
+  .notification-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: 0.75rem;
+  }
+
+  .notification-panel button {
+    min-height: 2.75rem;
+  }
+
+  .notification-more {
+    width: calc(100% - 1.5rem);
+  }
+}
 </style>
