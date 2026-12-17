@@ -70,6 +70,16 @@
   font: inherit;
 }
 
+.field-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.field-hint {
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
 .button:focus-visible,
 .field:focus-visible {
   outline: 2px solid var(--color-accent);

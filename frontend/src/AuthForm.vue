@@ -73,7 +73,7 @@ function toggleMode() {
     <h2 id="auth-title">{{ text.title }}</h2>
     <form :aria-busy="isSubmitting" @submit.prevent="submit">
       <div>
-        <label for="auth-username">Имя пользователя</label>
+        <label class="field-label" for="auth-username">Имя пользователя</label>
         <input
           id="auth-username"
           v-model="username"
@@ -83,16 +83,16 @@ function toggleMode() {
           :aria-describedby="mode === 'register' ? 'username-hint' : undefined"
           required
         />
-        <small v-if="mode === 'register'" id="username-hint">
+        <small v-if="mode === 'register'" id="username-hint" class="field-hint">
           От 3 до 32 символов. Латинские буквы, цифры и подчёркивание.
         </small>
       </div>
       <div v-if="mode === 'register'">
-        <label for="auth-name">Отображаемое имя</label>
+        <label class="field-label" for="auth-name">Отображаемое имя</label>
         <input id="auth-name" v-model="name" class="field" name="name" autocomplete="name" required />
       </div>
       <div>
-        <label for="auth-password">Пароль</label>
+        <label class="field-label" for="auth-password">Пароль</label>
         <input
           id="auth-password"
           v-model="password"
@@ -103,7 +103,7 @@ function toggleMode() {
           :aria-describedby="mode === 'register' ? 'password-hint' : undefined"
           required
         />
-        <small v-if="mode === 'register'" id="password-hint">От 15 до 128 символов.</small>
+        <small v-if="mode === 'register'" id="password-hint" class="field-hint">От 15 до 128 символов.</small>
       </div>
       <p v-if="error" class="auth-error" role="alert">{{ error }}</p>
       <button class="button button--primary" type="submit" :disabled="isSubmitting">
@@ -148,16 +148,6 @@ form {
 
 form > div {
   gap: 0.375rem;
-}
-
-label {
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-small {
-  color: var(--color-text-muted);
-  font-size: 0.8125rem;
 }
 
 .field,
