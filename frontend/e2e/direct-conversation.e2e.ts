@@ -521,3 +521,60 @@ test('preserves the long draft and composer height when sending fails', async ({
   await expect(composer).toHaveValue(draft)
   expect(await height()).toBe(draftHeight)
 })
+
+test('clears and shrinks the composer after refreshing history and retrying a failed send', async ({ page }) => {
+  const { appendIncomingMessage } = await stubLongHistory(page)
+  let sendAttempts = 0
+  await page.route('**/api/conversations/1/messages', (route) => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+
+    sendAttempts += 1
+    if (sendAttempts === 1) return route.fulfill({ status: 500 })
+
+    return route.fulfill({
+      status: 201,
+      json: {
+        id: 42,
+        conversation_id: 1,
+        sender_user_id: 1,
+        sender_username: 'alice',
+        kind: 'sent',
+        text: request.postDataJSON().text,
+        created_at: '2026-12-17T10:01:00Z',
+      },
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const send = page.getByRole('button', { name: 'Отправить', exact: true })
+  const sendError = page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+  const height = () => composer.evaluate((field) => field.getBoundingClientRect().height)
+  await expect(composer).toBeVisible()
+  const singleLineHeight = await height()
+  const draft = Array.from({ length: 24 }, (_, index) => `Строка ${index + 1}`).join('\n')
+
+  await composer.fill(draft)
+  await expect.poll(height).toBeGreaterThan(singleLineHeight)
+  await send.click()
+  await expect(sendError).toBeVisible()
+
+  const missed = appendIncomingMessage('Сообщение из обновлённой истории')
+  await Promise.all([
+    page.waitForResponse(isCatchUp),
+    page.getByRole('button', { name: 'Обновить историю', exact: true }).click(),
+  ])
+  await expect(history.getByText(missed.text, { exact: true })).toBeVisible()
+  await expect(composer).toHaveValue(draft)
+
+  await send.click()
+  await expect(history.getByText(draft, { exact: true })).toBeVisible()
+  await expect(composer).toHaveValue('')
+  await expect.poll(height).toBe(singleLineHeight)
+  await expect(sendError).toHaveCount(0)
+  expect(sendAttempts).toBe(2)
+})
