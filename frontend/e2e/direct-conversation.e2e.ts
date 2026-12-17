@@ -446,3 +446,51 @@ test('caps the height of a long draft and scrolls inside the composer', async ({
   expect(fieldScroll.top).toBe(fieldScroll.max)
   expect(await history.evaluate((element) => element.scrollTop)).toBe(historyScrollTop)
 })
+
+test('restores the composer to one line after sending a long message', async ({ page }) => {
+  await stubLongHistory(page)
+  let confirmSend!: () => void
+  const confirmation = new Promise<void>((resolve) => { confirmSend = resolve })
+  await page.route('**/api/conversations/1/messages', async (route) => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+
+    await confirmation
+    return route.fulfill({
+      status: 201,
+      json: {
+        id: 41,
+        conversation_id: 1,
+        sender_user_id: 1,
+        sender_username: 'alice',
+        kind: 'sent',
+        text: request.postDataJSON().text,
+        created_at: '2026-12-17T10:01:00Z',
+      },
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Борис', exact: true }).click()
+
+  const composer = page.getByRole('textbox', { name: 'Сообщение', exact: true })
+  const height = () => composer.evaluate((field) => field.getBoundingClientRect().height)
+  await expect(composer).toBeVisible()
+  const singleLineHeight = await height()
+  const draft = Array.from({ length: 24 }, (_, index) => `Строка ${index + 1}`).join('\n')
+
+  await composer.fill(draft)
+  await expect.poll(height).toBeGreaterThan(singleLineHeight)
+  try {
+    await page.getByRole('button', { name: 'Отправить', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Отправляем…', exact: true })).toBeDisabled()
+    await expect(composer).toHaveValue(draft)
+  } finally {
+    confirmSend()
+  }
+
+  await expect(composer).toHaveValue('')
+  await expect.poll(height).toBe(singleLineHeight)
+  const history = page.getByRole('region', { name: 'История сообщений' })
+  await expect(history.getByText(draft, { exact: true })).toBeVisible()
+})
