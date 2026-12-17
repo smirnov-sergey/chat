@@ -16,7 +16,7 @@ type ListState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; conversations: ConversationSummary[] }
 
-defineProps<{ currentUserId: number }>()
+defineProps<{ currentUserId: number; currentUsername: string }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
@@ -423,7 +423,9 @@ defineExpose({ refresh: load, openAfterRefresh })
       <ConversationHistory
         :key="selectedConversation.id"
         :conversation-id="selectedConversation.id"
+        :conversation-type="selectedConversation.type"
         :current-user-id="currentUserId"
+        :current-username="currentUsername"
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"

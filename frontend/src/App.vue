@@ -176,7 +176,12 @@ async function signOut() {
         </div>
       </section>
       <NotificationList v-if="showNotifications" @session-expired="showLoginForm" />
-      <ConversationList ref="conversationList" :current-user-id="session.user.id" @session-expired="showLoginForm">
+      <ConversationList
+        ref="conversationList"
+        :current-user-id="session.user.id"
+        :current-username="session.user.username"
+        @session-expired="showLoginForm"
+      >
         <GroupInvitations
           :key="invitationsVersion"
           @accepted="conversationList?.refresh()"

@@ -10,7 +10,7 @@ enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 
 function mountList() {
-  return mount(ConversationList, { props: { currentUserId: 1 } })
+  return mount(ConversationList, { props: { currentUserId: 1, currentUsername: 'alice' } })
 }
 
 const aliceConversation = {

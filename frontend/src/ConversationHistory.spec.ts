@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
-import type { ConversationMessage } from './api/conversations'
+import type { ConversationMessage, ConversationSummary } from './api/conversations'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
 
@@ -38,14 +38,21 @@ function stubFetch(
   return fetchMock
 }
 
-async function openHistory(isVisible = true) {
-  const wrapper = mount(ConversationHistory, { props: { conversationId: 8, currentUserId: 1, title: 'Алиса', isVisible } })
+const historyProps = {
+  conversationId: 8,
+  currentUserId: currentUser.id,
+  currentUsername: currentUser.username,
+  title: 'Алиса',
+}
+
+async function openHistory(isVisible = true, conversationType: ConversationSummary['type'] = 'direct') {
+  const wrapper = mount(ConversationHistory, { props: { ...historyProps, conversationType, isVisible } })
   await flushPromises()
   return wrapper
 }
 
 test('distinguishes incoming, outgoing, and system messages', async () => {
-  const incoming = { ...savedMessage, id: 11, sender_user_id: 2, text: 'Входящее' }
+  const incoming = { ...savedMessage, id: 11, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
   const system = { ...savedMessage, id: 10, kind: 'joined_by_link', text: 'Участник вступил в группу' } satisfies ConversationMessage
   stubFetch([savedMessage, incoming, system])
   const wrapper = await openHistory()
@@ -56,6 +63,21 @@ test('distinguishes incoming, outgoing, and system messages', async () => {
   expect(received.classes()).not.toContain('message-outgoing')
   expect(sent.classes()).toContain('message-outgoing')
   expect(sent.get('time').attributes('datetime')).toBe(savedMessage.created_at)
+  expect(wrapper.find('.message-author').exists()).toBe(false)
+})
+
+test('shows author usernames for group messages when identity is available', async () => {
+  const incoming = { ...savedMessage, id: 11, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
+  const system = { ...incoming, id: 10, kind: 'joined_by_link', text: 'Участник вступил в группу' } satisfies ConversationMessage
+  const legacy = { ...savedMessage, id: 9, sender_user_id: 2, text: 'Сообщение без имени автора' }
+  stubFetch([savedMessage, incoming, system, legacy])
+  const wrapper = await openHistory(true, 'group')
+
+  const [unlabeled, notice, received, sent] = wrapper.findAll('.message')
+  expect(unlabeled.find('.message-author').exists()).toBe(false)
+  expect(notice.find('.message-author').exists()).toBe(false)
+  expect(received.get('.message-author').text()).toBe('boris')
+  expect(sent.get('.message-author').text()).toBe(currentUser.username)
 })
 
 test('catches up from the initial history on stream open and follows the next cursor', async () => {
@@ -72,7 +94,7 @@ test('catches up from the initial history on stream open and follows the next cu
   const visible = ref(true)
   const wrapper = mount({
     setup: () => () => visible.value
-      ? h(ConversationHistory, { conversationId: 8, currentUserId: 1, title: 'Алиса', isVisible: true })
+      ? h(ConversationHistory, { ...historyProps, conversationType: 'direct', isVisible: true })
       : null,
   })
   const stream = streams[0]
@@ -93,17 +115,18 @@ test('catches up from the initial history on stream open and follows the next cu
 
 test('a stream signal reads past the last history cursor without duplicating a sent message', async () => {
   const streams = stubEventSource()
-  const incoming = { ...savedMessage, id: 13, text: 'Входящее' }
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
   const sent = { ...savedMessage, id: 14, text: 'Исходящее' }
   const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
   const fetchMock = stubFetch([savedMessage], null, markRead)
     .mockResolvedValueOnce(Response.json(sent, { status: 201 }))
     .mockResolvedValueOnce(Response.json({ messages: [incoming, sent], next_cursor: null }))
-  const wrapper = await openHistory()
+  const wrapper = await openHistory(true, 'group')
   await wrapper.get('textarea').setValue(sent.text)
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(markRead).toHaveBeenCalledTimes(1)
+  expect(wrapper.findAll('.message').at(-1)?.get('.message-author').text()).toBe(currentUser.username)
 
   streams[0].dispatchEvent(new Event('messages_changed'))
   await flushPromises()
@@ -112,6 +135,9 @@ test('a stream signal reads past the last history cursor without duplicating a s
   expect(await markRead.mock.calls[1][0].json()).toEqual({ message_id: 14 })
   expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'Входящее', 'Исходящее',
+  ])
+  expect(wrapper.findAll('.message-author').map((item) => item.text())).toEqual([
+    currentUser.username, 'boris', currentUser.username,
   ])
 })
 

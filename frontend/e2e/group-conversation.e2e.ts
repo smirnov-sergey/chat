@@ -8,6 +8,7 @@ test('group members exchange messages after the invitation is accepted', async (
   baseURL,
 }) => {
   const suffix = randomBytes(8).toString('hex')
+  const ownerUsername = `alice_${suffix}`
   const inviteeUsername = `boris_${suffix}`
   const groupName = 'Команда'
   const ownerMessage = 'Добро пожаловать в группу!'
@@ -16,7 +17,7 @@ test('group members exchange messages after the invitation is accepted', async (
 
   try {
     const invitee = await inviteeContext.newPage()
-    await registerUser(owner, `alice_${suffix}`, 'Алиса')
+    await registerUser(owner, ownerUsername, 'Алиса')
     await registerUser(invitee, inviteeUsername, 'Борис')
 
     await owner.getByText('Новая группа', { exact: true }).click()
@@ -47,7 +48,8 @@ test('group members exchange messages after the invitation is accepted', async (
     await inviteeGroup.focus()
     await invitee.keyboard.press('Enter')
     const inviteeHistory = invitee.getByRole('region', { name: groupName, exact: true })
-    await expect(inviteeHistory.getByText(ownerMessage, { exact: true })).toBeVisible()
+    await expect(inviteeHistory.getByRole('listitem').filter({ hasText: ownerMessage })
+      .getByText(ownerUsername, { exact: true })).toBeVisible()
     await expect(inviteeList).toBeHidden()
     await sendMessage(inviteeHistory, inviteeMessage)
 
@@ -56,7 +58,8 @@ test('group members exchange messages after the invitation is accepted', async (
       .getByRole('region', { name: 'Переписки', exact: true })
       .getByRole('button', { name: groupName, exact: true })
       .click()
-    await expect(ownerHistory.getByText(inviteeMessage, { exact: true })).toBeVisible()
+    await expect(ownerHistory.getByRole('listitem').filter({ hasText: inviteeMessage })
+      .getByText(inviteeUsername, { exact: true })).toBeVisible()
 
     await owner.setViewportSize({ width: 320, height: narrowViewport.height })
     const settings = owner.getByRole('region', { name: 'Настройки группы' })

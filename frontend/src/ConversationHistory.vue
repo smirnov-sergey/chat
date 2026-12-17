@@ -7,6 +7,7 @@ import {
   openConversationEvents,
   sendConversationMessage,
   type ConversationMessage,
+  type ConversationSummary,
   type MessageHistoryCursor,
 } from './api/conversations'
 
@@ -16,7 +17,9 @@ type HistoryState =
 
 const props = defineProps<{
   conversationId: number
+  conversationType: ConversationSummary['type']
   currentUserId: number
+  currentUsername: string
   title: string
   isVisible: boolean
 }>()
@@ -320,6 +323,13 @@ onUnmounted(() => {
             }"
           >
             <div class="message-bubble">
+              <p
+                v-if="conversationType === 'group' && message.kind === 'sent' &&
+                  (message.sender_username || message.sender_user_id === currentUserId)"
+                class="message-author"
+              >
+                {{ message.sender_username || currentUsername }}
+              </p>
               <p class="message-text">{{ message.text }}</p>
               <time v-if="message.kind === 'sent'" :datetime="message.created_at">
                 {{ messageTime.format(new Date(message.created_at)) }}
@@ -440,6 +450,14 @@ onUnmounted(() => {
 
 .message-text {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.message-bubble .message-author {
+  margin-block-end: 0.125rem;
+  color: var(--color-accent-strong);
+  font-size: 0.8125rem;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
