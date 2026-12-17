@@ -626,18 +626,19 @@ test('preserves the draft and allows retrying a failed history refresh after a s
   await expect(composer).toHaveValue(draft)
 })
 
-test('finds a saved outgoing message after an unconfirmed send and a history refresh', async ({ page }) => {
+test('recovers a saved outgoing message without duplicating it on another refresh', async ({ page }) => {
   const { appendMessage } = await stubLongHistory(page)
   // Stop SSE reconnects so the saved message arrives through the manual refresh.
   await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
 
   let sendAttempts = 0
+  let saved: ReturnType<typeof appendMessage> | undefined
   await page.route('**/api/conversations/1/messages', (route) => {
     const request = route.request()
     if (request.method() !== 'POST') return route.fallback()
 
     sendAttempts += 1
-    appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+    saved = appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
     return route.fulfill({ status: 500 })
   })
 
@@ -652,7 +653,20 @@ test('finds a saved outgoing message after an unconfirmed send and a history ref
   await expect(page.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })).toBeVisible()
   await expect(savedMessage).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Обновить историю', exact: true }).click()
+  const refresh = page.getByRole('button', { name: 'Обновить историю', exact: true })
+  await refresh.click()
   await expect(savedMessage).toBeVisible()
+
+  const newerText = 'Сообщение из второго обновления'
+  await page.route((url) => url.pathname === '/api/conversations/1/messages' && url.searchParams.has('after_id'), (route) => {
+    if (!saved) throw new Error('Expected the first send to save a message')
+
+    const newerMessage = { ...saved, id: saved.id + 1, text: newerText }
+    return route.fulfill({ json: { messages: [saved, newerMessage], next_cursor: null } })
+  })
+
+  await refresh.click()
+  await expect(history.getByText(newerText, { exact: true })).toBeVisible()
+  await expect(savedMessage).toHaveCount(1)
   expect(sendAttempts).toBe(1)
 })
