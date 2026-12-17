@@ -161,7 +161,9 @@ onUnmounted(() => {
         <p v-else-if="photo.status === 'missing'">Фото профиля не загружено.</p>
         <div v-else>
           <p role="alert">Не удалось загрузить фото профиля.</p>
-          <button type="button" :disabled="pendingAction !== null" @click="load">Повторить загрузку фото</button>
+          <button class="button" type="button" :disabled="pendingAction !== null" @click="load">
+            Повторить загрузку фото
+          </button>
         </div>
       </template>
     </div>
@@ -176,6 +178,7 @@ onUnmounted(() => {
         @change="selectPhoto"
       />
       <button
+        class="button button--primary"
         type="submit"
         :disabled="selectedFile === null || pendingAction !== null || isConfirmingDelete || photo.status === 'loading'"
       >
@@ -186,7 +189,7 @@ onUnmounted(() => {
     <div v-if="photo.status === 'ready'" class="photo-delete" :class="{ 'photo-delete-confirm': isConfirmingDelete }">
       <button
         v-if="!isConfirmingDelete"
-        class="delete-trigger"
+        class="button delete-trigger"
         type="button"
         :disabled="pendingAction !== null"
         @click="isConfirmingDelete = true"
@@ -195,10 +198,10 @@ onUnmounted(() => {
       </button>
       <template v-else>
         <p>Удалить текущее фото профиля?</p>
-        <button class="delete-confirm" type="button" :disabled="pendingAction !== null" @click="remove">
+        <button class="button button--danger" type="button" :disabled="pendingAction !== null" @click="remove">
           {{ pendingAction === 'delete' ? 'Удаляем…' : 'Подтвердить удаление' }}
         </button>
-        <button type="button" :disabled="pendingAction !== null" @click="cancelDelete">Отмена</button>
+        <button class="button" type="button" :disabled="pendingAction !== null" @click="cancelDelete">Отмена</button>
         <p v-if="deleteFailed" role="alert">Не удалось подтвердить удаление фото. Попробуйте ещё раз.</p>
       </template>
     </div>
@@ -282,22 +285,6 @@ input::file-selector-button {
   cursor: pointer;
 }
 
-button {
-  max-width: 100%;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--color-control-border);
-  border-radius: 0.625rem;
-  background: var(--color-surface);
-  color: var(--color-text);
-  cursor: pointer;
-}
-
-button[type='submit'] {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-on-action);
-}
-
 .photo-delete {
   display: flex;
   flex-wrap: wrap;
@@ -315,28 +302,15 @@ button[type='submit'] {
   flex-basis: 100%;
 }
 
-.delete-trigger {
+.delete-trigger:not(:disabled) {
   color: var(--color-danger);
-}
-
-.delete-confirm {
-  border-color: var(--color-danger);
-  background: var(--color-danger);
-  color: var(--color-on-action);
-}
-
-button:disabled {
-  border-color: var(--color-border);
-  background: var(--color-disabled-surface);
-  color: var(--color-text-muted);
-  cursor: default;
 }
 
 [role='alert'] {
   color: var(--color-danger);
 }
 
-:is(input, button):focus-visible {
+input:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
@@ -356,9 +330,8 @@ button:disabled {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  button {
+  .button {
     width: 100%;
-    min-height: 2.75rem;
   }
 
   input::file-selector-button {
