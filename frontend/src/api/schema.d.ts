@@ -930,7 +930,7 @@ export interface components {
             sender_username?: string;
             /**
              * Format: uuid
-             * @description UUID клиента. Возвращается для сообщений с сохранённым идентификатором, включая повтор отправки; у системных записей отсутствует.
+             * @description UUID клиента. Возвращается для каждого обычного сообщения, включая повтор отправки. У системных записей отсутствует.
              * @example 0c9346c6-bc87-4a2d-b813-22c4110d3a14
              */
             client_message_id?: string;
