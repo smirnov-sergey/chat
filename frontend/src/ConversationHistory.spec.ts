@@ -218,6 +218,31 @@ test('cancels the previous group readers request when another message is selecte
   expect(wrapper.find('.message-readers').exists()).toBe(false)
 })
 
+test('refreshes an open readers list without showing a stale response or hiding current readers while loading', async () => {
+  let finishRequest!: (response: Response) => void
+  const pendingResponse = new Promise<Response>((resolve) => { finishRequest = resolve })
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json([{ user_id: 2, username: 'boris' }]))
+    .mockReturnValueOnce(pendingResponse)
+    .mockResolvedValueOnce(Response.json([{ user_id: 3, username: 'petr' }]))
+  const wrapper = await openHistory(true, 'group')
+  await wrapper.get('.message-readers-button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.reader-list').text()).toBe('boris')
+
+  await wrapper.setProps({ listRevision: 1 })
+  expect(wrapper.get('.reader-list').text()).toBe('boris')
+
+  await wrapper.setProps({ listRevision: 2 })
+  await flushPromises()
+  expect(fetchMock.mock.calls[2][0].signal.aborted).toBe(true)
+  expect(wrapper.get('.reader-list').text()).toBe('petr')
+
+  finishRequest(Response.json([{ user_id: 2, username: 'boris' }]))
+  await flushPromises()
+  expect(wrapper.get('.reader-list').text()).toBe('petr')
+})
+
 test('cancels a pending group readers request when the author closes the list', async () => {
   const fetchMock = stubFetch([savedMessage]).mockReturnValueOnce(new Promise<Response>(() => {}))
   const wrapper = await openHistory(true, 'group')

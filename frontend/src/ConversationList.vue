@@ -25,6 +25,7 @@ let activeListRequest: AbortController | undefined
 let listEvents: EventSource | null = null
 let refreshRequested = false
 const refreshFailed = ref(false)
+const listRevision = ref(0)
 const streamStopped = ref(false)
 const selectedConversationId = ref<number | null>(null)
 const showHistoryOnMobile = ref(false)
@@ -151,6 +152,7 @@ async function load() {
     }
     const hadOpenGroup = selectedConversation.value?.type === 'group'
     state.value = { status: 'ready', conversations }
+    listRevision.value++
     if (hadOpenGroup && !selectedConversation.value) {
       closeConversation()
     }
@@ -458,6 +460,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         :first-unread-message-id="selectedConversation.first_unread_message_id"
         :peer-last-read-message-id="selectedConversation.peer_last_read_message_id"
         :group-max-read-message-id="selectedConversation.group_max_read_message_id"
+        :list-revision="listRevision"
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"

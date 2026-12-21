@@ -457,6 +457,58 @@ test('updates and resets group read receipts from list events without reloading 
   expect(fetchMock).toHaveBeenCalledTimes(5)
 })
 
+test('refreshes open readers even when the group marker is unchanged, and stops after closing', async () => {
+  const streams = stubEventSource()
+  const sent = message(12, groupConversation.id, 'Привет группе!')
+  const group = { ...groupConversation, group_max_read_message_id: sent.id }
+  const anna = { user_id: 2, username: 'anna' }
+  const petr = { user_id: 3, username: 'petr' }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(Response.json({ messages: [sent], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 1 }))
+    .mockResolvedValueOnce(Response.json([anna]))
+    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(Response.json([anna, petr]))
+    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(Response.json([petr]))
+    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json([group]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  const history = wrapper.getComponent(ConversationHistory)
+  await history.get('textarea').setValue('Черновик')
+  await history.get('.message-readers-button').trigger('click')
+  await flushPromises()
+  expect(history.findAll('.reader-list li').map((reader) => reader.text())).toEqual(['anna'])
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(history.findAll('.reader-list li').map((reader) => reader.text())).toEqual(['anna', 'petr'])
+  expect(history.get('.message-read-receipt').text()).toBe('✓✓')
+
+  streams[0].dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(history.findAll('.reader-list li').map((reader) => reader.text())).toEqual(['petr'])
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(history.find('.reader-list').exists()).toBe(false)
+  expect(history.get('.message-readers [role="alert"]').text()).toBe('Список прочитавших недоступен.')
+
+  await history.get('.readers-close').trigger('click')
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(history.find('.message-readers').exists()).toBe(false)
+  expect(history.get('textarea').element.value).toBe('Черновик')
+  expect(fetchMock).toHaveBeenCalledTimes(11)
+})
+
 test.each([204, 404])('closes the group after the leave request returns HTTP %i', async (status) => {
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()

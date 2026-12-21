@@ -40,6 +40,7 @@ const props = defineProps<{
   firstUnreadMessageId?: number
   peerLastReadMessageId?: number
   groupMaxReadMessageId?: number
+  listRevision?: number
   title: string
   isVisible: boolean
 }>()
@@ -657,6 +658,7 @@ onUnmounted(() => {
                   :key="message.id"
                   :conversation-id="conversationId"
                   :message-id="message.id"
+                  :list-revision="listRevision"
                   @close="closeMessageReaders"
                   @session-expired="emit('session-expired')"
                 />

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { listGroupMessageReaders, type GroupMember } from './api/conversations'
 
 type ReadersState =
@@ -7,7 +7,7 @@ type ReadersState =
   | { status: 'ready'; readers: GroupMember[] }
   | { status: 'error'; message: string }
 
-const props = defineProps<{ conversationId: number; messageId: number }>()
+const props = defineProps<{ conversationId: number; messageId: number; listRevision?: number }>()
 const emit = defineEmits<{ close: []; 'session-expired': [] }>()
 const state = ref<ReadersState>({ status: 'loading' })
 let activeRequest: AbortController | undefined
@@ -16,7 +16,9 @@ async function load() {
   activeRequest?.abort()
   const request = new AbortController()
   activeRequest = request
-  state.value = { status: 'loading' }
+  if (state.value.status !== 'ready') {
+    state.value = { status: 'loading' }
+  }
 
   try {
     const result = await listGroupMessageReaders(props.conversationId, props.messageId, request.signal)
@@ -24,6 +26,7 @@ async function load() {
       return
     }
     if (result === 'session-expired') {
+      state.value = { status: 'error', message: 'Сессия истекла.' }
       emit('session-expired')
     } else if (result === 'not-found') {
       state.value = { status: 'error', message: 'Список прочитавших недоступен.' }
@@ -42,6 +45,7 @@ async function load() {
 }
 
 onMounted(load)
+watch(() => props.listRevision, load)
 onUnmounted(() => activeRequest?.abort())
 </script>
 
