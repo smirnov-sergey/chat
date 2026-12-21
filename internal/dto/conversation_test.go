@@ -49,15 +49,19 @@ func TestToConversationResponse(t *testing.T) {
 
 func TestToConversationListItemResponse(t *testing.T) {
 	for _, tt := range []struct {
-		kind      conversation.Type
-		title     string
-		hasUnread bool
+		name              string
+		kind              conversation.Type
+		title             string
+		hasUnread         bool
+		hasPeerReadMarker bool
 	}{
-		{conversation.TypeDirect, "Анна", true},
-		{conversation.TypePersonal, "Избранное", false},
-		{conversation.TypeGroup, "Семья", false},
+		{"direct with both markers", conversation.TypeDirect, "Анна", true, true},
+		{"direct without peer read marker", conversation.TypeDirect, "Анна", true, false},
+		{"direct without unread messages", conversation.TypeDirect, "Анна", false, true},
+		{"personal", conversation.TypePersonal, "Избранное", false, false},
+		{"group", conversation.TypeGroup, "Семья", false, false},
 	} {
-		t.Run(string(tt.kind), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			item := conversation.ListItem{
 				ID: 7, Type: tt.kind, Title: tt.title, HasUnread: tt.hasUnread,
 				CreatedAt: time.Date(2026, 11, 24, 15, 0, 0, 0, time.FixedZone("UTC+3", 10800)),
@@ -66,6 +70,11 @@ func TestToConversationListItemResponse(t *testing.T) {
 			if tt.hasUnread {
 				firstUnreadID := int64(42)
 				item.FirstUnreadMessageID = &firstUnreadID
+				wantFields++
+			}
+			if tt.hasPeerReadMarker {
+				peerReadID := int64(40)
+				item.PeerLastReadMessageID = &peerReadID
 				wantFields++
 			}
 			before := item
@@ -89,6 +98,13 @@ func TestToConversationListItemResponse(t *testing.T) {
 			}
 			if tt.hasUnread && string(fields["first_unread_message_id"]) != "42" {
 				t.Fatalf("unexpected first unread message ID: %s", data)
+			}
+			if tt.hasPeerReadMarker {
+				if string(fields["peer_last_read_message_id"]) != "40" {
+					t.Fatalf("unexpected peer read marker: %s", data)
+				}
+			} else if _, exists := fields["peer_last_read_message_id"]; exists {
+				t.Fatalf("peer read marker must be absent: %s", data)
 			}
 			if item != before || response.CreatedAt.Location() != time.UTC {
 				t.Fatal("conversion must use UTC without changing the model")

@@ -21,6 +21,7 @@ import (
 
 func TestConversationHandlerListByUser(t *testing.T) {
 	createdAt := time.Date(2026, 11, 21, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60))
+	peerReadID := int64(8)
 	for _, tt := range []struct {
 		name          string
 		conversations []conversation.ListItem
@@ -28,9 +29,11 @@ func TestConversationHandlerListByUser(t *testing.T) {
 		{"ordered list", []conversation.ListItem{
 			{
 				ID: 7, Type: conversation.TypeDirect, Title: "Анна", CreatedAt: createdAt,
-				LastMessage: &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 43, Text: "Привет!", CreatedAt: createdAt.Add(time.Minute)},
-				HasUnread:   true,
+				LastMessage:           &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 43, Text: "Привет!", CreatedAt: createdAt.Add(time.Minute)},
+				HasUnread:             true,
+				PeerLastReadMessageID: &peerReadID,
 			},
+			{ID: 6, Type: conversation.TypeDirect, Title: "Олег", CreatedAt: createdAt},
 			{ID: 3, Type: conversation.TypePersonal, Title: "Избранное", CreatedAt: createdAt.Add(-time.Hour)},
 			{ID: 2, Type: conversation.TypeGroup, Title: "Семья", CreatedAt: createdAt.Add(-2 * time.Hour)},
 		}},
@@ -73,7 +76,16 @@ func TestConversationHandlerListByUser(t *testing.T) {
 				if err := json.Unmarshal(body[i]["title"], &title); err != nil {
 					t.Fatal(err)
 				}
-				if len(body[i]) != 6 || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
+				wantFields := 6
+				if c.PeerLastReadMessageID != nil {
+					wantFields++
+					if string(body[i]["peer_last_read_message_id"]) != fmt.Sprint(*c.PeerLastReadMessageID) {
+						t.Fatalf("unexpected peer read marker for item %d: %s", i, rec.Body.String())
+					}
+				} else if _, exists := body[i]["peer_last_read_message_id"]; exists {
+					t.Fatalf("peer read marker must be absent for item %d: %s", i, rec.Body.String())
+				}
+				if len(body[i]) != wantFields || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
 					string(body[i]["created_at"]) != `"`+c.CreatedAt.UTC().Format(time.RFC3339Nano)+`"` || string(body[i]["has_unread"]) != fmt.Sprint(c.HasUnread) {
 					t.Fatalf("unexpected item %d: %s", i, rec.Body.String())
 				}
