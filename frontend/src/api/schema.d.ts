@@ -537,11 +537,35 @@ export interface paths {
          *     определяется по сессии, запись должна принадлежать этой переписке.
          *     Отметка может двигаться только вперёд. Повторный запрос с той же или
          *     более ранней записью возвращает 204 без сигнала. При продвижении отметки
-         *     открытые потоки списка этого пользователя получают `conversations_changed`.
-         *     В прямом диалоге сигнал также получают открытые потоки списка собеседника.
+         *     открытые потоки списка всех текущих участников переписки получают `conversations_changed`.
          *     Размер тела ограничен 4 КиБ.
          */
         put: operations["advanceConversationReadMarker"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/conversations/{id}/messages/{message_id}/readers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Список прочитавших сообщение в группе
+         * @description Возвращает текущих участников группы, чья отметка чтения достигла ID
+         *     сообщения, за исключением его автора. Доступ разрешён только автору
+         *     обычного сообщения, который в настоящее время состоит в группе.
+         *     Участники возвращаются в порядке username. При выходе или исключении
+         *     участника его отметка перестаёт учитываться. Если прочитавших нет,
+         *     возвращается пустой массив. Сессия определяется по cookie chat_session.
+         */
+        get: operations["listGroupMessageReaders"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -618,8 +642,7 @@ export interface paths {
          *     группы или новом вступлении по ссылке либо персональному приглашению
          *     сигнал получают её участники. При выходе или исключении сигнал получают
          *     оставшиеся участники и бывший участник. При продвижении отметки чтения сигнал
-         *     получают открытые потоки списка пользователя, подтвердившего чтение,
-         *     а в прямом диалоге — также открытые потоки списка собеседника.
+         *     получают открытые потоки списка всех текущих участников переписки.
          *     Несколько изменений могут дать один сигнал. Комментарий `: heartbeat`
          *     поддерживает активность соединения.
          *
@@ -772,6 +795,7 @@ export interface paths {
          *     Каждый элемент содержит id, type, title, created_at, last_message и has_unread.
          *     При наличии непрочитанных сообщений также возвращается first_unread_message_id.
          *     Для direct возвращается peer_last_read_message_id, если у собеседника есть отметка чтения.
+         *     Для group возвращается group_max_read_message_id, если хотя бы у одного другого текущего участника есть отметка чтения.
          *     title — «Избранное» для personal, текущее имя собеседника для direct
          *     и текущее название группы для group. Владелец и состав группы не включаются.
          *     last_message содержит превью последнего сообщения, либо null для пустой
@@ -1092,6 +1116,12 @@ export interface components {
              * @example 40
              */
             peer_last_read_message_id?: number;
+            /**
+             * Format: int64
+             * @description Максимальная отметка чтения среди остальных текущих участников группы. Исходящие обычные сообщения с ID не больше этой отметки считаются прочитанными хотя бы одним другим участником. При изменении состава группы значение может уменьшиться или исчезнуть. Поле отсутствует, если у остальных участников нет отметок чтения, а также для direct и personal.
+             * @example 41
+             */
+            group_max_read_message_id?: number;
         };
         UserRegistrationRequest: {
             /**
@@ -2813,6 +2843,50 @@ export interface operations {
             };
             /** @description Требуется Content-Type application/json. */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["ConversationInternalError"];
+        };
+    };
+    listGroupMessageReaders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Текущие участники группы, прочитавшие сообщение. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationGroupMemberResponse"][];
+                };
+            };
+            /** @description Некорректный ID переписки или сообщения. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["ConversationUnauthorized"];
+            /** @description Группа или сообщение отсутствуют, запись является системной либо доступ к списку прочитавших запрещён. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
