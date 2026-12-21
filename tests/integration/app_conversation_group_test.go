@@ -240,6 +240,15 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	if newer.NextCursor != nil || !slices.Equal(newer.Messages, []dto.ConversationMessageResponse{history.Messages[1], history.Messages[0]}) {
 		t.Fatalf("history after the join record = %+v, want both messages with their authors in ascending order", newer)
 	}
+	request(http.MethodPut, path+"/messages/read-marker",
+		`{"message_id":`+strconv.FormatInt(history.Messages[1].ID, 10)+`}`, secondCookie, http.StatusNoContent)
+	for _, cookie := range []*http.Cookie{firstCookie, secondCookie} {
+		items := readAppConversationList(t, ctx, client, baseURL, cookie)
+		index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == created[0].ID })
+		if index < 0 || items[index].PeerLastReadMessageID != nil {
+			t.Fatalf("group list = %+v, want group without a peer marker", items)
+		}
+	}
 	ownerPath := path + "/members/" + strconv.FormatInt(owner.ID, 10)
 	memberPath := path + "/members/" + strconv.FormatInt(member.ID, 10)
 	eventsURL := baseURL + path + "/events"

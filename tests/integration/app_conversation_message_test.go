@@ -6,6 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -136,11 +138,14 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 				t.Fatal(err)
 			}
 			req.Header.Set("Content-Type", "application/json")
-			req.AddCookie(cookie)
+			if cookie != nil {
+				req.AddCookie(cookie)
+			}
 			_, data := doAppRequest(t, client, req, status)
 			return data
 		}
 		older, newer := messageIDs[direct.ID][0], messageIDs[direct.ID][1]
+		setMarker(direct.ID, older, nil, http.StatusUnauthorized)
 		foreign := setMarker(direct.ID, messageIDs[personal.ID][0], firstCookie, http.StatusNotFound)
 		missing := setMarker(direct.ID, 9223372036854775807, firstCookie, http.StatusNotFound)
 		nonmember := setMarker(personal.ID, messageIDs[personal.ID][0], secondCookie, http.StatusNotFound)
@@ -148,31 +153,60 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 			t.Fatal("foreign message, missing message and nonmember must produce the same response")
 		}
 
-		assertUnread := func(cookie *http.Cookie, want bool) {
+		assertReadState := func(cookie *http.Cookie, wantUnread bool, wantPeerMarker int64) {
 			t.Helper()
 			list := readAppConversationList(t, ctx, client, baseURL, cookie)
 			index := slices.IndexFunc(list, func(item dto.ConversationListItemResponse) bool { return item.ID == direct.ID })
-			if index < 0 || list[index].HasUnread != want {
-				t.Fatalf("list = %+v, want conversation %d with has_unread = %t", list, direct.ID, want)
+			if index < 0 || list[index].HasUnread != wantUnread {
+				t.Fatalf("list = %+v, want conversation %d with has_unread = %t", list, direct.ID, wantUnread)
+			}
+			var marker int64
+			if list[index].PeerLastReadMessageID != nil {
+				marker = *list[index].PeerLastReadMessageID
+			}
+			if marker != wantPeerMarker || (wantPeerMarker == 0 && list[index].PeerLastReadMessageID != nil) {
+				t.Fatalf("peer read marker = %d, want %d (0 means absent)", marker, wantPeerMarker)
+			}
+			for _, item := range list {
+				if item.Type != conversation.TypeDirect && item.PeerLastReadMessageID != nil {
+					t.Fatalf("conversation %d of type %s exposes a peer read marker", item.ID, item.Type)
+				}
+				if cookie == secondCookie && item.ID == personal.ID {
+					t.Fatal("another user's personal conversation must be absent from the list")
+				}
 			}
 		}
-		assertUnread(firstCookie, true)
-		assertUnread(alternateCookie, true)
-		assertUnread(secondCookie, true)
+		assertReadState(firstCookie, true, 0)
+		assertReadState(alternateCookie, true, 0)
+		assertReadState(secondCookie, true, 0)
 
 		eventClient := &http.Client{Transport: client.Transport, Timeout: 5 * time.Second}
 		eventsURL := baseURL + "/conversations/events"
-		firstStream := openConversationEventStream(t, ctx, eventClient, eventsURL, firstCookie)
-		alternateStream := openConversationEventStream(t, ctx, eventClient, eventsURL, alternateCookie)
+		streamCtx, stopStreams := context.WithCancel(ctx)
+		defer stopStreams()
+		firstStream := openConversationEventStream(t, streamCtx, eventClient, eventsURL, firstCookie)
+		alternateStream := openConversationEventStream(t, streamCtx, eventClient, eventsURL, alternateCookie)
+		secondStream := openConversationEventStream(t, streamCtx, eventClient, eventsURL, secondCookie)
 		setMarker(direct.ID, newer, firstCookie, http.StatusNoContent)
 		assertEventFrame(t, firstStream, conversationsChangedFrame)
 		assertEventFrame(t, alternateStream, conversationsChangedFrame)
-		assertUnread(firstCookie, false)
-		assertUnread(alternateCookie, false)
-		assertUnread(secondCookie, true)
+		assertEventFrame(t, secondStream, conversationsChangedFrame)
+		assertReadState(firstCookie, false, 0)
+		assertReadState(alternateCookie, false, 0)
+		assertReadState(secondCookie, true, newer)
 
 		setMarker(direct.ID, newer, alternateCookie, http.StatusNoContent)
 		setMarker(direct.ID, older, alternateCookie, http.StatusNoContent)
+		setMarker(direct.ID, messageIDs[personal.ID][0], secondCookie, http.StatusNotFound)
+		// All streams have consumed the successful advance. No further events should arrive.
+		stopTimer := time.AfterFunc(200*time.Millisecond, stopStreams)
+		defer stopTimer.Stop()
+		for i, stream := range []io.ReadCloser{firstStream, alternateStream, secondStream} {
+			rest, err := io.ReadAll(stream)
+			if len(rest) != 0 || (err != nil && !errors.Is(err, context.Canceled)) {
+				t.Fatalf("stream %d after rejected or unchanged read markers: data=%q, error=%v", i, rest, err)
+			}
+		}
 		const readMarker = `SELECT last_read_message_id FROM conversations_members WHERE conversation_id = $1 AND user_id = $2`
 		var firstMarker, secondMarker sql.NullInt64
 		if err := db.QueryRowContext(ctx, readMarker, direct.ID, first.ID).Scan(&firstMarker); err != nil {
@@ -183,6 +217,37 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 		}
 		if !firstMarker.Valid || firstMarker.Int64 != newer || secondMarker.Valid {
 			t.Fatalf("markers = (%+v, %+v), want (%d, NULL)", firstMarker, secondMarker, newer)
+		}
+
+		// The sender can recover the peer's new marker by reading the list after reconnecting.
+		setMarker(direct.ID, older, secondCookie, http.StatusNoContent)
+		reconnectCtx, stopReconnect := context.WithCancel(ctx)
+		defer stopReconnect()
+		firstStream = openConversationEventStream(t, reconnectCtx, eventClient, eventsURL, firstCookie)
+		alternateStream = openConversationEventStream(t, reconnectCtx, eventClient, eventsURL, alternateCookie)
+		secondStream = openConversationEventStream(t, reconnectCtx, eventClient, eventsURL, secondCookie)
+		assertReadState(firstCookie, false, older)
+		assertReadState(alternateCookie, false, older)
+		assertReadState(secondCookie, false, newer)
+
+		setMarker(direct.ID, newer, secondCookie, http.StatusNoContent)
+		assertEventFrame(t, firstStream, conversationsChangedFrame)
+		assertEventFrame(t, alternateStream, conversationsChangedFrame)
+		assertEventFrame(t, secondStream, conversationsChangedFrame)
+		assertReadState(firstCookie, false, newer)
+		assertReadState(alternateCookie, false, newer)
+		assertReadState(secondCookie, false, newer)
+
+		setMarker(personal.ID, messageIDs[personal.ID][0], firstCookie, http.StatusNoContent)
+		assertEventFrame(t, firstStream, conversationsChangedFrame)
+		assertEventFrame(t, alternateStream, conversationsChangedFrame)
+		assertReadState(firstCookie, false, newer)
+		assertReadState(secondCookie, false, newer)
+		// Advancing a personal read marker must not notify a direct conversation peer.
+		stopPersonalTimer := time.AfterFunc(200*time.Millisecond, stopReconnect)
+		defer stopPersonalTimer.Stop()
+		if rest, err := io.ReadAll(secondStream); len(rest) != 0 || (err != nil && !errors.Is(err, context.Canceled)) {
+			t.Fatalf("peer stream after personal read marker: data=%q, error=%v", rest, err)
 		}
 	})
 	t.Run("history", func(t *testing.T) {
