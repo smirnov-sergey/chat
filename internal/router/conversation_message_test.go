@@ -14,13 +14,13 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create            func(context.Context, int64, int64, string) (*conversation.Message, error)
+	create            func(context.Context, int64, int64, string, *string) (*conversation.Message, error)
 	list              func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) error
 }
 
-func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string) (*conversation.Message, error) {
-	return fake.create(ctx, conversationID, userID, text)
+func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID *string) (*conversation.Message, error) {
+	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }
 
 func TestConversationMessageRoute(t *testing.T) {
@@ -39,9 +39,9 @@ func TestConversationMessageRoute(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			messages := fakeConversationMessageService{create: func(_ context.Context, conversationID, userID int64, text string) (*conversation.Message, error) {
+			messages := fakeConversationMessageService{create: func(_ context.Context, conversationID, userID int64, text string, clientMessageID *string) (*conversation.Message, error) {
 				calls++
-				if conversationID != 7 || userID != 42 || text != "hello" {
+				if conversationID != 7 || userID != 42 || text != "hello" || clientMessageID != nil {
 					t.Fatal("route must use path ID, session user and body text")
 				}
 				return &conversation.Message{ID: 9, ConversationID: conversationID, SenderUserID: userID, Text: text}, nil

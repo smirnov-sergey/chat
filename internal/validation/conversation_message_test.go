@@ -41,3 +41,39 @@ func TestValidateConversationMessageText(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateClientMessageID(t *testing.T) {
+	const valid = "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
+	for _, tt := range []struct {
+		name  string
+		id    string
+		valid bool
+	}{
+		{"UUID v4", valid, true},
+		{"uppercase", strings.ToUpper(valid), true},
+		{"variant 8", "00000000-0000-4000-8000-000000000000", true},
+		{"variant 9", "00000000-0000-4000-9000-000000000000", true},
+		{"variant a", "00000000-0000-4000-a000-000000000000", true},
+		{"empty", "", false},
+		{"nil UUID", "00000000-0000-0000-0000-000000000000", false},
+		{"wrong version", "0c9346c6-bc87-7a2d-b813-22c4110d3a14", false},
+		{"wrong variant", "0c9346c6-bc87-4a2d-c813-22c4110d3a14", false},
+		{"missing hyphen", strings.ReplaceAll(valid, "-", ""), false},
+		{"invalid hex", "0g9346c6-bc87-4a2d-b813-22c4110d3a14", false},
+		{"truncated", valid[:len(valid)-1], false},
+		{"surrounding spaces", " " + valid + " ", false},
+		{"trailing newline", valid + "\n", false},
+		{"URN prefix", "urn:uuid:" + valid, false},
+		{"braces", "{" + valid + "}", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validation.ValidateClientMessageID(tt.id)
+			if tt.valid && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tt.valid && !errors.Is(err, validation.ErrInvalidClientMessageID) {
+				t.Fatalf("error = %v, want invalid client message ID", err)
+			}
+		})
+	}
+}

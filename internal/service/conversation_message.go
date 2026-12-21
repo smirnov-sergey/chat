@@ -93,7 +93,7 @@ func (s *ConversationMessageService) checkHistoryAccess(ctx context.Context, con
 	return ctx.Err()
 }
 
-func (s *ConversationMessageService) Create(ctx context.Context, conversationID, currentUserID int64, text string) (*conversation.Message, error) {
+func (s *ConversationMessageService) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID *string) (*conversation.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -106,8 +106,14 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 		return nil, err
 	}
 
+	if clientMessageID != nil {
+		if err := validation.ValidateClientMessageID(*clientMessageID); err != nil {
+			return nil, err
+		}
+	}
+
 	mentionedUsernames := extractMentionUsernames(text)
-	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, nil, mentionedUsernames...)
+	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, clientMessageID, mentionedUsernames...)
 	if err != nil {
 		return nil, fmt.Errorf("create conversation message: %w", err)
 	}

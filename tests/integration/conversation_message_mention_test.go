@@ -31,11 +31,12 @@ func TestConversationMessageStoreEnqueuesUserMentions(t *testing.T) {
 	messages := service.NewConversationMessageService(nil, nil, store, &subscriptions)
 
 	const text = "@Anna, привет! @ANNA, это тебе. @ivan @oleg"
-	message, err := messages.Create(ctx, group.ID, ids[0], text)
+	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
+	message, err := messages.Create(ctx, group.ID, ids[0], text, &clientMessageID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if message.Text != text {
+	if message.Text != text || message.ClientMessageID == nil || *message.ClientMessageID != clientMessageID {
 		t.Fatalf("stored message = %q, want %q", message.Text, text)
 	}
 	assertConversationMessage(t, ctx, db, *message)
