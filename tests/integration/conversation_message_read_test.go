@@ -21,11 +21,11 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	older, _, err := store.Create(ctx, direct.ID, ids[0], "older message", nil)
+	older, _, err := store.Create(ctx, direct.ID, ids[0], "older message", newTestClientMessageID(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, _, err := store.Create(ctx, direct.ID, ids[0], "newer message", nil)
+	newer, _, err := store.Create(ctx, direct.ID, ids[0], "newer message", newTestClientMessageID(t))
 	if err != nil {
 		t.Fatal(err)
 	}

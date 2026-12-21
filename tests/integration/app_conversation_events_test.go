@@ -21,7 +21,7 @@ import (
 const messagesChangedFrame = "event: messages_changed\ndata: {}\n\n"
 const conversationsChangedFrame = "event: conversations_changed\ndata: {}\n\n"
 
-func appMessageBody(t *testing.T, text string) string {
+func newTestClientMessageID(t *testing.T) string {
 	t.Helper()
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
@@ -29,8 +29,12 @@ func appMessageBody(t *testing.T, text string) string {
 	}
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
-	clientMessageID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
-	body, err := json.Marshal(dto.ConversationMessageRequest{Text: text, ClientMessageID: clientMessageID})
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
+func appMessageBody(t *testing.T, text string) string {
+	t.Helper()
+	body, err := json.Marshal(dto.ConversationMessageRequest{Text: text, ClientMessageID: newTestClientMessageID(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -93,8 +93,9 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 	}
 
 	t.Run("history", func(t *testing.T) {
-		legacy := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[0], Text: "Старое сообщение", CreatedAt: now}
-		if err := repo.Create(ctx, &legacy); err != nil {
+		otherClientID := newTestClientMessageID(t)
+		other := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[0], Text: "Другое сообщение", CreatedAt: now, ClientMessageID: &otherClientID}
+		if err := repo.Create(ctx, &other); err != nil {
 			t.Fatal(err)
 		}
 		for _, tt := range []struct {
@@ -102,8 +103,8 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 			load func() (*conversation.MessagePage, error)
 			want []conversation.Message
 		}{
-			{"latest", func() (*conversation.MessagePage, error) { return repo.List(ctx, direct.ID, nil) }, []conversation.Message{legacy, messages[1], messages[0]}},
-			{"after cursor", func() (*conversation.MessagePage, error) { return repo.ListAfter(ctx, direct.ID, 0) }, []conversation.Message{messages[0], messages[1], legacy}},
+			{"latest", func() (*conversation.MessagePage, error) { return repo.List(ctx, direct.ID, nil) }, []conversation.Message{other, messages[1], messages[0]}},
+			{"after cursor", func() (*conversation.MessagePage, error) { return repo.ListAfter(ctx, direct.ID, 0) }, []conversation.Message{messages[0], messages[1], other}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				page, err := tt.load()
@@ -169,11 +170,13 @@ func TestConversationMessageRepositoryCreate(t *testing.T) {
 		{"personal", personal.ID, ids[0]},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			clientMessageID := newTestClientMessageID(t)
 			message := conversation.Message{
-				ConversationID: tt.conversationID,
-				SenderUserID:   tt.senderUserID,
-				Text:           "  Привет! 👋\nВторая строка\t ",
-				CreatedAt:      now,
+				ConversationID:  tt.conversationID,
+				SenderUserID:    tt.senderUserID,
+				ClientMessageID: &clientMessageID,
+				Text:            "  Привет! 👋\nВторая строка\t ",
+				CreatedAt:       now,
 			}
 			if err := repo.Create(ctx, &message); err != nil {
 				t.Fatal(err)
@@ -207,7 +210,8 @@ func TestConversationMessageRepositoryCreateErrors(t *testing.T) {
 		{"unknown sender", personal.ID, -1, "conversations_messages_sender_user_id_fkey"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			message := conversation.Message{ID: 42, ConversationID: tt.conversationID, SenderUserID: tt.senderUserID, Text: "text", CreatedAt: now}
+			clientMessageID := newTestClientMessageID(t)
+			message := conversation.Message{ID: 42, ConversationID: tt.conversationID, SenderUserID: tt.senderUserID, Text: "text", CreatedAt: now, ClientMessageID: &clientMessageID}
 			before := message
 			err := repo.Create(ctx, &message)
 			var pgErr *pgconn.PgError
@@ -222,7 +226,8 @@ func TestConversationMessageRepositoryCreateErrors(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
 		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		message := conversation.Message{ID: 42, ConversationID: personal.ID, SenderUserID: ids[0], Text: "text", CreatedAt: now}
+		clientMessageID := newTestClientMessageID(t)
+		message := conversation.Message{ID: 42, ConversationID: personal.ID, SenderUserID: ids[0], Text: "text", CreatedAt: now, ClientMessageID: &clientMessageID}
 		before := message
 		if err := repo.Create(canceledCtx, &message); !errors.Is(err, context.Canceled) {
 			t.Fatalf("create error = %v, want context.Canceled", err)
@@ -261,7 +266,8 @@ func TestConversationMessageRepositoryCreateTransaction(t *testing.T) {
 			}
 			defer tx.Rollback()
 			repo := repository.NewConversationMessageRepository(tx)
-			message := conversation.Message{ConversationID: personal.ID, SenderUserID: ids[0], Text: "text", CreatedAt: now}
+			clientMessageID := newTestClientMessageID(t)
+			message := conversation.Message{ConversationID: personal.ID, SenderUserID: ids[0], Text: "text", CreatedAt: now, ClientMessageID: &clientMessageID}
 			if err := repo.Create(ctx, &message); err != nil {
 				t.Fatal(err)
 			}

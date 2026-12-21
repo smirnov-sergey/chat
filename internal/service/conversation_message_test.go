@@ -29,11 +29,11 @@ func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, con
 }
 
 type fakeConversationMessageStore struct {
-	create            func(context.Context, int64, int64, string, *string, []string) (*conversation.Message, []int64, error)
+	create            func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) (bool, error)
 }
 
-func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID *string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID, mentionedUsernames)
 }
 
@@ -63,9 +63,9 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 	clientID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text, ClientMessageID: &clientID, CreatedAt: time.Now().UTC().Truncate(time.Microsecond)}
 	calls := 0
-	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, gotText string, clientMessageID *string, usernames []string) (*conversation.Message, []int64, error) {
+	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, gotText string, clientMessageID string, usernames []string) (*conversation.Message, []int64, error) {
 		calls++
-		if gotCtx != ctx || id != 7 || userID != 42 || gotText != text || clientMessageID == nil || *clientMessageID != clientID {
+		if gotCtx != ctx || id != 7 || userID != 42 || gotText != text || clientMessageID != clientID {
 			t.Fatal("store must receive original context, IDs, client message ID and unchanged text")
 		}
 		if len(usernames) != 0 {
@@ -108,7 +108,7 @@ func TestConversationMessageServiceCreatePassesMentions(t *testing.T) {
 	want := &conversation.Message{ID: 19, ConversationID: 7, SenderUserID: 42, Text: text}
 	var subscriptions events.Subscriptions
 	store := fakeConversationMessageStore{
-		create: func(_ context.Context, _ int64, _ int64, gotText string, _ *string, usernames []string) (*conversation.Message, []int64, error) {
+		create: func(_ context.Context, _ int64, _ int64, gotText string, _ string, usernames []string) (*conversation.Message, []int64, error) {
 			if gotText != text || !slices.Equal(usernames, []string{"anna", "boris"}) {
 				t.Fatalf("store input = (%q, %v), want original text and usernames anna, boris", gotText, usernames)
 			}
@@ -153,7 +153,7 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 	defer unsubscribe()
 	listSignals, _ := subscriptions.SubscribeList(43, []byte("recipient-session-hash"))
 	for _, want := range []error{conversation.ErrNotFound, conversation.ErrClientMessageIDConflict, context.Canceled, errors.New("database unavailable")} {
-		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string, *string, []string) (*conversation.Message, []int64, error) {
+		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error) {
 			return &conversation.Message{ID: 19}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		}}
 		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text", "0c9346c6-bc87-4a2d-b813-22c4110d3a14")

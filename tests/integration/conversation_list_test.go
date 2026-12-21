@@ -76,6 +76,8 @@ func TestConversationRepositoryListByUser(t *testing.T) {
 		{ConversationID: first.ID, SenderUserID: ids[1], Text: "После перевода часов", CreatedAt: newest.CreatedAt},
 		{ConversationID: foreign.ID, SenderUserID: ids[1], Text: "Чужая переписка", CreatedAt: now.Add(5 * time.Hour)},
 	} {
+		clientMessageID := newTestClientMessageID(t)
+		message.ClientMessageID = &clientMessageID
 		if err := messages.Create(ctx, &message); err != nil {
 			t.Fatal(err)
 		}
@@ -144,6 +146,10 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 			Kind:           kind,
 			Text:           "Запись в истории",
 			CreatedAt:      now,
+		}
+		if kind == conversation.MessageKindSent {
+			clientMessageID := newTestClientMessageID(t)
+			message.ClientMessageID = &clientMessageID
 		}
 		if err := messages.Create(ctx, &message); err != nil {
 			t.Fatal(err)

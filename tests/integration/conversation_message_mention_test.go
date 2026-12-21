@@ -71,7 +71,7 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 	store := repository.NewConversationMessageStore(db)
 
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
-	message, userIDs, err := store.Create(ctx, group.ID, ids[0], "@anna, привет!", &clientMessageID, "anna")
+	message, userIDs, err := store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, "anna")
 	var pgErr *pgconn.PgError
 	if message != nil || userIDs != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_mention_task" {
 		t.Fatalf("create message = (%+v, %v, %v), want the queue constraint violation", message, userIDs, err)
@@ -89,7 +89,7 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 	if _, err := db.ExecContext(ctx, "ALTER TABLE task_queue_user_mentions DROP CONSTRAINT reject_mention_task"); err != nil {
 		t.Fatal(err)
 	}
-	message, _, err = store.Create(ctx, group.ID, ids[0], "@anna, привет!", &clientMessageID, "anna")
+	message, _, err = store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, "anna")
 	if err != nil || message == nil || message.ClientMessageID == nil || *message.ClientMessageID != clientMessageID {
 		t.Fatalf("retry after rollback = (%+v, %v), want a new message", message, err)
 	}

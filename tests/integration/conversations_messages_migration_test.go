@@ -80,7 +80,7 @@ func TestConversationsMessagesMigration(t *testing.T) {
 	}
 
 	const insertMessage = `INSERT INTO conversations_messages
-		(conversation_id, sender_user_id, text, created_at) VALUES ($1, $2, $3, $4)`
+		(conversation_id, sender_user_id, text, created_at, client_message_id) VALUES ($1, $2, $3, $4, gen_random_uuid())`
 	messages := []conversation.Message{
 		{ConversationID: direct.ID, SenderUserID: userIDs[0], Text: "Привет! 👋\nВторая строка", CreatedAt: now},
 		{ConversationID: direct.ID, SenderUserID: userIDs[1], Text: "Привет!", CreatedAt: now},
@@ -130,8 +130,8 @@ func TestConversationsMessagesMigration(t *testing.T) {
 
 	t.Run("duplicate ID", func(t *testing.T) {
 		_, err := db.ExecContext(ctx, `INSERT INTO conversations_messages
-			(id, conversation_id, sender_user_id, text, created_at)
-			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5)`,
+			(id, conversation_id, sender_user_id, text, created_at, client_message_id)
+			OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, gen_random_uuid())`,
 			messages[0].ID, direct.ID, userIDs[0], "duplicate", now)
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "conversations_messages_pkey" {

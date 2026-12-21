@@ -19,7 +19,7 @@ func NewConversationMessageStore(db *sql.DB) *ConversationMessageStore {
 	return &ConversationMessageStore{db: db}
 }
 
-func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID *string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -48,29 +48,27 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	messageRepository := NewConversationMessageRepository(tx)
-	if clientMessageID != nil {
-		existing, err := messageRepository.FindByClientMessageID(ctx, conversationID, currentUserID, *clientMessageID)
-		if err != nil {
-			return nil, nil, err
+	existing, err := messageRepository.FindByClientMessageID(ctx, conversationID, currentUserID, clientMessageID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if existing != nil {
+		if existing.Text != text {
+			return nil, nil, conversation.ErrClientMessageIDConflict
 		}
 
-		if existing != nil {
-			if existing.Text != text {
-				return nil, nil, conversation.ErrClientMessageIDConflict
-			}
-
-			if err := tx.Commit(); err != nil {
-				return nil, nil, fmt.Errorf("commit conversation message retry: %w", err)
-			}
-
-			return existing, userIDs, nil
+		if err := tx.Commit(); err != nil {
+			return nil, nil, fmt.Errorf("commit conversation message retry: %w", err)
 		}
+
+		return existing, userIDs, nil
 	}
 
 	message := &conversation.Message{
 		ConversationID:  conversationID,
 		SenderUserID:    currentUserID,
-		ClientMessageID: clientMessageID,
+		ClientMessageID: &clientMessageID,
 		Text:            text,
 		CreatedAt:       time.Now().UTC(),
 	}

@@ -27,7 +27,7 @@ func TestTaskQueueRepositoryLockNextUserMention(t *testing.T) {
 	messages := repository.NewConversationMessageStore(db)
 	addTask := func(availableAt time.Time, failedAt *time.Time, attempts int) taskqueue.UserMentionTask {
 		t.Helper()
-		message, _, err := messages.Create(ctx, group.ID, userIDs[0], "@anna", nil)
+		message, _, err := messages.Create(ctx, group.ID, userIDs[0], "@anna", newTestClientMessageID(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +108,7 @@ func TestTaskQueueRepositoryCompleteUserMention(t *testing.T) {
 			db, userIDs := conversationTestDB(t, ctx)
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
-			message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", nil)
+			message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", newTestClientMessageID(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +203,7 @@ func TestTaskQueueRepositoryScheduleRetryAndMarkFailed(t *testing.T) {
 	db, userIDs := conversationTestDB(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
-	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", nil)
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", newTestClientMessageID(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestTaskQueueRepositoryEnqueueUserMentions(t *testing.T) {
 	store := repository.NewConversationMessageStore(db)
 	createMessage := func(conversationID int64, text string) int64 {
 		t.Helper()
-		message, _, err := store.Create(ctx, conversationID, ownerID, text, nil)
+		message, _, err := store.Create(ctx, conversationID, ownerID, text, newTestClientMessageID(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -409,11 +409,13 @@ func TestTaskQueueRepositoryEnqueueUserMentionsRollsBackOnFailure(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
+	clientMessageID := newTestClientMessageID(t)
 	message := &conversation.Message{
-		ConversationID: group.ID,
-		SenderUserID:   userIDs[0],
-		Text:           "@anna",
-		CreatedAt:      now,
+		ConversationID:  group.ID,
+		SenderUserID:    userIDs[0],
+		ClientMessageID: &clientMessageID,
+		Text:            "@anna",
+		CreatedAt:       now,
 	}
 	if err := repository.NewConversationMessageRepository(tx).Create(ctx, message); err != nil {
 		t.Fatal(err)

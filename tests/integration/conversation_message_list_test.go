@@ -39,13 +39,15 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 	}
 	var messages []conversation.Message
 	for i := 0; i < 105; i++ {
-		message := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[i%2], Text: fmt.Sprintf("Сообщение %d 👋", i), CreatedAt: now}
+		clientMessageID := newTestClientMessageID(t)
+		message := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[i%2], Text: fmt.Sprintf("Сообщение %d 👋", i), CreatedAt: now, ClientMessageID: &clientMessageID}
 		if err := repo.Create(ctx, &message); err != nil {
 			t.Fatal(err)
 		}
 		messages = append(messages, message)
 		// Interleaving another conversation creates gaps in this conversation's IDs.
-		note := conversation.Message{ConversationID: personal.ID, SenderUserID: ids[0], Text: "Заметка", CreatedAt: now}
+		noteClientID := newTestClientMessageID(t)
+		note := conversation.Message{ConversationID: personal.ID, SenderUserID: ids[0], Text: "Заметка", CreatedAt: now, ClientMessageID: &noteClientID}
 		if err := repo.Create(ctx, &note); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +119,8 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 		}
 		beforeID = page.NextCursor
 		if pageNumber == 0 {
-			message := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[0], Text: "Новое сообщение", CreatedAt: now.Add(time.Second)}
+			clientMessageID := newTestClientMessageID(t)
+			message := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[0], Text: "Новое сообщение", CreatedAt: now.Add(time.Second), ClientMessageID: &clientMessageID}
 			if err := repo.Create(ctx, &message); err != nil {
 				t.Fatal(err)
 			}
