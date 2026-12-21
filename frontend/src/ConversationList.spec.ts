@@ -214,6 +214,63 @@ test('shows a message preview and keeps the conversation forms collapsed by defa
   ])
 })
 
+test('shows read receipts only for outgoing ordinary previews in direct and group conversations', async () => {
+  const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог'), has_unread: true, peer_last_read_message_id: 11 }
+  const group = { ...groupConversation, last_message: message(13, 9, 'Группа'), group_max_read_message_id: 13 }
+  const incoming = { ...aliceConversation, id: 20, last_message: { ...message(14, 20, 'Входящее'), sender_user_id: 2 } }
+  const system = { ...groupConversation, id: 21, last_message: { ...message(15, 21, 'Системное'), kind: 'joined_by_link' } }
+  const personal = { ...favoritesConversation, last_message: message(16, 6, 'Заметка') }
+  const empty = { ...groupConversation, id: 22 }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, incoming, system, personal, empty])))
+
+  const wrapper = mountList()
+  await flushPromises()
+  const rows = wrapper.findAll('.conversation-list button')
+  expect(rows[0].get('.message-read-receipt').text()).toBe('✓')
+  expect(rows[0].get('.message-read-receipt').attributes('aria-label')).toBe('Отправлено')
+  expect(rows[0].attributes('aria-describedby')).toBe('conversation-unread-8 conversation-receipt-8')
+  expect(rows[1].get('.message-read-receipt').text()).toBe('✓✓')
+  expect(rows[1].get('.message-read-receipt').attributes('aria-label')).toBe('Прочитано')
+  expect(rows[1].attributes('aria-describedby')).toBe('conversation-receipt-9')
+  for (const row of rows.slice(2)) {
+    expect(row.find('.message-read-receipt').exists()).toBe(false)
+    expect(row.attributes('aria-describedby')).toBeUndefined()
+  }
+})
+
+test('updates preview read receipts after list events and removes the status for incoming previews', async () => {
+  const streams = stubEventSource()
+  const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог') }
+  const group = { ...groupConversation, last_message: message(13, 9, 'Группа'), group_max_read_message_id: 13 }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([direct, group]))
+    .mockResolvedValueOnce(Response.json([
+      { ...direct, peer_last_read_message_id: 12 },
+      { ...group, group_max_read_message_id: undefined },
+    ]))
+    .mockResolvedValueOnce(Response.json([
+      { ...direct, last_message: { ...message(14, 8, 'Ответ'), sender_user_id: 2 }, peer_last_read_message_id: 12 },
+      { ...group, group_max_read_message_id: undefined },
+    ]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.get('#conversation-receipt-8').text()).toBe('✓')
+  expect(wrapper.get('#conversation-receipt-9').text()).toBe('✓✓')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('#conversation-receipt-8').text()).toBe('✓✓')
+  expect(wrapper.get('#conversation-receipt-9').text()).toBe('✓')
+
+  streams[0].dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.find('#conversation-receipt-8').exists()).toBe(false)
+  expect(wrapper.findAll('.conversation-list button')[0].attributes('aria-describedby')).toBeUndefined()
+  expect(wrapper.get('#conversation-receipt-9').text()).toBe('✓')
+})
+
 test('allows retrying a failed request', async () => {
   const fetchMock = vi
     .fn()

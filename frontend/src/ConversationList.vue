@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import GroupSettings from './GroupSettings.vue'
+import MessageReadReceipt from './MessageReadReceipt.vue'
 import { parseInviteeUsernames } from './groupInvitees'
 import {
   createDirectConversation,
@@ -16,7 +17,7 @@ type ListState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; conversations: ConversationSummary[] }
 
-defineProps<{ currentUserId: number; currentUsername: string }>()
+const props = defineProps<{ currentUserId: number; currentUsername: string }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
@@ -64,6 +65,29 @@ const groupErrors = {
 
 function conversationInitial(title: string) {
   return Array.from(title.trim())[0]?.toLocaleUpperCase('ru-RU') ?? ''
+}
+
+function hasPreviewReadReceipt(conversation: ConversationSummary) {
+  return conversation.type !== 'personal' && conversation.last_message?.kind === 'sent' &&
+    conversation.last_message.sender_user_id === props.currentUserId
+}
+
+function isPreviewRead(conversation: ConversationSummary) {
+  const marker = conversation.type === 'group'
+    ? conversation.group_max_read_message_id
+    : conversation.peer_last_read_message_id
+  return marker !== undefined && conversation.last_message !== null && conversation.last_message.id <= marker
+}
+
+function conversationDescription(conversation: ConversationSummary) {
+  const ids = []
+  if (conversation.has_unread) {
+    ids.push(`conversation-unread-${conversation.id}`)
+  }
+  if (hasPreviewReadReceipt(conversation)) {
+    ids.push(`conversation-receipt-${conversation.id}`)
+  }
+  return ids.join(' ') || undefined
 }
 
 async function openConversation(conversationId: number) {
@@ -308,7 +332,7 @@ defineExpose({ refresh: load, openAfterRefresh })
               type="button"
               :aria-current="conversation.id === selectedConversationId ? 'true' : undefined"
               :aria-labelledby="`conversation-title-${conversation.id}`"
-              :aria-describedby="conversation.has_unread ? `conversation-unread-${conversation.id}` : undefined"
+              :aria-describedby="conversationDescription(conversation)"
               :disabled="pendingAction === 'favorites' || pendingAction === 'group'"
               @click="openConversation(conversation.id)"
             >
@@ -326,8 +350,13 @@ defineExpose({ refresh: load, openAfterRefresh })
                 >
                   {{ conversation.title }}
                 </span>
-                <span v-if="conversation.last_message" class="conversation-preview">
-                  {{ conversation.last_message.text }}
+                <span v-if="conversation.last_message" class="conversation-preview-line">
+                  <span class="conversation-preview">{{ conversation.last_message.text }}</span>
+                  <MessageReadReceipt
+                    v-if="hasPreviewReadReceipt(conversation)"
+                    :id="`conversation-receipt-${conversation.id}`"
+                    :read="isPreviewRead(conversation)"
+                  />
                 </span>
               </span>
               <span
@@ -566,11 +595,24 @@ defineExpose({ refresh: load, openAfterRefresh })
   line-height: 1.3;
 }
 
+.conversation-preview-line {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.conversation-preview-line .message-read-receipt {
+  flex: none;
+}
+
 .conversation-title-unread {
   color: var(--color-accent-strong);
 }
 
 .conversation-preview {
+  flex: 1;
+  min-width: 0;
   color: var(--color-text-muted);
   font-size: 0.875rem;
   line-height: 1.3;
