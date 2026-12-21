@@ -484,9 +484,15 @@ test.each([
   { edit: undefined, expected: '' },
   { edit: 'Новый черновик', expected: 'Новый черновик' },
 ])('recovers the sent message and leaves $expected in the composer', async ({ edit, expected }) => {
+  let clientMessageId: string | undefined
   const fetchMock = stubFetch()
-    .mockRejectedValueOnce(new TypeError('Network request failed'))
-    .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
+    .mockImplementationOnce(async (request) => {
+      clientMessageId = (await request.json()).client_message_id
+      throw new TypeError('Network request failed')
+    })
+    .mockImplementationOnce(async () => Response.json({
+      messages: [{ ...savedMessage, client_message_id: clientMessageId }], next_cursor: null,
+    }))
   const wrapper = await openHistory()
   await wrapper.get('textarea').setValue(draft)
   await wrapper.get('form').trigger('submit')
@@ -508,11 +514,24 @@ test.each([
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
-test('keeps the draft when the matching text belongs to an older or incoming message', async () => {
+test.each([
+  { scenario: 'legacy message without client ID', message: { ...savedMessage }, matchingClientID: false },
+  { scenario: 'outgoing message with another client ID', message: { ...savedMessage, client_message_id: '98b70985-cc56-4df5-b39f-b951a9976712' }, matchingClientID: false },
+  { scenario: 'incoming message with the same client ID', message: incomingForReading, matchingClientID: true },
+  { scenario: 'outgoing message with the same client ID and different text', message: { ...savedMessage, text: 'Другой текст' }, matchingClientID: true },
+  { scenario: 'message from another conversation with the same client ID', message: { ...savedMessage, conversation_id: 9 }, matchingClientID: true },
+])('keeps the draft when history contains $scenario', async ({ message, matchingClientID }) => {
+  let clientMessageId: string | undefined
   stubFetch([savedMessage])
-    .mockRejectedValueOnce(new TypeError('Network request failed'))
-    .mockResolvedValueOnce(Response.json({
-      messages: [{ ...incomingForReading, id: savedMessage.id + 1 }],
+    .mockImplementationOnce(async (request) => {
+      clientMessageId = (await request.json()).client_message_id
+      throw new TypeError('Network request failed')
+    })
+    .mockImplementationOnce(async () => Response.json({
+      messages: [{
+        ...message, id: savedMessage.id + 1,
+        ...(matchingClientID ? { client_message_id: clientMessageId } : {}),
+      }],
       next_cursor: null,
     }))
   const wrapper = await openHistory()

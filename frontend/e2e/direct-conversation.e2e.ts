@@ -1,5 +1,6 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, test, type Page, type Response, type Route } from '@playwright/test'
+import type { ConversationMessage } from '../src/api/conversations'
 import { narrowViewport, registerUser, sendMessage, signIn } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 
@@ -228,12 +229,13 @@ test('reopens the conversation at the first unread message after a partial read'
 async function stubLongHistory(page: Page, firstUnreadId?: number) {
   const createdAt = '2026-12-17T10:00:00Z'
   const readMarkers: number[] = []
-  const messages = Array.from({ length: 40 }, (_, index) => ({
+  const messages: ConversationMessage[] = Array.from({ length: 40 }, (_, index) => ({
     id: 40 - index,
     conversation_id: 1,
     sender_user_id: 2,
     sender_username: 'boris',
-    kind: 'sent',
+    kind: 'sent' as const,
+    client_message_id: randomUUID(),
     text: `Сообщение ${40 - index}`,
     created_at: createdAt,
   }))
@@ -280,8 +282,8 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
           : { messages: messages.slice(0, 30), next_cursor: 11 },
     })
   })
-  function appendMessage(text: string, sender: { sender_user_id: number; sender_username: string }) {
-    const message = { ...messages[0], ...sender, id: messages[0].id + 1, text }
+  function appendMessage(text: string, sender: { sender_user_id: number; sender_username: string }, clientMessageId: string = randomUUID()) {
+    const message = { ...messages[0], ...sender, id: messages[0].id + 1, text, client_message_id: clientMessageId }
     messages.unshift(message)
     return message
   }
@@ -640,7 +642,8 @@ test('recovers a saved outgoing message without duplicating it on another refres
     if (request.method() !== 'POST') return route.fallback()
 
     sendAttempts += 1
-    saved = appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+    const body = request.postDataJSON()
+    saved = appendMessage(body.text, { sender_user_id: 1, sender_username: 'alice' }, body.client_message_id)
     return route.fulfill({ status: 500 })
   })
 
@@ -667,7 +670,7 @@ test('recovers a saved outgoing message without duplicating it on another refres
   await page.route((url) => url.pathname === '/api/conversations/1/messages' && url.searchParams.has('after_id'), (route) => {
     if (!saved) throw new Error('Expected the first send to save a message')
 
-    const newerMessage = { ...saved, id: saved.id + 1, text: newerText }
+    const newerMessage = { ...saved, id: saved.id + 1, text: newerText, client_message_id: randomUUID() }
     return route.fulfill({ json: { messages: [saved, newerMessage], next_cursor: null } })
   })
 
@@ -685,7 +688,8 @@ test('preserves the edited draft when refreshing history recovers a sent message
     const request = route.request()
     if (request.method() !== 'POST') return route.fallback()
 
-    appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+    const body = request.postDataJSON()
+    appendMessage(body.text, { sender_user_id: 1, sender_username: 'alice' }, body.client_message_id)
     return route.fulfill({ status: 500 })
   })
 
@@ -714,25 +718,41 @@ test('preserves the edited draft when refreshing history recovers a sent message
 
 const draftAfterSendError = 'Черновик после ошибки отправки'
 
-for (const { scenario, text, sender } of [
+for (const { scenario, text, sender, sameClientID } of [
   {
     scenario: 'an incoming message with the same text',
     text: draftAfterSendError,
     sender: { sender_user_id: 2, sender_username: 'boris' },
+    sameClientID: true,
   },
   {
     scenario: 'a new outgoing message with different text',
     text: 'Другое исходящее сообщение',
     sender: { sender_user_id: 1, sender_username: 'alice' },
+    sameClientID: false,
+  },
+  {
+    scenario: 'a new outgoing message with the same text but a different client ID',
+    text: draftAfterSendError,
+    sender: { sender_user_id: 1, sender_username: 'alice' },
+    sameClientID: false,
+  },
+  {
+    scenario: 'an outgoing message with the same client ID but different text',
+    text: 'Другой текст с тем же идентификатором',
+    sender: { sender_user_id: 1, sender_username: 'alice' },
+    sameClientID: true,
   },
 ]) {
   test(`preserves the draft when a history refresh finds ${scenario}`, async ({ page }) => {
     const { appendMessage } = await stubLongHistory(page)
+    let attemptedClientID: string | undefined
     // Stop SSE reconnects so the message arrives through the manual refresh.
     await page.route('**/api/conversations/1/events', (route) => route.fulfill({ status: 204 }))
     await page.route('**/api/conversations/1/messages', (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
 
+      attemptedClientID = route.request().postDataJSON().client_message_id
       return route.fulfill({ status: 500 })
     })
 
@@ -750,7 +770,8 @@ for (const { scenario, text, sender } of [
     await expect(sendError).toBeVisible()
     await expect(refreshedMessage).toHaveCount(0)
 
-    appendMessage(text, sender)
+    expect(attemptedClientID).toBeDefined()
+    appendMessage(text, sender, sameClientID ? attemptedClientID : undefined)
     await refresh.click()
 
     await expect(refreshedMessage).toBeVisible()
@@ -806,7 +827,8 @@ test('clears the draft when a history refresh recovers the sent message among ot
     if (request.method() !== 'POST') return route.fallback()
 
     appendIncomingMessage(before)
-    appendMessage(request.postDataJSON().text, sender)
+    const body = request.postDataJSON()
+    appendMessage(body.text, sender, body.client_message_id)
     appendMessage(after, sender)
     return route.fulfill({ status: 500 })
   })
@@ -846,8 +868,9 @@ async function stubPaginatedSendRecovery(
   await page.route((url) => url.pathname === '/api/conversations/1/messages', async (route) => {
     const request = route.request()
     if (request.method() === 'POST') {
+      const body = request.postDataJSON()
       const storeSentMessage = () =>
-        appendMessage(request.postDataJSON().text, { sender_user_id: 1, sender_username: 'alice' })
+        appendMessage(body.text, { sender_user_id: 1, sender_username: 'alice' }, body.client_message_id)
       if (savedMessagePage === 'first') {
         firstMessage = storeSentMessage()
         appendIncomingMessage(otherText)

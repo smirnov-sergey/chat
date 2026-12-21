@@ -89,7 +89,7 @@ const isLoadingNew = ref(false)
 const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
-let unconfirmedSend: { text: string; afterId: number; clientMessageId: string } | null = null
+let unconfirmedSend: { text: string; clientMessageId: string } | null = null
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
@@ -303,8 +303,9 @@ async function refreshHistory() {
   if (!refreshed || !attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
     return
   }
-  if (!history.messages.some((message) => message.id > attempt.afterId && message.kind === 'sent' &&
-    message.sender_user_id === props.currentUserId && message.text === attempt.text)) {
+  if (!history.messages.some((message) => message.kind === 'sent' &&
+    message.conversation_id === props.conversationId && message.sender_user_id === props.currentUserId &&
+    message.client_message_id === attempt.clientMessageId && message.text === attempt.text)) {
     return
   }
 
@@ -447,7 +448,7 @@ async function send() {
 
   const attempt = unconfirmedSend?.text === draft.value
     ? unconfirmedSend
-    : { text: draft.value, afterId: history.messages.at(-1)?.id ?? 0, clientMessageId: crypto.randomUUID() }
+    : { text: draft.value, clientMessageId: crypto.randomUUID() }
   pendingAction.value = 'sending'
   sendError.value = null
   sendRecovered.value = false
