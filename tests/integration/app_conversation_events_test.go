@@ -5,7 +5,9 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -19,14 +21,26 @@ import (
 const messagesChangedFrame = "event: messages_changed\ndata: {}\n\n"
 const conversationsChangedFrame = "event: conversations_changed\ndata: {}\n\n"
 
-func sendAppConversationMessage(t *testing.T, ctx context.Context, client *http.Client, conversationURL string, cookie *http.Cookie, text string) dto.ConversationMessageResponse {
+func appMessageBody(t *testing.T, text string) string {
 	t.Helper()
-
-	body, err := json.Marshal(dto.ConversationMessageRequest{Text: text})
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		t.Fatal(err)
+	}
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	clientMessageID := fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:])
+	body, err := json.Marshal(dto.ConversationMessageRequest{Text: text, ClientMessageID: clientMessageID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, conversationURL+"/messages", bytes.NewReader(body))
+	return string(body)
+}
+
+func sendAppConversationMessage(t *testing.T, ctx context.Context, client *http.Client, conversationURL string, cookie *http.Cookie, text string) dto.ConversationMessageResponse {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, conversationURL+"/messages", bytes.NewReader([]byte(appMessageBody(t, text))))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +147,7 @@ func testAppConversationStreamsAfterLogout(t *testing.T, ctx context.Context, cl
 	}
 	request(http.MethodGet, eventsURL, "", logoutCookie, http.StatusUnauthorized)
 	request(http.MethodGet, listEventsURL, "", logoutCookie, http.StatusUnauthorized)
-	request(http.MethodPost, conversationURL+"/messages", `{"text":"Сообщение из второй сессии"}`, activeCookie, http.StatusCreated)
+	request(http.MethodPost, conversationURL+"/messages", appMessageBody(t, "Сообщение из второй сессии"), activeCookie, http.StatusCreated)
 	assertEventFrame(t, active, messagesChangedFrame)
 	assertEventFrame(t, activeList, conversationsChangedFrame)
 }

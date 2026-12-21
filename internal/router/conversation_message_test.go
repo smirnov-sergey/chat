@@ -14,12 +14,12 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create            func(context.Context, int64, int64, string, *string) (*conversation.Message, error)
+	create            func(context.Context, int64, int64, string, string) (*conversation.Message, error)
 	list              func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) error
 }
 
-func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID *string) (*conversation.Message, error) {
+func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }
 
@@ -39,9 +39,9 @@ func TestConversationMessageRoute(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			messages := fakeConversationMessageService{create: func(_ context.Context, conversationID, userID int64, text string, clientMessageID *string) (*conversation.Message, error) {
+			messages := fakeConversationMessageService{create: func(_ context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
 				calls++
-				if conversationID != 7 || userID != 42 || text != "hello" || clientMessageID != nil {
+				if conversationID != 7 || userID != 42 || text != "hello" || clientMessageID != "0c9346c6-bc87-4a2d-b813-22c4110d3a14" {
 					t.Fatal("route must use path ID, session user and body text")
 				}
 				return &conversation.Message{ID: 9, ConversationID: conversationID, SenderUserID: userID, Text: text}, nil
@@ -54,7 +54,7 @@ func TestConversationMessageRoute(t *testing.T) {
 			})
 			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
-			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"text":"hello"}`))
+			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"text":"hello","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-User-ID", "999")
 			if tt.cookie != "" {

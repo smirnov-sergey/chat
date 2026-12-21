@@ -10,8 +10,9 @@ import (
 )
 
 func TestToConversationMessageResponse(t *testing.T) {
+	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
 	message := conversation.Message{
-		ID: 9, ConversationID: 7, SenderUserID: 42, SenderUsername: "anna", Kind: conversation.MessageKindSent, Text: " Привет\n",
+		ID: 9, ConversationID: 7, SenderUserID: 42, SenderUsername: "anna", Kind: conversation.MessageKindSent, Text: " Привет\n", ClientMessageID: &clientMessageID,
 		CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60)),
 	}
 	original := message
@@ -29,7 +30,8 @@ func TestToConversationMessageResponse(t *testing.T) {
 	}
 	want := map[string]string{
 		"id": "9", "conversation_id": "7", "sender_user_id": "42", "sender_username": `"anna"`, "kind": `"sent"`,
-		"text": `" Привет\n"`, "created_at": `"2026-11-23T12:00:00.123456Z"`,
+		"client_message_id": `"0c9346c6-bc87-4a2d-b813-22c4110d3a14"`,
+		"text":              `" Привет\n"`, "created_at": `"2026-11-23T12:00:00.123456Z"`,
 	}
 	if len(fields) != len(want) {
 		t.Fatalf("unexpected fields: %s", data)
@@ -38,5 +40,20 @@ func TestToConversationMessageResponse(t *testing.T) {
 		if string(fields[name]) != value {
 			t.Errorf("field %s = %s, want %s", name, fields[name], value)
 		}
+	}
+}
+
+func TestToConversationMessageResponseOmitsAbsentClientMessageID(t *testing.T) {
+	message := conversation.Message{Kind: conversation.MessageKindJoinedByLink}
+	data, err := json.Marshal(dto.ToConversationMessageResponse(&message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["client_message_id"]; ok {
+		t.Fatalf("system message contains client ID: %s", data)
 	}
 }

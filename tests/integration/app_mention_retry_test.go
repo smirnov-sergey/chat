@@ -61,7 +61,7 @@ func testAppMentionNotificationRetry(t *testing.T, ctx context.Context, db *sql.
 	messagesPath := "/conversations/" + groupID + "/messages"
 	const messageText = "@anna, сообщение сохранится"
 	var message dto.ConversationMessageResponse
-	data = request(http.MethodPost, messagesPath, `{"text":"`+messageText+`"}`, ownerCookie, http.StatusCreated)
+	data = request(http.MethodPost, messagesPath, appMessageBody(t, messageText), ownerCookie, http.StatusCreated)
 	if err := json.Unmarshal(data, &message); err != nil || message.ID <= 0 || message.ConversationID != group.ID {
 		t.Fatalf("created message = (%s, %v)", data, err)
 	}

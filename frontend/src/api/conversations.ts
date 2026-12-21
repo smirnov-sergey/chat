@@ -13,7 +13,7 @@ export type MessageHistoryCursor = { before_id: number } | { after_id: number }
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
-  | { status: 'session-expired' | 'invalid-message' | 'unavailable' }
+  | { status: 'session-expired' | 'invalid-message' | 'unavailable' | 'conflict' }
 
 export async function listConversations(signal: AbortSignal): Promise<ConversationSummary[] | null> {
   const { data, response } = await apiClient.GET('/conversations', { signal })
@@ -418,11 +418,12 @@ function openEventStream(path: string): EventSource | null {
 export async function sendConversationMessage(
   conversationId: number,
   text: string,
+  clientMessageId: string,
   signal: AbortSignal,
 ): Promise<SendMessageResult> {
   const { data, response } = await apiClient.POST('/conversations/{id}/messages', {
     params: { path: { id: conversationId } },
-    body: { text },
+    body: { text, client_message_id: clientMessageId },
     signal,
   })
 
@@ -435,7 +436,11 @@ export async function sendConversationMessage(
   if (response.status === 404) {
     return { status: 'unavailable' }
   }
-  if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId) {
+  if (response.status === 409) {
+    return { status: 'conflict' }
+  }
+  if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId ||
+    data.client_message_id !== clientMessageId) {
     throw new Error(`Unexpected message response (HTTP ${response.status})`)
   }
 

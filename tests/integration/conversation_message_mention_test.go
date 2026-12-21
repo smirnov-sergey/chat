@@ -32,7 +32,7 @@ func TestConversationMessageStoreEnqueuesUserMentions(t *testing.T) {
 
 	const text = "@Anna, привет! @ANNA, это тебе. @ivan @oleg"
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
-	message, err := messages.Create(ctx, group.ID, ids[0], text, &clientMessageID)
+	message, err := messages.Create(ctx, group.ID, ids[0], text, clientMessageID)
 	if err != nil {
 		t.Fatal(err)
 	}

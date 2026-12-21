@@ -215,7 +215,9 @@ test('a stream signal reads past the last history cursor without duplicating a s
   const sent = { ...savedMessage, id: 14, text: 'Исходящее' }
   const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
   const fetchMock = stubFetch([savedMessage], null, markRead)
-    .mockResolvedValueOnce(Response.json(sent, { status: 201 }))
+    .mockImplementationOnce(async (request) => Response.json({
+      ...sent, client_message_id: (await request.json()).client_message_id,
+    }, { status: 201 }))
     .mockResolvedValueOnce(Response.json({ messages: [incoming, sent], next_cursor: null }))
   const wrapper = await openHistory(true, 'group')
   await wrapper.get('textarea').setValue(sent.text)
@@ -402,7 +404,9 @@ test('allows reconnecting a closed stream when the session check is unavailable'
 })
 
 test('submits the draft only on an unmodified Enter outside IME composition', async () => {
-  const fetchMock = stubFetch().mockResolvedValueOnce(Response.json(savedMessage, { status: 201 }))
+  const fetchMock = stubFetch().mockImplementationOnce(async (request) => Response.json({
+    ...savedMessage, client_message_id: (await request.clone().json()).client_message_id,
+  }, { status: 201 }))
   const wrapper = await openHistory()
   const field = wrapper.get('textarea')
   await field.setValue(draft)
@@ -417,7 +421,7 @@ test('submits the draft only on an unmodified Enter outside IME composition', as
 
   const request = fetchMock.mock.calls[1][0]
   expect(request.method).toBe('POST')
-  expect(await request.json()).toEqual({ text: draft })
+  expect(await request.json()).toEqual({ text: draft, client_message_id: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) })
   expect(field.element.value).toBe('')
 })
 
@@ -439,15 +443,41 @@ test('shows the saved message and clears the draft after the server confirms the
   const request = fetchMock.mock.calls[1][0]
   expect(request.url).toBe(`${window.location.origin}/api/conversations/8/messages`)
   expect(request.method).toBe('POST')
-  expect(await request.json()).toEqual({ text: draft })
+  const body = await request.json()
+  expect(body).toEqual({ text: draft, client_message_id: expect.any(String) })
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
   expect(wrapper.find('li').exists()).toBe(false)
 
-  confirmSend(Response.json(savedMessage, { status: 201 }))
+  confirmSend(Response.json({ ...savedMessage, client_message_id: body.client_message_id }, { status: 201 }))
   await flushPromises()
 
   expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
   expect(wrapper.get('textarea').element.value).toBe('')
+})
+
+test.each([
+  { edit: undefined, reuse: true },
+  { edit: 'Новый черновик', reuse: false },
+])('uses the appropriate client message ID when retrying, reuse=$reuse', async ({ edit, reuse }) => {
+  const fetchMock = stubFetch()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockImplementationOnce(async (request) => {
+      const body = await request.clone().json()
+      return Response.json({ ...savedMessage, text: body.text, client_message_id: body.client_message_id }, { status: 201 })
+    })
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  await field.setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const first = await fetchMock.mock.calls[1][0].json()
+  if (edit !== undefined) await field.setValue(edit)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const retry = await fetchMock.mock.calls[2][0].json()
+  expect(retry.text).toBe(edit ?? draft)
+  expect(retry.client_message_id === first.client_message_id).toBe(reuse)
+  expect(field.element.value).toBe('')
 })
 
 test.each([
@@ -500,6 +530,7 @@ test('keeps the draft when the matching text belongs to an older or incoming mes
 test.each([
   { status: 400, message: 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.' },
   { status: 404, message: 'Переписка недоступна.' },
+  { status: 409, message: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.' },
 ])('keeps the draft and displays an error on HTTP $status', async ({ status, message }) => {
   stubFetch().mockResolvedValueOnce(new Response(null, { status }))
   const wrapper = await openHistory()

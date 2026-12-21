@@ -87,9 +87,9 @@ const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
 const streamStopped = ref(false)
-const sendError = ref<'invalid-message' | 'unavailable' | 'unconfirmed' | null>(null)
+const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
-let unconfirmedSend: { text: string; afterId: number } | null = null
+let unconfirmedSend: { text: string; afterId: number; clientMessageId: string } | null = null
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
@@ -176,6 +176,7 @@ watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible])
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
   unavailable: 'Переписка недоступна.',
+  conflict: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.',
   unconfirmed: 'Не удалось подтвердить отправку. Перед повтором обновите историю.',
 }
 
@@ -444,13 +445,15 @@ async function send() {
     return
   }
 
+  const attempt = unconfirmedSend?.text === draft.value
+    ? unconfirmedSend
+    : { text: draft.value, afterId: history.messages.at(-1)?.id ?? 0, clientMessageId: crypto.randomUUID() }
   pendingAction.value = 'sending'
   sendError.value = null
   sendRecovered.value = false
   unconfirmedSend = null
-  const attempt = { text: draft.value, afterId: history.messages.at(-1)?.id ?? 0 }
   try {
-    const result = await sendConversationMessage(props.conversationId, attempt.text, controller.signal)
+    const result = await sendConversationMessage(props.conversationId, attempt.text, attempt.clientMessageId, controller.signal)
     if (controller.signal.aborted) {
       return
     }

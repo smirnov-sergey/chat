@@ -1632,15 +1632,16 @@ paths:
         Сохраняет сообщение в прямом диалоге, личной переписке или группе текущего пользователя.
         Отправитель определяется только по cookie chat_session, переписка — по ID пути.
         Чужая и отсутствующая переписки дают одинаковый 404.
-        Сессия проверяется до разбора ID и тела. Правила текста проверяются до
+        Сессия проверяется до разбора ID и тела. Правила текста и UUID проверяются до
         транзакции; участие проверяется внутри неё после блокировки переписки.
         Пробелы и переносы строк сохраняются без изменений.
         В группе упоминание `@username` ставит по одной задаче на уведомление
         для каждого упомянутого участника, кроме автора. Сообщение и задачи
         сохраняются в одной транзакции. Уведомления появляются после фоновой обработки.
         Ответ 201 означает сохранение в БД, но не доставку или прочтение собеседником.
-        Каждый успешный запрос создаёт новое сообщение, даже с тем же текстом.
-        Защита от дублей при повторе после потери ответа пока не реализована.
+        UUID v4 задаётся клиентом перед первой отправкой и повторно используется для той же попытки.
+        Повтор с тем же UUID, автором, перепиской и текстом возвращает сохранённое сообщение с 201.
+        Тот же UUID с другим текстом даёт 409. Новый UUID создаёт отдельное сообщение.
         Межсайтовые запросы браузера запрещены; UI и API должны иметь один origin.
         CLI без Origin и Sec-Fetch-Site допустим.
         Сессия не продлевается, Set-Cookie не выдаётся.
@@ -1664,7 +1665,7 @@ paths:
               $ref: '#/components/schemas/ConversationMessageRequest'
       responses:
         '201':
-          description: Сохранённое сообщение с kind = sent, ID и датой из БД.
+          description: Новое или ранее сохранённое сообщение с kind = sent, ID, UUID клиента и датой из БД.
           headers:
             Cache-Control:
               schema:
@@ -1675,7 +1676,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConversationMessageResponse'
         '400':
-          description: Некорректный ID, JSON, UTF-8, неизвестное поле или недопустимый текст.
+          description: Некорректный ID, JSON, UTF-8, неизвестное поле, недопустимый текст или отсутствующий либо некорректный UUID клиента.
           content:
             application/json:
               schema:
@@ -1690,6 +1691,9 @@ paths:
                 invalidText:
                   value:
                     error: message text must contain 1 to 4000 Unicode code points, must not be whitespace-only or contain U+0000
+                invalidClientMessageID:
+                  value:
+                    error: client message ID must be a UUID v4
         '401':
           $ref: '#/components/responses/ConversationUnauthorized'
         '403':
@@ -1708,6 +1712,14 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
                 error: conversation not found
+        '409':
+          description: Этот UUID уже использован для сообщения с другим текстом в пределах переписки и отправителя.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: client message ID already used with different text
         '413':
           description: Тело запроса превышает 65536 байт.
           content:
@@ -2409,7 +2421,14 @@ components:
       additionalProperties: false
       required:
         - text
+        - client_message_id
       properties:
+        client_message_id:
+          type: string
+          format: uuid
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+          description: UUID v4 попытки отправки. Повтор той же попытки использует этот же идентификатор.
+          example: '0c9346c6-bc87-4a2d-b813-22c4110d3a14'
         text:
           type: string
           minLength: 1
@@ -2448,10 +2467,15 @@ components:
           example: 42
         sender_username:
           type: string
-          description: Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории.
+          description: Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории и при повторной отправке сохранённого сообщения.
           minLength: 3
           maxLength: 32
           example: anna
+        client_message_id:
+          type: string
+          format: uuid
+          description: UUID клиента. Возвращается для сообщений с сохранённым идентификатором, включая повтор отправки; у системных записей отсутствует.
+          example: '0c9346c6-bc87-4a2d-b813-22c4110d3a14'
         kind:
           type: string
           enum: [sent, joined_by_link, joined_by_invitation, left_group, removed_from_group]

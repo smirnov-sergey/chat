@@ -77,32 +77,46 @@ func testAppConversationMessages(t *testing.T, ctx context.Context, db *sql.DB, 
 		{direct.ID, second.ID, secondCookie, "Ответ"},
 		{personal.ID, first.ID, firstCookie, strings.Repeat("я", 4000)},
 	} {
-		body, err := json.Marshal(map[string]string{"text": tt.text})
-		if err != nil {
+		body := appMessageBody(t, tt.text)
+		var submitted dto.ConversationMessageRequest
+		if err := json.Unmarshal([]byte(body), &submitted); err != nil {
 			t.Fatal(err)
 		}
 		before := time.Now().UTC().Truncate(time.Microsecond)
-		data := request(tt.conversationID, string(body), tt.cookie, false, http.StatusCreated)
+		data := request(tt.conversationID, body, tt.cookie, false, http.StatusCreated)
 		var got dto.ConversationMessageResponse
 		if err := json.Unmarshal(data, &got); err != nil {
 			t.Fatal(err)
 		}
 		if got.ID <= 0 || got.ConversationID != tt.conversationID || got.SenderUserID != tt.senderID ||
-			got.Kind != conversation.MessageKindSent || got.Text != tt.text || got.CreatedAt.Before(before) || got.CreatedAt.After(time.Now().UTC()) {
+			got.Kind != conversation.MessageKindSent || got.Text != tt.text || got.ClientMessageID != submitted.ClientMessageID || got.CreatedAt.Before(before) || got.CreatedAt.After(time.Now().UTC()) {
 			t.Fatalf("unexpected message: %+v", got)
 		}
-		assertConversationMessage(t, ctx, db, conversation.Message{ID: got.ID, ConversationID: got.ConversationID, SenderUserID: got.SenderUserID, Text: got.Text, CreatedAt: got.CreatedAt})
+		assertConversationMessage(t, ctx, db, conversation.Message{ID: got.ID, ConversationID: got.ConversationID, SenderUserID: got.SenderUserID, Text: got.Text, CreatedAt: got.CreatedAt, ClientMessageID: &got.ClientMessageID})
+		var repeated dto.ConversationMessageResponse
+		if err := json.Unmarshal(request(tt.conversationID, body, tt.cookie, false, http.StatusCreated), &repeated); err != nil {
+			t.Fatal(err)
+		}
+		if repeated.ID != got.ID || repeated.ClientMessageID != got.ClientMessageID || repeated.Text != got.Text || !repeated.CreatedAt.Equal(got.CreatedAt) {
+			t.Fatalf("repeated message = %+v, want the stored message %+v", repeated, got)
+		}
+		submitted.Text = "different text"
+		conflictingBody, err := json.Marshal(submitted)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request(tt.conversationID, string(conflictingBody), tt.cookie, false, http.StatusConflict)
 		messageIDs[got.ConversationID] = append(messageIDs[got.ConversationID], got.ID)
 	}
-	foreign := request(personal.ID, `{"text":"forbidden"}`, secondCookie, false, 404)
-	missing := request(9223372036854775807, `{"text":"missing"}`, secondCookie, false, 404)
+	foreign := request(personal.ID, appMessageBody(t, "forbidden"), secondCookie, false, 404)
+	missing := request(9223372036854775807, appMessageBody(t, "missing"), secondCookie, false, 404)
 	if string(foreign) != string(missing) {
 		t.Fatal("foreign and missing conversations must produce identical responses")
 	}
 	request(direct.ID, `{"text":"anonymous"}`, nil, false, 401)
 	request(direct.ID, `{"text":"cross origin"}`, firstCookie, true, 403)
 	request(direct.ID, `{"text":"forged","sender_user_id":999}`, firstCookie, false, 400)
-	for _, body := range []string{`{}`, `{"text":null}`, `{"text":" \n\t"}`, `{"text":"a\u0000b"}`, `{"text":"` + strings.Repeat("я", 4001) + `"}`, "{\"text\":\"\xff\"}"} {
+	for _, body := range []string{`{}`, `{"text":null}`, appMessageBody(t, " \n\t"), appMessageBody(t, "a\x00b"), appMessageBody(t, strings.Repeat("я", 4001)), "{\"text\":\"\xff\"}", `{"text":"hi"}`, `{"text":"hi","client_message_id":"invalid"}`} {
 		request(direct.ID, body, firstCookie, false, 400)
 	}
 	var finalCount int

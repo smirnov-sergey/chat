@@ -104,7 +104,7 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 	}
 	groupID := strconv.FormatInt(mentionsGroup.ID, 10)
 	messagesPath := "/conversations/" + groupID + "/messages"
-	const messageBody = `{"text":"@Anna, привет! @ANNA и @ivan"}`
+	const messageText = "@Anna, привет! @ANNA и @ivan"
 	readMentions := func(cookie *http.Cookie) []dto.NotificationResponse {
 		t.Helper()
 		var mentions []dto.NotificationResponse
@@ -116,14 +116,14 @@ func testAppNotifications(t *testing.T, ctx context.Context, client *http.Client
 		return mentions
 	}
 
-	request(http.MethodPost, messagesPath, messageBody, ownerCookie, http.StatusCreated)
+	request(http.MethodPost, messagesPath, appMessageBody(t, messageText), ownerCookie, http.StatusCreated)
 	if mentions := readMentions(recipientCookie); len(mentions) != 0 {
 		t.Fatalf("pending invitee received a mention notification: %+v", mentions)
 	}
 	request(http.MethodPatch, "/conversations/invitations/"+groupID, `{"status":"accepted"}`, recipientCookie, http.StatusNoContent)
 
 	var message dto.ConversationMessageResponse
-	data = request(http.MethodPost, messagesPath, messageBody, ownerCookie, http.StatusCreated)
+	data = request(http.MethodPost, messagesPath, appMessageBody(t, messageText), ownerCookie, http.StatusCreated)
 	if err := json.Unmarshal(data, &message); err != nil || message.ID <= 0 || message.ConversationID != mentionsGroup.ID {
 		t.Fatalf("created mention message = (%+v, %v)", message, err)
 	}

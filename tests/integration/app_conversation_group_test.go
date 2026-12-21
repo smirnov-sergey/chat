@@ -211,7 +211,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if found != wantGroups {
 			t.Fatalf("group count in the list = %d, want %d", found, wantGroups)
 		}
-		request("POST", path+"/messages", `{"text":"Привет группе!"}`, cookie, 201)
+		request("POST", path+"/messages", appMessageBody(t, "Привет группе!"), cookie, 201)
 	}
 	var history dto.ConversationMessagePageResponse
 	if err := json.Unmarshal(request("GET", path+"/messages", "", secondCookie, 200), &history); err != nil {
@@ -306,7 +306,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 	assertMemberAccessRevoked := func() {
 		t.Helper()
 		request("GET", path, "", secondCookie, 404)
-		request("POST", path+"/messages", `{"text":"Нет доступа"}`, secondCookie, 404)
+		request("POST", path+"/messages", appMessageBody(t, "Нет доступа"), secondCookie, 404)
 		request("GET", path+"/messages", "", secondCookie, 404)
 		request("GET", path+"/events", "", secondCookie, 404)
 
@@ -358,7 +358,7 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		joinRecord.Text != "anna вступил(а) в группу по ссылке-приглашению" {
 		t.Fatalf("unexpected join record: %+v", joinRecord)
 	}
-	request("POST", path+"/messages", `{"text":"Снова в группе"}`, secondCookie, 201)
+	request("POST", path+"/messages", appMessageBody(t, "Снова в группе"), secondCookie, 201)
 	assertMemberRemovalEvents(firstCookie)
 	assertMemberAccessRevoked()
 

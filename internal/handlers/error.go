@@ -53,6 +53,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, conversation.ErrMemberLimit)
 	case errors.Is(err, conversation.ErrInvitationAlreadyAnswered):
 		writeError(w, http.StatusConflict, conversation.ErrInvitationAlreadyAnswered)
+	case errors.Is(err, conversation.ErrClientMessageIDConflict):
+		writeError(w, http.StatusConflict, conversation.ErrClientMessageIDConflict)
 	case errors.Is(err, conversation.ErrInvalidInvitationResponse):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidInvitationResponse)
 	case errors.Is(err, conversation.ErrInvitationNotFound):
@@ -111,6 +113,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidUsername)
 	case errors.Is(err, validation.ErrInvalidConversationMessageText):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidConversationMessageText)
+	case errors.Is(err, validation.ErrInvalidClientMessageID):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidClientMessageID)
 	case errors.Is(err, validation.ErrInvalidName):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidName)
 	case errors.Is(err, validation.ErrInvalidPassword):

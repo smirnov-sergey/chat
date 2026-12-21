@@ -82,7 +82,7 @@ func TestConversationMessageServiceCreate(t *testing.T) {
 		cancel()
 		return want, []int64{42, 43}, nil
 	}}
-	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(ctx, 7, 42, text, &clientID)
+	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(ctx, 7, 42, text, clientID)
 	if err != nil || got != want || calls != 1 {
 		t.Fatalf("result = (%+v, %v), want stored message", got, err)
 	}
@@ -116,7 +116,7 @@ func TestConversationMessageServiceCreatePassesMentions(t *testing.T) {
 		},
 	}
 
-	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, text, nil)
+	got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, text, "0c9346c6-bc87-4a2d-b813-22c4110d3a14")
 	if err != nil || got != want {
 		t.Fatalf("result = (%+v, %v), want stored message", got, err)
 	}
@@ -124,23 +124,23 @@ func TestConversationMessageServiceCreatePassesMentions(t *testing.T) {
 
 func TestConversationMessageServiceCreateInvalidInput(t *testing.T) {
 	for _, ids := range [][2]int64{{0, 42}, {-1, 42}, {7, 0}, {7, -1}} {
-		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), ids[0], ids[1], "text", nil)
+		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), ids[0], ids[1], "text", "")
 		if got != nil || !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("IDs %v: result = (%+v, %v), want not found", ids, got, err)
 		}
 	}
-	got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), 7, 42, " \t\n", nil)
+	got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), 7, 42, " \t\n", "")
 	if got != nil || !errors.Is(err, validation.ErrInvalidConversationMessageText) {
 		t.Fatalf("result = (%+v, %v), want invalid text", got, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	got, err = service.NewConversationMessageService(nil, nil, nil, nil).Create(ctx, 7, 42, "text", nil)
+	got, err = service.NewConversationMessageService(nil, nil, nil, nil).Create(ctx, 7, 42, "text", "")
 	if got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("result = (%+v, %v), want canceled", got, err)
 	}
 	for _, clientID := range []string{"", "invalid", "0c9346c6-bc87-7a2d-b813-22c4110d3a14"} {
-		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), 7, 42, "text", &clientID)
+		got, err := service.NewConversationMessageService(nil, nil, nil, nil).Create(t.Context(), 7, 42, "text", clientID)
 		if got != nil || !errors.Is(err, validation.ErrInvalidClientMessageID) {
 			t.Fatalf("client ID %q: result = (%+v, %v), want invalid client message ID", clientID, got, err)
 		}
@@ -156,7 +156,7 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string, *string, []string) (*conversation.Message, []int64, error) {
 			return &conversation.Message{ID: 19}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		}}
-		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text", nil)
+		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions).Create(t.Context(), 7, 42, "text", "0c9346c6-bc87-4a2d-b813-22c4110d3a14")
 		if got != nil || !errors.Is(err, want) {
 			t.Fatalf("result = (%+v, %v), want error %v", got, err, want)
 		}

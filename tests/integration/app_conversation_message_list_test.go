@@ -75,10 +75,7 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 
 	want := []dto.ConversationMessageResponse{first.Messages[1], first.Messages[0]}
 	for i := 0; i < 49; i++ {
-		body, err := json.Marshal(map[string]string{"text": fmt.Sprintf("History message %d", i)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		body := appMessageBody(t, fmt.Sprintf("History message %d", i))
 		cookie := firstCookie
 		username := "ivan"
 		if i%2 != 0 {
@@ -86,7 +83,7 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 			username = "anna"
 		}
 		var message dto.ConversationMessageResponse
-		if err := json.Unmarshal(request(http.MethodPost, directID, "", string(body), cookie, 201), &message); err != nil {
+		if err := json.Unmarshal(request(http.MethodPost, directID, "", body, cookie, 201), &message); err != nil {
 			t.Fatal(err)
 		}
 		message.SenderUsername = username
@@ -114,7 +111,7 @@ func testAppConversationMessageHistory(t *testing.T, ctx context.Context, db *sq
 	if len(newer.Messages) != 1 || newer.Messages[0] != want[50] || newer.NextCursor != nil {
 		t.Fatal("forward continuation must return the final message")
 	}
-	request(http.MethodPost, directID, "", `{"text":"new between pages"}`, secondCookie, 201)
+	request(http.MethodPost, directID, "", appMessageBody(t, "new between pages"), secondCookie, 201)
 	last := read(directID, "&before_id="+strconv.FormatInt(*page.NextCursor, 10), secondCookie)
 	if len(last.Messages) != 1 || last.Messages[0] != want[0] || last.NextCursor != nil {
 		t.Fatal("new message must not shift the older page")

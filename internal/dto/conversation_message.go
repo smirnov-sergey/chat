@@ -7,7 +7,8 @@ import (
 )
 
 type ConversationMessageRequest struct {
-	Text string `json:"text"`
+	Text            string `json:"text"`
+	ClientMessageID string `json:"client_message_id"`
 }
 
 type ConversationReadMarkerRequest struct {
@@ -28,17 +29,18 @@ func ToConversationMessagePageResponse(page *conversation.MessagePage) Conversat
 }
 
 type ConversationMessageResponse struct {
-	ID             int64                    `json:"id"`
-	ConversationID int64                    `json:"conversation_id"`
-	SenderUserID   int64                    `json:"sender_user_id"`
-	SenderUsername string                   `json:"sender_username,omitempty"`
-	Kind           conversation.MessageKind `json:"kind"`
-	Text           string                   `json:"text"`
-	CreatedAt      time.Time                `json:"created_at"`
+	ID              int64                    `json:"id"`
+	ConversationID  int64                    `json:"conversation_id"`
+	SenderUserID    int64                    `json:"sender_user_id"`
+	SenderUsername  string                   `json:"sender_username,omitempty"`
+	ClientMessageID string                   `json:"client_message_id,omitempty"`
+	Kind            conversation.MessageKind `json:"kind"`
+	Text            string                   `json:"text"`
+	CreatedAt       time.Time                `json:"created_at"`
 }
 
 func ToConversationMessageResponse(message *conversation.Message) ConversationMessageResponse {
-	return ConversationMessageResponse{
+	response := ConversationMessageResponse{
 		ID:             message.ID,
 		ConversationID: message.ConversationID,
 		SenderUserID:   message.SenderUserID,
@@ -47,4 +49,10 @@ func ToConversationMessageResponse(message *conversation.Message) ConversationMe
 		Text:           message.Text,
 		CreatedAt:      message.CreatedAt.UTC(),
 	}
+
+	if message.ClientMessageID != nil {
+		response.ClientMessageID = *message.ClientMessageID
+	}
+
+	return response
 }

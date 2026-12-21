@@ -21,12 +21,12 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create    func(context.Context, int64, int64, string, *string) (*conversation.Message, error)
+	create    func(context.Context, int64, int64, string, string) (*conversation.Message, error)
 	list      func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
 	listAfter func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
 }
 
-func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID *string) (*conversation.Message, error) {
+func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }
 
@@ -53,17 +53,18 @@ func TestConversationMessageHandlerCreate(t *testing.T) {
 	type traceKey struct{}
 	ctx := context.WithValue(t.Context(), traceKey{}, "trace")
 	text := "  Привет 👋\n\tмир  "
-	body, err := json.Marshal(map[string]string{"text": text})
+	clientID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
+	body, err := json.Marshal(map[string]string{"text": text, "client_message_id": clientID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
-	s := fakeConversationMessageService{create: func(gotCtx context.Context, conversationID, userID int64, gotText string, clientMessageID *string) (*conversation.Message, error) {
+	s := fakeConversationMessageService{create: func(gotCtx context.Context, conversationID, userID int64, gotText string, clientMessageID string) (*conversation.Message, error) {
 		calls++
-		if gotCtx.Value(traceKey{}) != "trace" || conversationID != 7 || userID != 42 || gotText != text || clientMessageID != nil {
+		if gotCtx.Value(traceKey{}) != "trace" || conversationID != 7 || userID != 42 || gotText != text || clientMessageID != clientID {
 			t.Fatal("service must receive request context, path ID, session user and unchanged text")
 		}
-		return &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 42, Kind: conversation.MessageKindSent, Text: text,
+		return &conversation.Message{ID: 9, ConversationID: 7, SenderUserID: 42, Kind: conversation.MessageKindSent, Text: text, ClientMessageID: &clientID,
 			CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 0, time.FixedZone("UTC+3", 3*60*60))}, nil
 	}}
 	req := conversationMessageRequest(string(body)).WithContext(ctx)
@@ -77,7 +78,7 @@ func TestConversationMessageHandlerCreate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 6 || got["id"] != float64(9) || got["conversation_id"] != float64(7) || got["sender_user_id"] != float64(42) ||
+	if len(got) != 7 || got["id"] != float64(9) || got["conversation_id"] != float64(7) || got["sender_user_id"] != float64(42) || got["client_message_id"] != clientID ||
 		got["kind"] != "sent" || got["text"] != text || got["created_at"] != "2026-11-23T12:00:00Z" {
 		t.Fatalf("unexpected response: %s", rec.Body.String())
 	}
@@ -95,7 +96,7 @@ func TestConversationMessageHandlerLogsCreatedMessage(t *testing.T) {
 		{name: "not created", err: conversation.ErrNotFound, status: http.StatusNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			messages := fakeConversationMessageService{create: func(context.Context, int64, int64, string, *string) (*conversation.Message, error) {
+			messages := fakeConversationMessageService{create: func(context.Context, int64, int64, string, string) (*conversation.Message, error) {
 				return tt.message, tt.err
 			}}
 			var output bytes.Buffer
@@ -103,7 +104,7 @@ func TestConversationMessageHandlerLogsCreatedMessage(t *testing.T) {
 				handlers.LoggingMiddleware(logger.New(&output))(conversationMessageHandler(messages)),
 			)
 			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, conversationMessageRequest(`{"text":"private-message-body"}`))
+			handler.ServeHTTP(rec, conversationMessageRequest(`{"text":"private-message-body","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`))
 
 			var entry struct {
 				RequestID             string `json:"request_id"`
@@ -148,6 +149,7 @@ func TestConversationMessageHandlerInvalidRequests(t *testing.T) {
 		{"null", "7", "application/json", "null", 400, "invalid request body"},
 		{"array", "7", "application/json", "[]", 400, "invalid request body"},
 		{"wrong text type", "7", "application/json", `{"text":42}`, 400, "invalid request body"},
+		{"wrong client ID type", "7", "application/json", `{"text":"hi","client_message_id":42}`, 400, "invalid request body"},
 		{"forged sender", "7", "application/json", `{"text":"hi","sender_user_id":99}`, 400, "invalid request body"},
 		{"forged kind", "7", "application/json", `{"text":"hi","kind":"joined_by_link"}`, 400, "invalid request body"},
 		{"forged conversation", "7", "application/json", `{"text":"hi","conversation_id":99}`, 400, "invalid request body"},
@@ -187,24 +189,34 @@ func TestConversationMessageHandlerServiceErrors(t *testing.T) {
 	}{
 		{conversation.ErrNotFound, 404, conversation.ErrNotFound.Error()},
 		{validation.ErrInvalidConversationMessageText, 400, validation.ErrInvalidConversationMessageText.Error()},
+		{validation.ErrInvalidClientMessageID, 400, validation.ErrInvalidClientMessageID.Error()},
+		{conversation.ErrClientMessageIDConflict, 409, conversation.ErrClientMessageIDConflict.Error()},
 		{errors.New("database password must not leak"), 500, "internal server error"},
 	} {
-		s := fakeConversationMessageService{create: func(context.Context, int64, int64, string, *string) (*conversation.Message, error) {
+		s := fakeConversationMessageService{create: func(context.Context, int64, int64, string, string) (*conversation.Message, error) {
 			return nil, fmt.Errorf("wrapped: %w", tt.err)
 		}}
 		rec := httptest.NewRecorder()
-		conversationMessageHandler(s).ServeHTTP(rec, conversationMessageRequest(`{"text":"hi"}`))
+		conversationMessageHandler(s).ServeHTTP(rec, conversationMessageRequest(`{"text":"hi","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`))
 		assertConversationError(t, rec, tt.status, tt.message)
+	}
+}
+
+func TestConversationMessageHandlerRequiresClientMessageID(t *testing.T) {
+	for _, body := range []string{`{"text":"hi"}`, `{"text":"hi","client_message_id":null}`, `{"text":"hi","client_message_id":"invalid"}`} {
+		rec := httptest.NewRecorder()
+		conversationMessageHandler(service.NewConversationMessageService(nil, nil, nil, nil)).ServeHTTP(rec, conversationMessageRequest(body))
+		assertConversationError(t, rec, http.StatusBadRequest, validation.ErrInvalidClientMessageID.Error())
 	}
 }
 
 func TestConversationMessageHandlerBodyLimit(t *testing.T) {
 	const limit = 64 << 10
 	for _, size := range []int{limit, limit + 1} {
-		body := `{"text":"hi"}`
+		body := `{"text":"hi","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`
 		body += strings.Repeat(" ", size-len(body))
 		called := false
-		s := fakeConversationMessageService{create: func(context.Context, int64, int64, string, *string) (*conversation.Message, error) {
+		s := fakeConversationMessageService{create: func(context.Context, int64, int64, string, string) (*conversation.Message, error) {
 			called = true
 			return &conversation.Message{ID: 9}, nil
 		}}
@@ -227,14 +239,14 @@ func TestConversationMessageHandlerBodyLimit(t *testing.T) {
 
 func TestConversationMessageHandlerEscapedUnicode(t *testing.T) {
 	want := strings.Repeat("👋", 4000)
-	s := fakeConversationMessageService{create: func(_ context.Context, _, _ int64, text string, _ *string) (*conversation.Message, error) {
+	s := fakeConversationMessageService{create: func(_ context.Context, _, _ int64, text string, _ string) (*conversation.Message, error) {
 		if text != want {
 			t.Fatal("escaped Unicode must decode unchanged")
 		}
 		return &conversation.Message{Text: text}, nil
 	}}
 	rec := httptest.NewRecorder()
-	body := `{"text":"` + strings.Repeat(`\ud83d\udc4b`, 4000) + `"}`
+	body := `{"text":"` + strings.Repeat(`\ud83d\udc4b`, 4000) + `","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`
 	conversationMessageHandler(s).ServeHTTP(rec, conversationMessageRequest(body))
 	if rec.Code != 201 {
 		t.Fatalf("escaped text rejected: %d %s", rec.Code, rec.Body.String())
