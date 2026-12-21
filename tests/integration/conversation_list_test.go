@@ -288,6 +288,93 @@ func TestConversationRepositoryListByUserPeerReadMarker(t *testing.T) {
 	assertMarkers(ids[2], map[int64]int64{otherDirect.ID: otherID, group.ID: 0})
 }
 
+func TestConversationRepositoryListByUserGroupReadMarker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	ownerID, firstMemberID, secondMemberID := ids[0], ids[1], ids[2]
+	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, ids[1:], now)
+	otherGroup := createGroupWithMembers(t, ctx, db, "Друзья", ownerID, ids[1:2], now)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ownerID, firstMemberID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, ownerID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := repository.NewConversationMessageStore(db)
+	groupStore := repository.NewConversationGroupStore(db)
+	repo := repository.NewConversationRepository(db)
+
+	send := func(conversationID int64) int64 {
+		t.Helper()
+		message, _, err := store.Create(ctx, conversationID, ownerID, "message", newTestClientMessageID(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message.ID
+	}
+	advance := func(conversationID, readerID, messageID int64) {
+		t.Helper()
+		if _, err := store.AdvanceReadMarker(ctx, conversationID, readerID, messageID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertMarkers := func(userID int64, want map[int64]int64) {
+		t.Helper()
+		items, err := repo.ListByUser(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != len(want) {
+			t.Fatalf("user %d: list contains %d conversations, want %d", userID, len(items), len(want))
+		}
+		for _, item := range items {
+			expected, ok := want[item.ID]
+			var got int64
+			if item.GroupMaxReadMessageID != nil {
+				got = *item.GroupMaxReadMessageID
+			}
+			if !ok || got != expected || (expected == 0 && item.GroupMaxReadMessageID != nil) {
+				t.Fatalf("user %d, conversation %d: group read marker = %d, want %d (0 means absent)",
+					userID, item.ID, got, expected)
+			}
+		}
+	}
+
+	assertMarkers(ownerID, map[int64]int64{group.ID: 0, otherGroup.ID: 0, direct.ID: 0, personal.ID: 0})
+	firstID := send(group.ID)
+	secondID := send(group.ID)
+	thirdID := send(group.ID)
+	advance(group.ID, ownerID, thirdID)
+	assertMarkers(ownerID, map[int64]int64{group.ID: 0, otherGroup.ID: 0, direct.ID: 0, personal.ID: 0})
+
+	advance(group.ID, firstMemberID, firstID)
+	assertMarkers(ownerID, map[int64]int64{group.ID: firstID, otherGroup.ID: 0, direct.ID: 0, personal.ID: 0})
+	advance(group.ID, secondMemberID, secondID)
+	otherID := send(otherGroup.ID)
+	advance(otherGroup.ID, firstMemberID, otherID)
+	advance(direct.ID, firstMemberID, send(direct.ID))
+	advance(personal.ID, ownerID, send(personal.ID))
+
+	assertMarkers(ownerID, map[int64]int64{group.ID: secondID, otherGroup.ID: otherID, direct.ID: 0, personal.ID: 0})
+	assertMarkers(firstMemberID, map[int64]int64{group.ID: thirdID, otherGroup.ID: 0, direct.ID: 0})
+	assertMarkers(secondMemberID, map[int64]int64{group.ID: thirdID})
+
+	if _, err := groupStore.RemoveMember(ctx, group.ID, ownerID, secondMemberID); err != nil {
+		t.Fatal(err)
+	}
+	assertMarkers(ownerID, map[int64]int64{group.ID: firstID, otherGroup.ID: otherID, direct.ID: 0, personal.ID: 0})
+	assertMarkers(secondMemberID, map[int64]int64{})
+	if _, err := groupStore.RemoveMember(ctx, group.ID, firstMemberID, firstMemberID); err != nil {
+		t.Fatal(err)
+	}
+	assertMarkers(ownerID, map[int64]int64{group.ID: 0, otherGroup.ID: otherID, direct.ID: 0, personal.ID: 0})
+	assertMarkers(firstMemberID, map[int64]int64{otherGroup.ID: 0, direct.ID: 0})
+}
+
 func TestConversationRepositoryListTitles(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

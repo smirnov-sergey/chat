@@ -12,4 +12,5 @@ type ListItem struct {
 	HasUnread             bool
 	FirstUnreadMessageID  *int64
 	PeerLastReadMessageID *int64
+	GroupMaxReadMessageID *int64
 }
