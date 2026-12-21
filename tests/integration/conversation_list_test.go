@@ -204,6 +204,90 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 	assertUnread(readerID, personal.ID, 0)
 }
 
+func TestConversationRepositoryListByUserPeerReadMarker(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	directStore := repository.NewConversationDirectStore(db)
+	direct, err := directStore.Create(ctx, ids[0], ids[1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDirect, err := directStore.Create(ctx, ids[0], ids[2], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, ids[0], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:], now)
+	store := repository.NewConversationMessageStore(db)
+	repo := repository.NewConversationRepository(db)
+
+	send := func(conversationID, senderID int64) int64 {
+		t.Helper()
+		message, _, err := store.Create(ctx, conversationID, senderID, "message", newTestClientMessageID(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message.ID
+	}
+	advance := func(conversationID, readerID, messageID int64) {
+		t.Helper()
+		advanced, err := store.AdvanceReadMarker(ctx, conversationID, readerID, messageID)
+		if err != nil || !advanced {
+			t.Fatalf("advance read marker = (%t, %v), want (true, nil)", advanced, err)
+		}
+	}
+	assertMarkers := func(userID int64, want map[int64]int64) {
+		t.Helper()
+		items, err := repo.ListByUser(ctx, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(items) != len(want) {
+			t.Fatalf("user %d: list contains %d conversations, want %d", userID, len(items), len(want))
+		}
+		for _, item := range items {
+			expected, ok := want[item.ID]
+			var got int64
+			if item.PeerLastReadMessageID != nil {
+				got = *item.PeerLastReadMessageID
+			}
+			if !ok || got != expected || (expected == 0 && item.PeerLastReadMessageID != nil) {
+				t.Fatalf("user %d, conversation %d: peer read marker = %d, want %d (0 means absent)",
+					userID, item.ID, got, expected)
+			}
+		}
+	}
+
+	// An empty dialog and a dialog containing unread messages both have no peer marker yet.
+	assertMarkers(ids[0], map[int64]int64{direct.ID: 0, otherDirect.ID: 0, personal.ID: 0, group.ID: 0})
+	assertMarkers(ids[1], map[int64]int64{direct.ID: 0, group.ID: 0})
+	firstID := send(direct.ID, ids[0])
+	secondID := send(direct.ID, ids[1])
+	assertMarkers(ids[0], map[int64]int64{direct.ID: 0, otherDirect.ID: 0, personal.ID: 0, group.ID: 0})
+	assertMarkers(ids[1], map[int64]int64{direct.ID: 0, group.ID: 0})
+
+	advance(direct.ID, ids[1], firstID)
+	assertMarkers(ids[0], map[int64]int64{direct.ID: firstID, otherDirect.ID: 0, personal.ID: 0, group.ID: 0})
+	assertMarkers(ids[1], map[int64]int64{direct.ID: 0, group.ID: 0})
+	advance(direct.ID, ids[0], secondID)
+
+	otherID := send(otherDirect.ID, ids[2])
+	advance(otherDirect.ID, ids[0], otherID)
+	advance(personal.ID, ids[0], send(personal.ID, ids[0]))
+	groupMessageID := send(group.ID, ids[0])
+	advance(group.ID, ids[1], groupMessageID)
+	advance(group.ID, ids[2], groupMessageID)
+
+	assertMarkers(ids[0], map[int64]int64{direct.ID: firstID, otherDirect.ID: 0, personal.ID: 0, group.ID: 0})
+	assertMarkers(ids[1], map[int64]int64{direct.ID: secondID, group.ID: 0})
+	assertMarkers(ids[2], map[int64]int64{otherDirect.ID: otherID, group.ID: 0})
+}
+
 func TestConversationRepositoryListTitles(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

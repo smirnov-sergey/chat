@@ -216,7 +216,8 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.kind,
 			   last_message.text,
 			   last_message.created_at,
-			   first_unread.id
+			   first_unread.id,
+			   peer.last_read_message_id
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
 			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
@@ -224,6 +225,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				WHEN d.low_user_id = $1 THEN d.high_user_id
 				ELSE d.low_user_id
 			END
+			LEFT JOIN conversations_members peer ON peer.conversation_id = d.conversation_id AND peer.user_id = u.id
 			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
 			LEFT JOIN LATERAL (
 				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at
@@ -263,7 +265,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
 			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt,
-			&c.FirstUnreadMessageID,
+			&c.FirstUnreadMessageID, &c.PeerLastReadMessageID,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
 		}
