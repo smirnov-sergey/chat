@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -19,15 +20,129 @@ func assertConversationMessage(t *testing.T, ctx context.Context, db *sql.DB, wa
 	t.Helper()
 	var got conversation.Message
 	if err := db.QueryRowContext(ctx, `
-		SELECT id, conversation_id, sender_user_id, text, created_at
+		SELECT id, conversation_id, sender_user_id, text, created_at, client_message_id::text
 		FROM conversations_messages WHERE id = $1`, want.ID).
-		Scan(&got.ID, &got.ConversationID, &got.SenderUserID, &got.Text, &got.CreatedAt); err != nil {
+		Scan(&got.ID, &got.ConversationID, &got.SenderUserID, &got.Text, &got.CreatedAt, &got.ClientMessageID); err != nil {
 		t.Fatal(err)
 	}
 	if got.ID <= 0 || got.ID != want.ID || got.ConversationID != want.ConversationID ||
-		got.SenderUserID != want.SenderUserID || got.Text != want.Text || !got.CreatedAt.Equal(want.CreatedAt) {
+		got.SenderUserID != want.SenderUserID || got.Text != want.Text || !got.CreatedAt.Equal(want.CreatedAt) ||
+		!reflect.DeepEqual(got.ClientMessageID, want.ClientMessageID) {
 		t.Fatalf("message = %+v, want %+v", got, want)
 	}
+}
+
+func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 123456000, time.UTC)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, ids[0], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewConversationMessageRepository(db)
+
+	clientID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
+	unknownClientID := "2a26e6c6-dd87-4a2d-b813-22c4110d3a14"
+	messages := []conversation.Message{
+		{ConversationID: direct.ID, SenderUserID: ids[0], SenderUsername: "ivan", ClientMessageID: &clientID, Text: "Привет", CreatedAt: now},
+		{ConversationID: direct.ID, SenderUserID: ids[1], SenderUsername: "anna", ClientMessageID: &clientID, Text: "Ответ", CreatedAt: now},
+		{ConversationID: personal.ID, SenderUserID: ids[0], SenderUsername: "ivan", ClientMessageID: &clientID, Text: "Заметка", CreatedAt: now},
+	}
+	for i := range messages {
+		message := &messages[i]
+		if err := repo.Create(ctx, message); err != nil {
+			t.Fatal(err)
+		}
+		if message.ClientMessageID == nil || *message.ClientMessageID != clientID {
+			t.Fatalf("created message has unexpected client ID: %+v", message)
+		}
+		assertConversationMessage(t, ctx, db, *message)
+	}
+	for _, want := range messages {
+		got, err := repo.FindByClientMessageID(ctx, want.ConversationID, want.SenderUserID, clientID)
+		if err != nil || got == nil || got.ID != want.ID || got.ConversationID != want.ConversationID ||
+			got.SenderUserID != want.SenderUserID || got.SenderUsername != want.SenderUsername ||
+			got.Kind != conversation.MessageKindSent || got.Text != want.Text || !got.CreatedAt.Equal(want.CreatedAt) ||
+			got.ClientMessageID == nil || *got.ClientMessageID != clientID {
+			t.Fatalf("find message = (%+v, %v), want %+v", got, err, want)
+		}
+	}
+
+	for _, tt := range []struct {
+		name           string
+		conversationID int64
+		senderID       int64
+		clientID       string
+	}{
+		{"unknown client ID", direct.ID, ids[0], unknownClientID},
+		{"different sender", direct.ID, ids[2], clientID},
+		{"different conversation", personal.ID, ids[1], clientID},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			message, err := repo.FindByClientMessageID(ctx, tt.conversationID, tt.senderID, tt.clientID)
+			if message != nil || err != nil {
+				t.Fatalf("find message = (%+v, %v), want (nil, nil)", message, err)
+			}
+		})
+	}
+
+	t.Run("history", func(t *testing.T) {
+		legacy := conversation.Message{ConversationID: direct.ID, SenderUserID: ids[0], Text: "Старое сообщение", CreatedAt: now}
+		if err := repo.Create(ctx, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		for _, tt := range []struct {
+			name string
+			load func() (*conversation.MessagePage, error)
+			want []conversation.Message
+		}{
+			{"latest", func() (*conversation.MessagePage, error) { return repo.List(ctx, direct.ID, nil) }, []conversation.Message{legacy, messages[1], messages[0]}},
+			{"after cursor", func() (*conversation.MessagePage, error) { return repo.ListAfter(ctx, direct.ID, 0) }, []conversation.Message{messages[0], messages[1], legacy}},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				page, err := tt.load()
+				if err != nil || page == nil || len(page.Messages) != len(tt.want) {
+					t.Fatalf("history = (%+v, %v), want %d messages", page, err, len(tt.want))
+				}
+				for i, message := range page.Messages {
+					if message.ID != tt.want[i].ID || !reflect.DeepEqual(message.ClientMessageID, tt.want[i].ClientMessageID) {
+						t.Fatalf("history message = %+v, want %+v", message, tt.want[i])
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("conversation preview", func(t *testing.T) {
+		items, err := repository.NewConversationRepository(db).ListByUser(ctx, ids[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			if item.ID == personal.ID {
+				if item.LastMessage == nil || item.LastMessage.ClientMessageID == nil || *item.LastMessage.ClientMessageID != clientID {
+					t.Fatalf("unexpected last message: %+v", item.LastMessage)
+				}
+				return
+			}
+		}
+		t.Fatal("personal conversation not found")
+	})
+
+	t.Run("canceled context", func(t *testing.T) {
+		canceledCtx, stop := context.WithCancel(ctx)
+		stop()
+		message, err := repo.FindByClientMessageID(canceledCtx, direct.ID, ids[0], clientID)
+		if message != nil || !errors.Is(err, context.Canceled) {
+			t.Fatalf("find message = (%+v, %v), want canceled", message, err)
+		}
+	})
 }
 
 func TestConversationMessageRepositoryCreate(t *testing.T) {
