@@ -67,6 +67,54 @@ func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conver
 	return repo.listPage(ctx, query, conversationID, afterID, conversationMessagePageSize+1)
 }
 
+// ListGroupMessageReaders возвращает прочитавших сообщение текущих участников группы.
+// Запрос доступен автору обычного сообщения, пока он состоит в группе.
+func (repo *ConversationMessageRepository) ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
+	rows, err := repo.db.QueryContext(ctx, `
+		SELECT u.id, u.username
+		FROM conversations_messages m
+			JOIN conversations_group g ON g.conversation_id = m.conversation_id
+			JOIN conversations_members author ON author.conversation_id = m.conversation_id AND author.user_id = m.sender_user_id
+			LEFT JOIN conversations_members reader ON reader.conversation_id = m.conversation_id
+				AND reader.user_id <> m.sender_user_id
+				AND reader.last_read_message_id >= m.id
+			LEFT JOIN users u ON u.id = reader.user_id
+		WHERE m.conversation_id = $1
+		  AND m.sender_user_id = $2
+		  AND m.id = $3
+		  AND m.kind = 'sent'
+		ORDER BY u.username`, conversationID, currentUserID, messageID)
+	if err != nil {
+		return nil, fmt.Errorf("list group message readers: %w", err)
+	}
+	defer rows.Close()
+
+	readers := make([]conversation.GroupMember, 0)
+	found := false
+	for rows.Next() {
+		found = true
+		var userID sql.NullInt64
+		var username sql.NullString
+		if err := rows.Scan(&userID, &username); err != nil {
+			return nil, fmt.Errorf("scan group message reader: %w", err)
+		}
+
+		if userID.Valid {
+			readers = append(readers, conversation.GroupMember{UserID: userID.Int64, Username: username.String})
+		}
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read group message readers: %w", err)
+	}
+
+	if !found {
+		return nil, conversation.ErrNotFound
+	}
+
+	return readers, nil
+}
+
 func (repo *ConversationMessageRepository) listPage(ctx context.Context, query string, args ...any) (*conversation.MessagePage, error) {
 	rows, err := repo.db.QueryContext(ctx, query, args...)
 	if err != nil {

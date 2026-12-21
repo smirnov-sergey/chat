@@ -146,6 +146,112 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 	})
 }
 
+func TestConversationMessageRepositoryListGroupMessageReaders(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	ownerID, authorID, memberID := ids[0], ids[1], ids[2]
+	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, ids[1:], now)
+	otherGroup := createGroupWithMembers(t, ctx, db, "Друзья", ownerID, ids[1:2], now)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ownerID, authorID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, authorID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := repository.NewConversationMessageRepository(db)
+	store := repository.NewConversationMessageStore(db)
+	groupStore := repository.NewConversationGroupStore(db)
+	send := func(conversationID int64) int64 {
+		t.Helper()
+		message, _, err := store.Create(ctx, conversationID, authorID, "message", newTestClientMessageID(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message.ID
+	}
+	advance := func(conversationID, readerID, messageID int64) {
+		t.Helper()
+		if _, err := store.AdvanceReadMarker(ctx, conversationID, readerID, messageID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	olderID := send(group.ID)
+	messageID := send(group.ID)
+	newerID := send(group.ID)
+	assertReaders := func(want []conversation.GroupMember) {
+		t.Helper()
+		got, err := repo.ListGroupMessageReaders(ctx, group.ID, authorID, messageID)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("readers = (%+v, %v), want %+v", got, err, want)
+		}
+	}
+	assertReaders([]conversation.GroupMember{})
+	advance(group.ID, authorID, newerID)
+	advance(group.ID, ownerID, olderID)
+	advance(otherGroup.ID, ownerID, send(otherGroup.ID))
+	assertReaders([]conversation.GroupMember{})
+
+	owner := conversation.GroupMember{UserID: ownerID, Username: "ivan"}
+	member := conversation.GroupMember{UserID: memberID, Username: "oleg"}
+	advance(group.ID, memberID, newerID)
+	assertReaders([]conversation.GroupMember{member})
+	advance(group.ID, ownerID, messageID)
+	assertReaders([]conversation.GroupMember{owner, member})
+
+	systemMessage := conversation.Message{
+		ConversationID: group.ID, SenderUserID: authorID, Kind: conversation.MessageKindJoinedByLink,
+		Text: "system message", CreatedAt: now,
+	}
+	if err := repo.Create(ctx, &systemMessage); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name                              string
+		conversationID, userID, messageID int64
+	}{
+		{"another author", group.ID, ownerID, messageID},
+		{"another conversation", otherGroup.ID, authorID, messageID},
+		{"unknown message", group.ID, authorID, 0},
+		{"system message", group.ID, authorID, systemMessage.ID},
+		{"direct message", direct.ID, authorID, send(direct.ID)},
+		{"personal message", personal.ID, authorID, send(personal.ID)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := repo.ListGroupMessageReaders(ctx, tt.conversationID, tt.userID, tt.messageID)
+			if got != nil || !errors.Is(err, conversation.ErrNotFound) {
+				t.Fatalf("readers = (%+v, %v), want (nil, not found)", got, err)
+			}
+		})
+	}
+
+	if _, err := groupStore.RemoveMember(ctx, group.ID, ownerID, memberID); err != nil {
+		t.Fatal(err)
+	}
+	assertReaders([]conversation.GroupMember{owner})
+	if err := groupStore.CreateInvitations(ctx, group.ID, ownerID, []int64{memberID}, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := groupStore.RespondToInvitation(ctx, group.ID, memberID, conversation.InvitationStatusAccepted); err != nil {
+		t.Fatal(err)
+	}
+	assertReaders([]conversation.GroupMember{owner})
+	if _, err := groupStore.RemoveMember(ctx, group.ID, authorID, authorID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repo.ListGroupMessageReaders(ctx, group.ID, authorID, messageID); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("readers after author left = (%+v, %v), want (nil, not found)", got, err)
+	}
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if got, err := repo.ListGroupMessageReaders(canceled, group.ID, authorID, messageID); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("readers = (%+v, %v), want (nil, canceled)", got, err)
+	}
+}
+
 func TestConversationMessageRepositoryCreate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
