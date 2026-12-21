@@ -34,6 +34,10 @@ func (fakeConversationMessageService) AdvanceReadMarker(context.Context, int64, 
 	panic("unexpected AdvanceReadMarker call")
 }
 
+func (fakeConversationMessageService) ListGroupMessageReaders(context.Context, int64, int64, int64) ([]conversation.GroupMember, error) {
+	panic("unexpected ListGroupMessageReaders call")
+}
+
 var _ handlers.ConversationMessageService = (*service.ConversationMessageService)(nil)
 
 func conversationMessageHandler(s handlers.ConversationMessageService) http.Handler {

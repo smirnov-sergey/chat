@@ -22,6 +22,7 @@ var (
 	errCrossOriginRequest        = errors.New("cross-origin request blocked")
 	errInvalidUserID             = errors.New("invalid user ID")
 	errInvalidConversationID     = errors.New("invalid conversation ID")
+	errInvalidMessageID          = errors.New("invalid message ID")
 	errInvalidNotificationID     = errors.New("invalid notification ID")
 	errConflictingMessageCursors = errors.New("before_id and after_id cannot be combined")
 	errAccessDenied              = errors.New("access denied")
@@ -89,6 +90,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errInvalidUserID)
 	case errors.Is(err, errInvalidConversationID):
 		writeError(w, http.StatusBadRequest, errInvalidConversationID)
+	case errors.Is(err, errInvalidMessageID):
+		writeError(w, http.StatusBadRequest, errInvalidMessageID)
 	case errors.Is(err, errInvalidNotificationID):
 		writeError(w, http.StatusBadRequest, errInvalidNotificationID)
 	case errors.Is(err, errAccessDenied):

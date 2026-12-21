@@ -18,6 +18,7 @@ type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
+	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error
 }
 
@@ -101,6 +102,42 @@ func (h *ConversationMessageHandler) AdvanceReadMarker(w http.ResponseWriter, r 
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *ConversationMessageHandler) ListGroupMessageReaders(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	messageID, ok := parsePositiveID(r.PathValue("message_id"))
+	if !ok {
+		handleError(w, errInvalidMessageID)
+		return
+	}
+
+	readers, err := h.conversationMessageService.ListGroupMessageReaders(ctx, conversationID, currentUserID, messageID)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	response := make([]dto.ConversationGroupMemberResponse, len(readers))
+	for i, reader := range readers {
+		response[i] = dto.ConversationGroupMemberResponse{UserID: reader.UserID, Username: reader.Username}
+	}
+
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request) {

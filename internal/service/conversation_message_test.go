@@ -16,8 +16,13 @@ import (
 )
 
 type fakeConversationMessageRepository struct {
-	list      func(context.Context, int64, *int64) (*conversation.MessagePage, error)
-	listAfter func(context.Context, int64, int64) (*conversation.MessagePage, error)
+	list                    func(context.Context, int64, *int64) (*conversation.MessagePage, error)
+	listAfter               func(context.Context, int64, int64) (*conversation.MessagePage, error)
+	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
+}
+
+func (fake fakeConversationMessageRepository) ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
+	return fake.listGroupMessageReaders(ctx, conversationID, currentUserID, messageID)
 }
 
 func (fake fakeConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
@@ -48,6 +53,50 @@ var (
 	_ service.ConversationMessageStore      = (*repository.ConversationMessageStore)(nil)
 	_ service.ConversationMessageStore      = fakeConversationMessageStore{}
 )
+
+func TestConversationMessageServiceListGroupMessageReaders(t *testing.T) {
+	storageErr := errors.New("storage failure")
+	for _, tt := range []struct {
+		name    string
+		readers []conversation.GroupMember
+		err     error
+	}{
+		{"readers", []conversation.GroupMember{{UserID: 43, Username: "anna"}}, nil},
+		{"empty", []conversation.GroupMember{}, nil},
+		{"not found", nil, conversation.ErrNotFound},
+		{"storage failure", nil, storageErr},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			calls := 0
+			repo := fakeConversationMessageRepository{listGroupMessageReaders: func(gotCtx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
+				calls++
+				if gotCtx != ctx || conversationID != 7 || currentUserID != 42 || messageID != 50 {
+					t.Fatal("repository must receive the request context and IDs")
+				}
+				return tt.readers, tt.err
+			}}
+			got, err := service.NewConversationMessageService(nil, repo, nil, nil).ListGroupMessageReaders(ctx, 7, 42, 50)
+			if calls != 1 || !errors.Is(err, tt.err) || !slices.Equal(got, tt.readers) || (got == nil) != (tt.readers == nil) {
+				t.Fatalf("readers = (%+v, %v), calls = %d, want (%+v, %v), one call", got, err, calls, tt.readers, tt.err)
+			}
+		})
+	}
+}
+
+func TestConversationMessageServiceListGroupMessageReadersInvalidInput(t *testing.T) {
+	s := service.NewConversationMessageService(nil, nil, nil, nil)
+	for _, ids := range [][3]int64{{0, 42, 50}, {7, -1, 50}, {7, 42, 0}} {
+		if got, err := s.ListGroupMessageReaders(t.Context(), ids[0], ids[1], ids[2]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("readers for %v = (%+v, %v), want (nil, not found)", ids, got, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := s.ListGroupMessageReaders(ctx, 7, 42, 50); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("readers = (%+v, %v), want (nil, canceled)", got, err)
+	}
+}
 
 func TestConversationMessageServiceCreate(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

@@ -15,6 +15,7 @@ type ConversationMessageAccess interface {
 type ConversationMessageRepository interface {
 	List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error)
+	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 }
 
 type ConversationMessageStore interface {
@@ -75,6 +76,23 @@ func (s *ConversationMessageService) ListAfter(ctx context.Context, conversation
 	}
 
 	return page, nil
+}
+
+func (s *ConversationMessageService) ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || messageID <= 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	readers, err := s.repository.ListGroupMessageReaders(ctx, conversationID, currentUserID, messageID)
+	if err != nil {
+		return nil, fmt.Errorf("list group message readers: %w", err)
+	}
+
+	return readers, nil
 }
 
 func (s *ConversationMessageService) checkHistoryAccess(ctx context.Context, conversationID, currentUserID int64) error {

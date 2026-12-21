@@ -1515,6 +1515,67 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/messages/{message_id}/readers:
+    get:
+      summary: Список прочитавших сообщение в группе
+      operationId: listGroupMessageReaders
+      description: |
+        Возвращает текущих участников группы, чья отметка чтения достигла ID
+        сообщения, за исключением его автора. Доступ разрешён только автору
+        обычного сообщения, который в настоящее время состоит в группе.
+        Участники возвращаются в порядке username. При выходе или исключении
+        участника его отметка перестаёт учитываться. Если прочитавших нет,
+        возвращается пустой массив. Сессия определяется по cookie chat_session.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      responses:
+        '200':
+          description: Текущие участники группы, прочитавшие сообщение.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ConversationGroupMemberResponse'
+        '400':
+          description: Некорректный ID переписки или сообщения.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          description: Группа или сообщение отсутствуют, запись является системной либо доступ к списку прочитавших запрещён.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
