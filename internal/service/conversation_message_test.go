@@ -30,14 +30,14 @@ func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, con
 
 type fakeConversationMessageStore struct {
 	create            func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error)
-	advanceReadMarker func(context.Context, int64, int64, int64) (bool, error)
+	advanceReadMarker func(context.Context, int64, int64, int64) ([]int64, error)
 }
 
 func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID, mentionedUsernames)
 }
 
-func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) (bool, error) {
+func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) ([]int64, error) {
 	return fake.advanceReadMarker(ctx, conversationID, userID, messageID)
 }
 
@@ -173,13 +173,14 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 func TestConversationMessageServiceAdvanceReadMarker(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
-		advanced   bool
+		userIDs    []int64
 		storeError error
 	}{
-		{"advanced", true, nil},
-		{"unchanged", false, nil},
-		{"not found", false, conversation.ErrNotFound},
-		{"store failure", true, errors.New("database unavailable")},
+		{"direct conversation advanced", []int64{42, 43}, nil},
+		{"group or personal conversation advanced", []int64{42}, nil},
+		{"unchanged", nil, nil},
+		{"not found", nil, conversation.ErrNotFound},
+		{"store failure", []int64{42, 43}, errors.New("database unavailable")},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -190,26 +191,32 @@ func TestConversationMessageServiceAdvanceReadMarker(t *testing.T) {
 			defer unsubscribe()
 			other, unsubscribe := subscriptions.SubscribeList(43, []byte("other"))
 			defer unsubscribe()
+			otherSession, unsubscribe := subscriptions.SubscribeList(43, []byte("other-session"))
+			defer unsubscribe()
+			outsider, unsubscribe := subscriptions.SubscribeList(44, []byte("outsider"))
+			defer unsubscribe()
 			history, unsubscribe := subscriptions.Subscribe(7, 42, []byte("first"))
 			defer unsubscribe()
 			called := false
-			store := fakeConversationMessageStore{advanceReadMarker: func(gotCtx context.Context, conversationID, userID, messageID int64) (bool, error) {
+			store := fakeConversationMessageStore{advanceReadMarker: func(gotCtx context.Context, conversationID, userID, messageID int64) ([]int64, error) {
 				called = true
 				if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 {
 					t.Fatal("store must receive the request context and all IDs")
 				}
-				if len(first) != 0 || len(second) != 0 || len(other) != 0 || len(history) != 0 {
+				if len(first) != 0 || len(second) != 0 || len(other) != 0 || len(otherSession) != 0 || len(outsider) != 0 || len(history) != 0 {
 					t.Fatal("notification queued before the store returned")
 				}
-				return tt.advanced, tt.storeError
+				return tt.userIDs, tt.storeError
 			}}
 			s := service.NewConversationMessageService(nil, nil, store, &subscriptions)
 			if err := s.AdvanceReadMarker(ctx, 7, 42, 50); !called || !errors.Is(err, tt.storeError) {
 				t.Fatalf("mark read error = %v, store called = %t, want %v and true", err, called, tt.storeError)
 			}
-			wantSignals := tt.advanced && tt.storeError == nil
-			if (len(first) > 0) != wantSignals || (len(second) > 0) != wantSignals || len(other) != 0 || len(history) != 0 {
-				t.Fatalf("signals = (%d, %d, %d, %d), want own list signals: %t", len(first), len(second), len(other), len(history), wantSignals)
+			wantOwnSignals := tt.storeError == nil && slices.Contains(tt.userIDs, 42)
+			wantPeerSignals := tt.storeError == nil && slices.Contains(tt.userIDs, 43)
+			if (len(first) > 0) != wantOwnSignals || (len(second) > 0) != wantOwnSignals ||
+				(len(other) > 0) != wantPeerSignals || (len(otherSession) > 0) != wantPeerSignals || len(outsider) != 0 || len(history) != 0 {
+				t.Fatalf("signals = (%d, %d, %d, %d, %d, %d), want own: %t, peer: %t", len(first), len(second), len(other), len(otherSession), len(outsider), len(history), wantOwnSignals, wantPeerSignals)
 			}
 		})
 	}

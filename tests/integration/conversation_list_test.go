@@ -236,9 +236,9 @@ func TestConversationRepositoryListByUserPeerReadMarker(t *testing.T) {
 	}
 	advance := func(conversationID, readerID, messageID int64) {
 		t.Helper()
-		advanced, err := store.AdvanceReadMarker(ctx, conversationID, readerID, messageID)
-		if err != nil || !advanced {
-			t.Fatalf("advance read marker = (%t, %v), want (true, nil)", advanced, err)
+		userIDs, err := store.AdvanceReadMarker(ctx, conversationID, readerID, messageID)
+		if err != nil || len(userIDs) == 0 {
+			t.Fatalf("advance read marker = (%v, %v), want notification recipients", userIDs, err)
 		}
 	}
 	assertMarkers := func(userID int64, want map[int64]int64) {

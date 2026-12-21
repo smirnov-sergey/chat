@@ -88,35 +88,41 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	return message, userIDs, nil
 }
 
-// AdvanceReadMarker сообщает, продвинулась ли отметка после фиксации транзакции.
-func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) (bool, error) {
+// AdvanceReadMarker возвращает ID пользователей для обновления списков после commit.
+// Если отметка не продвинулась, возвращает nil.
+func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error) {
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return false, fmt.Errorf("begin read marker transaction: %w", err)
+		return nil, fmt.Errorf("begin read marker transaction: %w", err)
 	}
 	defer tx.Rollback()
 
-	var lastReadID sql.NullInt64
+	var lastReadID, peerUserID sql.NullInt64
 
 	err = tx.QueryRowContext(ctx, `
-		SELECT m.last_read_message_id
+		SELECT m.last_read_message_id, peer.user_id
 		FROM conversations_members m
-				 JOIN conversations_messages cm ON cm.conversation_id = m.conversation_id
-		  AND cm.id = $3
+			JOIN conversations_messages cm ON cm.conversation_id = m.conversation_id AND cm.id = $3
+			JOIN conversations c ON c.id = m.conversation_id
+			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
+			LEFT JOIN conversations_members peer ON peer.conversation_id = d.conversation_id AND peer.user_id = CASE
+				WHEN d.low_user_id = m.user_id THEN d.high_user_id
+				WHEN d.high_user_id = m.user_id THEN d.low_user_id
+			END
 		WHERE m.conversation_id = $1
 		  AND m.user_id = $2
-			FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID)
+		FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID, &peerUserID)
 
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	if err != nil {
-		return false, fmt.Errorf("lock conversation read marker: %w", err)
+		return nil, fmt.Errorf("lock conversation read marker: %w", err)
 	}
 
 	if lastReadID.Valid && lastReadID.Int64 >= messageID {
-		return false, nil
+		return nil, nil
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -124,12 +130,16 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 		SET last_read_message_id = $3
 		WHERE conversation_id = $1
 		  AND user_id = $2`, conversationID, currentUserID, messageID); err != nil {
-		return false, fmt.Errorf("advance conversation read marker: %w", err)
+		return nil, fmt.Errorf("advance conversation read marker: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit read marker: %w", err)
+		return nil, fmt.Errorf("commit read marker: %w", err)
 	}
 
-	return true, nil
+	userIDs := []int64{currentUserID}
+	if peerUserID.Valid {
+		userIDs = append(userIDs, peerUserID.Int64)
+	}
+	return userIDs, nil
 }
