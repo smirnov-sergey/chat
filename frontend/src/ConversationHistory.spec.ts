@@ -95,6 +95,10 @@ test('shows direct read receipts only on outgoing ordinary messages', async () =
   expect(olderReceipt.attributes('aria-label')).toBe('Отправлено')
   expect(newerReceipt.text()).toBe('✓')
 
+  await wrapper.setProps({ groupMaxReadMessageId: 14 })
+  expect(olderReceipt.text()).toBe('✓')
+  expect(newerReceipt.text()).toBe('✓')
+
   await wrapper.setProps({ peerLastReadMessageId: 12 })
   expect(olderReceipt.text()).toBe('✓✓')
   expect(olderReceipt.attributes('aria-label')).toBe('Прочитано')
@@ -105,10 +109,41 @@ test('shows direct read receipts only on outgoing ordinary messages', async () =
   expect(newerReceipt.attributes('aria-label')).toBe('Прочитано')
 })
 
-test.each(['group', 'personal'] as const)('does not use a peer marker in %s history', async (type) => {
+test('shows group read receipts and allows their status to regress when membership changes', async () => {
+  const newer = { ...savedMessage, id: 14 }
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }
+  const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
+  stubFetch([newer, incoming, savedMessage, system])
+  const wrapper = await openHistory(true, 'group')
+  const olderReceipt = wrapper.get('[data-message-id="12"] .message-read-receipt')
+  const newerReceipt = wrapper.get('[data-message-id="14"] .message-read-receipt')
+
+  await wrapper.setProps({ peerLastReadMessageId: 14 })
+  expect(wrapper.findAll('.message-read-receipt')).toHaveLength(2)
+  expect(olderReceipt.attributes('aria-label')).toBe('Отправлено')
+  expect(newerReceipt.attributes('aria-label')).toBe('Отправлено')
+
+  await wrapper.setProps({ groupMaxReadMessageId: 12 })
+  expect(olderReceipt.attributes('aria-label')).toBe('Прочитано')
+  expect(newerReceipt.attributes('aria-label')).toBe('Отправлено')
+
+  await wrapper.setProps({ groupMaxReadMessageId: 14 })
+  expect(olderReceipt.text()).toBe('✓✓')
+  expect(newerReceipt.text()).toBe('✓✓')
+
+  await wrapper.setProps({ groupMaxReadMessageId: 12 })
+  expect(olderReceipt.text()).toBe('✓✓')
+  expect(newerReceipt.text()).toBe('✓')
+
+  await wrapper.setProps({ groupMaxReadMessageId: undefined })
+  expect(olderReceipt.text()).toBe('✓')
+  expect(newerReceipt.text()).toBe('✓')
+})
+
+test('does not use read markers in saved messages', async () => {
   stubFetch([savedMessage])
-  const wrapper = await openHistory(true, type)
-  await wrapper.setProps({ peerLastReadMessageId: savedMessage.id })
+  const wrapper = await openHistory(true, 'personal')
+  await wrapper.setProps({ peerLastReadMessageId: savedMessage.id, groupMaxReadMessageId: savedMessage.id })
 
   expect(wrapper.find('.message-read-receipt').exists()).toBe(false)
 })

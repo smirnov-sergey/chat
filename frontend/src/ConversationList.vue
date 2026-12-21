@@ -428,6 +428,7 @@ defineExpose({ refresh: load, openAfterRefresh })
         :current-username="currentUsername"
         :first-unread-message-id="selectedConversation.first_unread_message_id"
         :peer-last-read-message-id="selectedConversation.peer_last_read_message_id"
+        :group-max-read-message-id="selectedConversation.group_max_read_message_id"
         :title="selectedConversation.title"
         :is-visible="!isNarrowViewport || showHistoryOnMobile"
         @session-expired="emit('session-expired')"

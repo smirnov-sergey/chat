@@ -38,10 +38,14 @@ const props = defineProps<{
   currentUsername: string
   firstUnreadMessageId?: number
   peerLastReadMessageId?: number
+  groupMaxReadMessageId?: number
   title: string
   isVisible: boolean
 }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
+const readMarker = computed(() => props.conversationType === 'group'
+  ? props.groupMaxReadMessageId
+  : props.peerLastReadMessageId)
 const historyBody = useTemplateRef('historyBody')
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
@@ -612,8 +616,8 @@ onUnmounted(() => {
                 <div v-if="message.kind === 'sent'" class="message-meta">
                   <time :datetime="message.created_at">{{ messageTime.format(date) }}</time>
                   <MessageReadReceipt
-                    v-if="conversationType === 'direct' && message.sender_user_id === currentUserId"
-                    :read="peerLastReadMessageId !== undefined && message.id <= peerLastReadMessageId"
+                    v-if="conversationType !== 'personal' && message.sender_user_id === currentUserId"
+                    :read="readMarker !== undefined && message.id <= readMarker"
                   />
                 </div>
               </div>

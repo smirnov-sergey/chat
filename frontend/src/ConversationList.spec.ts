@@ -367,6 +367,39 @@ const groupConversation = {
   title: 'Команда',
 } satisfies ConversationSummary
 
+test('updates and resets group read receipts from list events without reloading open history', async () => {
+  const streams = stubEventSource()
+  const message = {
+    id: 12, conversation_id: groupConversation.id, sender_user_id: 1, kind: 'sent',
+    text: 'Привет группе!', created_at: '2026-12-15T10:00:00Z',
+  } satisfies ConversationMessage
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
+    .mockResolvedValueOnce(Response.json([{ ...groupConversation, group_max_read_message_id: message.id }]))
+    .mockResolvedValueOnce(Response.json([groupConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  const history = wrapper.getComponent(ConversationHistory)
+  await history.get('textarea').setValue('Черновик')
+  expect(history.get('.message-read-receipt').attributes('aria-label')).toBe('Отправлено')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(history.get('.message-read-receipt').attributes('aria-label')).toBe('Прочитано')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(history.get('.message-read-receipt').attributes('aria-label')).toBe('Отправлено')
+  expect(history.get('textarea').element.value).toBe('Черновик')
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+})
+
 test.each([204, 404])('closes the group after the leave request returns HTTP %i', async (status) => {
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
