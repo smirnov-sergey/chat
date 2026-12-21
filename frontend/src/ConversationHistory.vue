@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
+import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
   listConversationMessages,
@@ -36,6 +37,7 @@ const props = defineProps<{
   currentUserId: number
   currentUsername: string
   firstUnreadMessageId?: number
+  peerLastReadMessageId?: number
   title: string
   isVisible: boolean
 }>()
@@ -607,9 +609,13 @@ onUnmounted(() => {
                   {{ author }}
                 </p>
                 <p class="message-text">{{ message.text }}</p>
-                <time v-if="message.kind === 'sent'" :datetime="message.created_at">
-                  {{ messageTime.format(date) }}
-                </time>
+                <div v-if="message.kind === 'sent'" class="message-meta">
+                  <time :datetime="message.created_at">{{ messageTime.format(date) }}</time>
+                  <MessageReadReceipt
+                    v-if="conversationType === 'direct' && message.sender_user_id === currentUserId"
+                    :read="peerLastReadMessageId !== undefined && message.id <= peerLastReadMessageId"
+                  />
+                </div>
               </div>
             </li>
           </template>
@@ -801,6 +807,13 @@ onUnmounted(() => {
   color: var(--color-text-muted);
   font-size: 0.75rem;
   text-align: end;
+}
+
+.message-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
 }
 
 .message-outgoing {

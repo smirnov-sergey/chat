@@ -88,6 +88,34 @@ test('coalesces list signals while a refresh is pending and preserves the open d
   expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик')
 })
 
+test('updates direct read receipts from list events without reloading open history', async () => {
+  const streams = stubEventSource()
+  const message = {
+    id: 12, conversation_id: 8, sender_user_id: 1, kind: 'sent',
+    text: 'Привет!', created_at: '2026-12-15T10:00:00Z',
+  } satisfies ConversationMessage
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, peer_last_read_message_id: message.id }]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  const history = wrapper.getComponent(ConversationHistory)
+  await history.get('textarea').setValue('Черновик')
+  expect(history.get('.message-read-receipt').attributes('aria-label')).toBe('Отправлено')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+
+  expect(history.get('.message-read-receipt').attributes('aria-label')).toBe('Прочитано')
+  expect(history.get('textarea').element.value).toBe('Черновик')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
 test('closes the list stream when a stream error is followed by HTTP 401', async () => {
   const streams = stubEventSource()
   const fetchMock = vi

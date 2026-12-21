@@ -81,6 +81,38 @@ test('distinguishes incoming, outgoing, and system messages', async () => {
   expect(sent.get('.message-author').text()).toBe(currentUser.username)
 })
 
+test('shows direct read receipts only on outgoing ordinary messages', async () => {
+  const newer = { ...savedMessage, id: 14 }
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }
+  const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
+  stubFetch([newer, incoming, savedMessage, system])
+  const wrapper = await openHistory()
+  const olderReceipt = wrapper.get('[data-message-id="12"] .message-read-receipt')
+  const newerReceipt = wrapper.get('[data-message-id="14"] .message-read-receipt')
+
+  expect(wrapper.findAll('.message-read-receipt')).toHaveLength(2)
+  expect(olderReceipt.text()).toBe('✓')
+  expect(olderReceipt.attributes('aria-label')).toBe('Отправлено')
+  expect(newerReceipt.text()).toBe('✓')
+
+  await wrapper.setProps({ peerLastReadMessageId: 12 })
+  expect(olderReceipt.text()).toBe('✓✓')
+  expect(olderReceipt.attributes('aria-label')).toBe('Прочитано')
+  expect(newerReceipt.text()).toBe('✓')
+
+  await wrapper.setProps({ peerLastReadMessageId: 14 })
+  expect(newerReceipt.text()).toBe('✓✓')
+  expect(newerReceipt.attributes('aria-label')).toBe('Прочитано')
+})
+
+test.each(['group', 'personal'] as const)('does not use a peer marker in %s history', async (type) => {
+  stubFetch([savedMessage])
+  const wrapper = await openHistory(true, type)
+  await wrapper.setProps({ peerLastReadMessageId: savedMessage.id })
+
+  expect(wrapper.find('.message-read-receipt').exists()).toBe(false)
+})
+
 test('omits the author label in saved messages', async () => {
   stubFetch([{ ...savedMessage, sender_username: currentUser.username }])
   const wrapper = await openHistory(true, 'personal')
