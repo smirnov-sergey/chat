@@ -97,21 +97,15 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 	}
 	defer tx.Rollback()
 
-	var lastReadID, peerUserID sql.NullInt64
+	var lastReadID sql.NullInt64
 
 	err = tx.QueryRowContext(ctx, `
-		SELECT m.last_read_message_id, peer.user_id
+		SELECT m.last_read_message_id
 		FROM conversations_members m
 			JOIN conversations_messages cm ON cm.conversation_id = m.conversation_id AND cm.id = $3
-			JOIN conversations c ON c.id = m.conversation_id
-			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
-			LEFT JOIN conversations_members peer ON peer.conversation_id = d.conversation_id AND peer.user_id = CASE
-				WHEN d.low_user_id = m.user_id THEN d.high_user_id
-				WHEN d.high_user_id = m.user_id THEN d.low_user_id
-			END
 		WHERE m.conversation_id = $1
 		  AND m.user_id = $2
-		FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID, &peerUserID)
+		FOR NO KEY UPDATE OF m`, conversationID, currentUserID, messageID).Scan(&lastReadID)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, conversation.ErrNotFound
@@ -133,13 +127,14 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 		return nil, fmt.Errorf("advance conversation read marker: %w", err)
 	}
 
+	userIDs, err := NewConversationRepository(tx).listMemberIDs(ctx, conversationID)
+	if err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("commit read marker: %w", err)
 	}
 
-	userIDs := []int64{currentUserID}
-	if peerUserID.Valid {
-		userIDs = append(userIDs, peerUserID.Int64)
-	}
 	return userIDs, nil
 }

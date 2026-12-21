@@ -30,7 +30,7 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if userIDs, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || !slices.Equal(userIDs, []int64{ids[1], ids[0]}) {
+	if userIDs, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || !slices.Equal(userIDs, ids[:2]) {
 		t.Fatalf("first advance = (%v, %v), want both participants", userIDs, err)
 	}
 	if userIDs, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || userIDs != nil {
@@ -104,7 +104,7 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 		want           []int64
 	}{
 		{"direct conversation", direct.ID, ids[1], []int64{ids[0], ids[1]}},
-		{"group conversation", group.ID, ids[1], []int64{ids[0]}},
+		{"group conversation", group.ID, ids[1], ids[:]},
 		{"personal conversation", personal.ID, ids[0], []int64{ids[0]}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -125,5 +125,26 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 				t.Fatalf("repeated advance = (%v, %v), want (nil, nil)", userIDs, err)
 			}
 		})
+	}
+
+	if _, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[0], ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	older, _, err := store.Create(ctx, group.ID, ids[0], "older message", newTestClientMessageID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newer, _, err := store.Create(ctx, group.ID, ids[0], "newer message", newTestClientMessageID(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if userIDs, err := store.AdvanceReadMarker(ctx, group.ID, ids[1], newer.ID); err != nil || !slices.Equal(userIDs, ids[:2]) {
+		t.Fatalf("advance after removal = (%v, %v), want remaining participants %v", userIDs, err, ids[:2])
+	}
+	if userIDs, err := store.AdvanceReadMarker(ctx, group.ID, ids[1], older.ID); err != nil || userIDs != nil {
+		t.Fatalf("stale group advance = (%v, %v), want (nil, nil)", userIDs, err)
+	}
+	if userIDs, err := store.AdvanceReadMarker(ctx, group.ID, ids[2], newer.ID); userIDs != nil || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("advance by removed member = (%v, %v), want (nil, not found)", userIDs, err)
 	}
 }
