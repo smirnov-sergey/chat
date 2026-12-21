@@ -13,13 +13,14 @@ const (
 )
 
 type Message struct {
-	ID             int64
-	ConversationID int64
-	SenderUserID   int64
-	SenderUsername string
-	Kind           MessageKind
-	Text           string
-	CreatedAt      time.Time
+	ID              int64
+	ConversationID  int64
+	SenderUserID    int64
+	SenderUsername  string
+	ClientMessageID *string
+	Kind            MessageKind
+	Text            string
+	CreatedAt       time.Time
 }
 
 type MessagePage struct {
