@@ -28,7 +28,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	history := service.NewConversationMessageService(repo, repository.NewConversationMessageRepository(db), messageStore, nil)
 
 	group := createGroupWithMembers(t, ctx, db, "Team", ownerID, ids[1:2], time.Now().UTC())
-	message, userIDs, err := messageStore.Create(ctx, group.ID, memberID, "Before leaving")
+	message, userIDs, err := messageStore.Create(ctx, group.ID, memberID, "Before leaving", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if _, err := history.List(ctx, group.ID, memberID, nil); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("read history after leaving: got %v, want ErrNotFound", err)
 	}
-	if _, _, err := messageStore.Create(ctx, group.ID, memberID, "After leaving"); !errors.Is(err, conversation.ErrNotFound) {
+	if _, _, err := messageStore.Create(ctx, group.ID, memberID, "After leaving", nil); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("send after leaving: got %v, want ErrNotFound", err)
 	}
 
@@ -108,7 +108,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 		removalRecord.ConversationID != group.ID || removalRecord.Text != "ivan исключил(а) anna из группы" {
 		t.Fatalf("unexpected group removal record: %+v", removalRecord)
 	}
-	_, userIDs, err = messageStore.Create(ctx, group.ID, ownerID, "After removal")
+	_, userIDs, err = messageStore.Create(ctx, group.ID, ownerID, "After removal", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

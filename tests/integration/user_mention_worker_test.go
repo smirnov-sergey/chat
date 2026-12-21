@@ -187,7 +187,7 @@ func enqueueMentionForWorker(t *testing.T, ctx context.Context) (*sql.DB, *conve
 	db, userIDs := conversationTestDB(t, ctx)
 	ownerID, recipientID := userIDs[0], userIDs[1]
 	group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, userIDs[1:2], time.Now().UTC())
-	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ownerID, "@anna")
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ownerID, "@anna", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

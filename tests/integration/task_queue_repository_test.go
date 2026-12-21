@@ -27,7 +27,7 @@ func TestTaskQueueRepositoryLockNextUserMention(t *testing.T) {
 	messages := repository.NewConversationMessageStore(db)
 	addTask := func(availableAt time.Time, failedAt *time.Time, attempts int) taskqueue.UserMentionTask {
 		t.Helper()
-		message, _, err := messages.Create(ctx, group.ID, userIDs[0], "@anna")
+		message, _, err := messages.Create(ctx, group.ID, userIDs[0], "@anna", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +108,7 @@ func TestTaskQueueRepositoryCompleteUserMention(t *testing.T) {
 			db, userIDs := conversationTestDB(t, ctx)
 			now := time.Now().UTC().Truncate(time.Microsecond)
 			group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
-			message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna")
+			message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -203,7 +203,7 @@ func TestTaskQueueRepositoryScheduleRetryAndMarkFailed(t *testing.T) {
 	db, userIDs := conversationTestDB(t, ctx)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	group := createGroupWithMembers(t, ctx, db, "Семья", userIDs[0], userIDs[1:2], now)
-	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna")
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, userIDs[0], "@anna", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +312,7 @@ func TestTaskQueueRepositoryEnqueueUserMentions(t *testing.T) {
 	store := repository.NewConversationMessageStore(db)
 	createMessage := func(conversationID int64, text string) int64 {
 		t.Helper()
-		message, _, err := store.Create(ctx, conversationID, ownerID, text)
+		message, _, err := store.Create(ctx, conversationID, ownerID, text, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
