@@ -382,6 +382,29 @@ export async function listConversationMessages(
   return data
 }
 
+export async function listGroupMessageReaders(
+  conversationId: number,
+  messageId: number,
+  signal: AbortSignal,
+): Promise<GroupMember[] | 'session-expired' | 'not-found'> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/messages/{message_id}/readers', {
+    params: { path: { id: conversationId, message_id: messageId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status !== 200 || !Array.isArray(data)) {
+    throw new Error(`Group message readers request failed with HTTP ${response.status}`)
+  }
+
+  return data
+}
+
 export function openConversationEvents(conversationId: number): EventSource | null {
   return openEventStream(`/api/conversations/${conversationId}/events`)
 }
