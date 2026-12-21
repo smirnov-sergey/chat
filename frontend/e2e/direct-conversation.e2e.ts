@@ -120,6 +120,98 @@ test('delivers direct messages live and reads missed messages after reconnecting
   }
 })
 
+test('recovers and retries a message whose saved HTTP response was lost', async ({ page: alice, browser, baseURL }) => {
+  const suffix = randomBytes(8).toString('hex')
+  const borisUsername = `boris_${suffix}`
+  const text = 'Сообщение с потерянным ответом сервера'
+  const borisContext = await browser.newContext({ baseURL })
+
+  try {
+    const boris = await borisContext.newPage()
+    await registerUser(alice, `alice_${suffix}`, 'Алиса')
+    await registerUser(boris, borisUsername, 'Борис')
+
+    // Keep history catch-up explicit while all message requests use the real API.
+    await alice.route(/\/api\/conversations\/\d+\/events$/, (route) => route.fulfill({ status: 204 }))
+    const attempts: { clientMessageId: string; message: ConversationMessage }[] = []
+    let dropNextResponse = true
+    await alice.route((url) => /^\/api\/conversations\/\d+\/messages$/.test(url.pathname), async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+
+      const { client_message_id } = route.request().postDataJSON()
+      const response = await route.fetch()
+      expect(response.status()).toBe(201)
+      const message: ConversationMessage = await response.json()
+      expect(message.client_message_id).toBe(client_message_id)
+      attempts.push({ clientMessageId: client_message_id, message })
+
+      if (dropNextResponse) {
+        dropNextResponse = false
+        return route.abort('failed')
+      }
+      return route.fulfill({ response })
+    })
+
+    await alice.getByText('Новый диалог', { exact: true }).click()
+    await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
+    await alice.getByRole('button', { name: 'Начать диалог', exact: true }).click()
+    await alice.getByRole('button', { name: 'Борис', exact: true }).click()
+
+    const conversation = alice.getByRole('region', { name: 'Борис', exact: true })
+    const history = conversation.getByRole('region', { name: 'История сообщений', exact: true })
+    const composer = conversation.getByRole('textbox', { name: 'Сообщение', exact: true })
+    const send = conversation.getByRole('button', { name: 'Отправить', exact: true })
+    const refresh = conversation.getByRole('button', { name: 'Обновить историю', exact: true })
+    const sendError = conversation.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+    const messages = history.getByText(text, { exact: true })
+
+    await composer.fill(text)
+    await send.click()
+    await expect(sendError).toBeVisible()
+    await expect(composer).toHaveValue(text)
+    expect(attempts).toHaveLength(1)
+    const first = attempts[0]
+    const messagesPath = `/api/conversations/${first.message.conversation_id}/messages`
+
+    await refresh.click()
+    await expect(messages).toHaveCount(1)
+    await expect(composer).toHaveValue('')
+    await expect(sendError).toHaveCount(0)
+    expect(attempts).toHaveLength(1)
+
+    // Sending the same text deliberately is a new attempt; losing its response must not duplicate it on retry.
+    dropNextResponse = true
+    await composer.fill(text)
+    await send.click()
+    await expect(sendError).toBeVisible()
+    await expect(composer).toHaveValue(text)
+    expect(attempts).toHaveLength(2)
+    const second = attempts[1]
+    expect(second.clientMessageId).not.toBe(first.clientMessageId)
+    expect(second.message.id).not.toBe(first.message.id)
+
+    await send.click()
+    await expect(composer).toHaveValue('')
+    await expect(sendError).toHaveCount(0)
+    await expect(messages).toHaveCount(2)
+    expect(attempts).toHaveLength(3)
+    expect(attempts[2].clientMessageId).toBe(second.clientMessageId)
+    expect(attempts[2].message.id).toBe(second.message.id)
+    expect(attempts[2].message.created_at).toBe(second.message.created_at)
+
+    const response = await boris.request.get(messagesPath)
+    expect(response.ok()).toBe(true)
+    const page = await response.json()
+    expect(page.next_cursor).toBeNull()
+    expect(page.messages).toEqual([
+      expect.objectContaining({ id: second.message.id, client_message_id: second.clientMessageId, text }),
+      expect.objectContaining({ id: first.message.id, client_message_id: first.clientMessageId, text }),
+    ])
+  } finally {
+    await borisContext.close()
+  }
+})
+
 async function prepareUnreadDialog(alice: Page, boris: Page) {
   const suffix = randomBytes(8).toString('hex')
   const borisUsername = `boris_${suffix}`
