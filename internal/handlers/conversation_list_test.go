@@ -22,6 +22,7 @@ import (
 func TestConversationHandlerListByUser(t *testing.T) {
 	createdAt := time.Date(2026, 11, 21, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60))
 	peerReadID := int64(8)
+	groupReadID := int64(10)
 	for _, tt := range []struct {
 		name          string
 		conversations []conversation.ListItem
@@ -35,7 +36,8 @@ func TestConversationHandlerListByUser(t *testing.T) {
 			},
 			{ID: 6, Type: conversation.TypeDirect, Title: "Олег", CreatedAt: createdAt},
 			{ID: 3, Type: conversation.TypePersonal, Title: "Избранное", CreatedAt: createdAt.Add(-time.Hour)},
-			{ID: 2, Type: conversation.TypeGroup, Title: "Семья", CreatedAt: createdAt.Add(-2 * time.Hour)},
+			{ID: 2, Type: conversation.TypeGroup, Title: "Семья", CreatedAt: createdAt.Add(-2 * time.Hour), GroupMaxReadMessageID: &groupReadID},
+			{ID: 1, Type: conversation.TypeGroup, Title: "Друзья", CreatedAt: createdAt.Add(-3 * time.Hour)},
 		}},
 		{"empty list", []conversation.ListItem{}},
 		{"nil list", nil},
@@ -84,6 +86,14 @@ func TestConversationHandlerListByUser(t *testing.T) {
 					}
 				} else if _, exists := body[i]["peer_last_read_message_id"]; exists {
 					t.Fatalf("peer read marker must be absent for item %d: %s", i, rec.Body.String())
+				}
+				if c.GroupMaxReadMessageID != nil {
+					wantFields++
+					if string(body[i]["group_max_read_message_id"]) != fmt.Sprint(*c.GroupMaxReadMessageID) {
+						t.Fatalf("unexpected group read marker for item %d: %s", i, rec.Body.String())
+					}
+				} else if _, exists := body[i]["group_max_read_message_id"]; exists {
+					t.Fatalf("group read marker must be absent for item %d: %s", i, rec.Body.String())
 				}
 				if len(body[i]) != wantFields || title != c.Title || string(body[i]["id"]) != fmt.Sprint(c.ID) || string(body[i]["type"]) != `"`+string(c.Type)+`"` ||
 					string(body[i]["created_at"]) != `"`+c.CreatedAt.UTC().Format(time.RFC3339Nano)+`"` || string(body[i]["has_unread"]) != fmt.Sprint(c.HasUnread) {

@@ -49,17 +49,20 @@ func TestToConversationResponse(t *testing.T) {
 
 func TestToConversationListItemResponse(t *testing.T) {
 	for _, tt := range []struct {
-		name              string
-		kind              conversation.Type
-		title             string
-		hasUnread         bool
-		hasPeerReadMarker bool
+		name               string
+		kind               conversation.Type
+		title              string
+		hasUnread          bool
+		hasPeerReadMarker  bool
+		hasGroupReadMarker bool
 	}{
-		{"direct with both markers", conversation.TypeDirect, "Анна", true, true},
-		{"direct without peer read marker", conversation.TypeDirect, "Анна", true, false},
-		{"direct without unread messages", conversation.TypeDirect, "Анна", false, true},
-		{"personal", conversation.TypePersonal, "Избранное", false, false},
-		{"group", conversation.TypeGroup, "Семья", false, false},
+		{"direct with both markers", conversation.TypeDirect, "Анна", true, true, false},
+		{"direct without peer read marker", conversation.TypeDirect, "Анна", true, false, false},
+		{"direct without unread messages", conversation.TypeDirect, "Анна", false, true, false},
+		{"personal", conversation.TypePersonal, "Избранное", false, false, false},
+		{"group without read marker", conversation.TypeGroup, "Семья", false, false, false},
+		{"group with both markers", conversation.TypeGroup, "Семья", true, false, true},
+		{"group without unread messages", conversation.TypeGroup, "Семья", false, false, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			item := conversation.ListItem{
@@ -75,6 +78,11 @@ func TestToConversationListItemResponse(t *testing.T) {
 			if tt.hasPeerReadMarker {
 				peerReadID := int64(40)
 				item.PeerLastReadMessageID = &peerReadID
+				wantFields++
+			}
+			if tt.hasGroupReadMarker {
+				groupReadID := int64(41)
+				item.GroupMaxReadMessageID = &groupReadID
 				wantFields++
 			}
 			before := item
@@ -105,6 +113,13 @@ func TestToConversationListItemResponse(t *testing.T) {
 				}
 			} else if _, exists := fields["peer_last_read_message_id"]; exists {
 				t.Fatalf("peer read marker must be absent: %s", data)
+			}
+			if tt.hasGroupReadMarker {
+				if string(fields["group_max_read_message_id"]) != "41" {
+					t.Fatalf("unexpected group read marker: %s", data)
+				}
+			} else if _, exists := fields["group_max_read_message_id"]; exists {
+				t.Fatalf("group read marker must be absent: %s", data)
 			}
 			if item != before || response.CreatedAt.Location() != time.UTC {
 				t.Fatal("conversion must use UTC without changing the model")

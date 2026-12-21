@@ -87,6 +87,7 @@ type ConversationListItemResponse struct {
 	HasUnread             bool                         `json:"has_unread"`
 	FirstUnreadMessageID  *int64                       `json:"first_unread_message_id,omitempty"`
 	PeerLastReadMessageID *int64                       `json:"peer_last_read_message_id,omitempty"`
+	GroupMaxReadMessageID *int64                       `json:"group_max_read_message_id,omitempty"`
 }
 
 func ToConversationListItemResponse(item conversation.ListItem) ConversationListItemResponse {
@@ -98,6 +99,7 @@ func ToConversationListItemResponse(item conversation.ListItem) ConversationList
 		HasUnread:             item.HasUnread,
 		FirstUnreadMessageID:  item.FirstUnreadMessageID,
 		PeerLastReadMessageID: item.PeerLastReadMessageID,
+		GroupMaxReadMessageID: item.GroupMaxReadMessageID,
 	}
 
 	if item.LastMessage != nil {
