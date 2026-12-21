@@ -1,13 +1,16 @@
 import { createServer, request, type ServerResponse } from 'node:http'
 
-export async function createConversationStreamProxy(target: string) {
+export async function createConversationStreamProxy(target: string, stream: 'history' | 'list' = 'history') {
   const activeStreams = new Set<ServerResponse>()
   let paused: Promise<void> | undefined
   let release: (() => void) | undefined
 
   const server = createServer(async (incoming, outgoing) => {
     const url = new URL(incoming.url ?? '/', target)
-    if (/^\/api\/conversations\/\d+\/events$/.test(url.pathname)) {
+    const isControlledStream = stream === 'list'
+      ? url.pathname === '/api/conversations/events'
+      : /^\/api\/conversations\/\d+\/events$/.test(url.pathname)
+    if (isControlledStream) {
       if (paused) {
         await paused
       }

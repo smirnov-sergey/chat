@@ -120,6 +120,97 @@ test('delivers direct messages live and reads missed messages after reconnecting
   }
 })
 
+test('updates direct read receipts live and after reconnecting the sender list stream', async ({ page: boris, browser, baseURL }) => {
+  if (!baseURL) {
+    throw new Error('The browser scenario requires a base URL')
+  }
+  const suffix = randomBytes(8).toString('hex')
+  const borisUsername = `boris_${suffix}`
+  const proxy = await createConversationStreamProxy(baseURL, 'list')
+  const aliceContext = await browser.newContext({ baseURL: proxy.url, viewport: { width: 1280, height: 800 } })
+    .catch(async (error) => {
+      await proxy.close()
+      throw error
+    })
+
+  try {
+    const alice = await aliceContext.newPage()
+    await boris.setViewportSize(narrowViewport)
+    await registerUser(alice, `alice_${suffix}`, 'Алиса')
+    await registerUser(boris, borisUsername, 'Борис')
+    await alice.getByText('Новый диалог', { exact: true }).click()
+    await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
+    await alice.getByRole('button', { name: 'Начать диалог', exact: true }).click()
+
+    const aliceRow = alice.getByRole('region', { name: 'Переписки', exact: true })
+      .getByRole('button', { name: 'Борис', exact: true })
+    const borisRow = boris.getByRole('region', { name: 'Переписки', exact: true })
+      .getByRole('button', { name: 'Алиса', exact: true })
+    await aliceRow.click()
+    const aliceHistory = alice.getByRole('region', { name: 'Борис', exact: true })
+    const first = 'Первое подтверждение прочтения'
+    const second = 'Подтверждение после переподключения'
+    const outgoingReceipt = (text: string) => aliceHistory.locator('.message-outgoing')
+      .filter({ hasText: text }).locator('.message-read-receipt')
+    const previewReceipt = aliceRow.locator('.message-read-receipt')
+
+    await sendMessage(aliceHistory, first)
+    await expect(outgoingReceipt(first)).toHaveText('✓')
+    await expect(previewReceipt).toHaveAttribute('aria-label', 'Отправлено')
+    await expect(borisRow.getByText(first, { exact: true })).toBeVisible()
+    await expect(borisRow.locator('.message-read-receipt')).toHaveCount(0)
+    await expect(borisRow.locator('.conversation-unread')).toBeVisible()
+
+    await borisRow.click()
+    const borisHistory = boris.getByRole('region', { name: 'Алиса', exact: true })
+    await expect(borisHistory.getByText(first, { exact: true })).toBeInViewport()
+    await expect(borisHistory.locator('.message-read-receipt')).toHaveCount(0)
+    await expect(outgoingReceipt(first)).toHaveText('✓✓')
+    await expect(previewReceipt).toHaveAttribute('aria-label', 'Прочитано')
+    await borisHistory.getByRole('button', { name: 'К списку переписок' }).click()
+    await expect(borisRow.locator('.conversation-unread')).toHaveCount(0)
+
+    await sendMessage(aliceHistory, second)
+    await expect(outgoingReceipt(first)).toHaveText('✓✓')
+    await expect(outgoingReceipt(second)).toHaveText('✓')
+    await expect(aliceRow.getByText(second, { exact: true })).toBeVisible()
+    await expect(previewReceipt).toHaveText('✓')
+    await expect(borisRow.getByText(second, { exact: true })).toBeVisible()
+    await expect(borisRow.locator('.conversation-unread')).toBeVisible()
+    const messageId = Number(await aliceHistory.locator('.message-outgoing').filter({ hasText: second }).getAttribute('data-message-id'))
+    const composer = aliceHistory.getByRole('textbox', { name: 'Сообщение' })
+    await composer.fill('Черновик во время переподключения')
+    const timeOrigin = await alice.evaluate(() => performance.timeOrigin)
+
+    const isList = (response: Response) => response.ok() && response.request().method() === 'GET' &&
+      new URL(response.url()).pathname === '/api/conversations'
+    const disconnectedRefresh = alice.waitForResponse(isList)
+    proxy.pause()
+    await (await disconnectedRefresh).finished()
+    const read = boris.waitForResponse((response) => response.status() === 204 &&
+      response.request().method() === 'PUT' && new URL(response.url()).pathname.endsWith('/messages/read-marker') &&
+      response.request().postDataJSON().message_id === messageId)
+    await borisRow.click()
+    await expect(borisHistory.getByText(second, { exact: true })).toBeInViewport()
+    await read
+    await expect(outgoingReceipt(second)).toHaveText('✓')
+
+    const reconnected = alice.waitForResponse((response) => response.ok() &&
+      new URL(response.url()).pathname === '/api/conversations/events')
+    const refreshed = alice.waitForResponse(isList)
+    proxy.resume()
+    await reconnected
+    await (await refreshed).finished()
+    await expect(outgoingReceipt(second)).toHaveText('✓✓')
+    await expect(previewReceipt).toHaveAttribute('aria-label', 'Прочитано')
+    await expect(composer).toHaveValue('Черновик во время переподключения')
+    await expect(aliceHistory.locator('.message-outgoing')).toHaveCount(2)
+    expect(await alice.evaluate(() => performance.timeOrigin)).toBe(timeOrigin)
+  } finally {
+    await aliceContext.close().finally(() => proxy.close())
+  }
+})
+
 test('recovers and retries a message whose saved HTTP response was lost', async ({ page: alice, browser, baseURL }) => {
   const suffix = randomBytes(8).toString('hex')
   const borisUsername = `boris_${suffix}`
@@ -175,6 +266,7 @@ test('recovers and retries a message whose saved HTTP response was lost', async 
 
     await refresh.click()
     await expect(messages).toHaveCount(1)
+    await expect(history.locator('.message-outgoing .message-read-receipt')).toHaveText(['✓'])
     await expect(composer).toHaveValue('')
     await expect(sendError).toHaveCount(0)
     expect(attempts).toHaveLength(1)
@@ -194,6 +286,7 @@ test('recovers and retries a message whose saved HTTP response was lost', async 
     await expect(composer).toHaveValue('')
     await expect(sendError).toHaveCount(0)
     await expect(messages).toHaveCount(2)
+    await expect(history.locator('.message-outgoing .message-read-receipt')).toHaveText(['✓', '✓'])
     expect(attempts).toHaveLength(3)
     expect(attempts[2].clientMessageId).toBe(second.clientMessageId)
     expect(attempts[2].message.id).toBe(second.message.id)
