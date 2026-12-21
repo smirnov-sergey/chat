@@ -148,6 +148,95 @@ test('does not use read markers in saved messages', async () => {
   expect(wrapper.find('.message-read-receipt').exists()).toBe(false)
 })
 
+test('opens the group readers list on demand for the author’s message', async () => {
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }
+  const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
+  let finishRequest!: (response: Response) => void
+  const pendingResponse = new Promise<Response>((resolve) => { finishRequest = resolve })
+  const fetchMock = stubFetch([incoming, savedMessage, system]).mockReturnValueOnce(pendingResponse)
+  const wrapper = await openHistory(true, 'group')
+  expect(wrapper.findAll('.message-readers-button')).toHaveLength(1)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  const button = wrapper.get('.message-readers-button')
+  expect(button.attributes('aria-expanded')).toBe('false')
+  await button.trigger('click')
+  expect(button.attributes('aria-expanded')).toBe('true')
+  expect(button.attributes('aria-controls')).toBe('message-readers-12')
+  expect(wrapper.get('.message-readers [role="status"]').text()).toBe('Загружаем список…')
+  expect(new URL(fetchMock.mock.calls[1][0].url).pathname).toBe('/api/conversations/8/messages/12/readers')
+
+  finishRequest(Response.json([{ user_id: 2, username: 'boris' }, { user_id: 3, username: 'petr' }]))
+  await flushPromises()
+  expect(wrapper.findAll('.reader-list li').map((item) => item.text())).toEqual(['boris', 'petr'])
+
+  await wrapper.get('.readers-close').trigger('click')
+  expect(wrapper.find('.message-readers').exists()).toBe(false)
+  expect(button.attributes('aria-expanded')).toBe('false')
+})
+
+test.each([
+  { status: 404, message: 'Список прочитавших недоступен.' },
+  { status: 503, message: 'Не удалось загрузить список прочитавших.' },
+])('allows retrying the group readers list after HTTP $status', async ({ status, message }) => {
+  stubFetch([savedMessage])
+    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(Response.json([]))
+  const wrapper = await openHistory(true, 'group')
+  await wrapper.get('.message-readers-button').trigger('click')
+  await flushPromises()
+  const panel = wrapper.get('.message-readers')
+  expect(panel.get('[role="alert"]').text()).toBe(message)
+
+  await panel.get('button:last-child:not(.readers-close)').trigger('click')
+  await flushPromises()
+  expect(panel.get('[role="status"]').text()).toBe('Пока никто не прочитал.')
+  expect(panel.find('.reader-list').exists()).toBe(false)
+})
+
+test('cancels the previous group readers request when another message is selected', async () => {
+  const newer = { ...savedMessage, id: 14 }
+  let finishRequest!: (response: Response) => void
+  const pendingResponse = new Promise<Response>((resolve) => { finishRequest = resolve })
+  const fetchMock = stubFetch([newer, savedMessage])
+    .mockReturnValueOnce(pendingResponse)
+    .mockResolvedValueOnce(Response.json([{ user_id: 3, username: 'petr' }]))
+  const wrapper = await openHistory(true, 'group')
+
+  await wrapper.get('[data-readers-button="12"]').trigger('click')
+  await wrapper.get('[data-readers-button="14"]').trigger('click')
+  await flushPromises()
+  expect(fetchMock.mock.calls[1][0].signal.aborted).toBe(true)
+  expect(wrapper.find('#message-readers-12').exists()).toBe(false)
+  expect(wrapper.get('#message-readers-14 .reader-list').text()).toBe('petr')
+
+  finishRequest(Response.json([{ user_id: 2, username: 'boris' }]))
+  await flushPromises()
+  expect(wrapper.get('#message-readers-14 .reader-list').text()).toBe('petr')
+
+  await wrapper.setProps({ isVisible: false })
+  expect(wrapper.find('.message-readers').exists()).toBe(false)
+})
+
+test('cancels a pending group readers request when the author closes the list', async () => {
+  const fetchMock = stubFetch([savedMessage]).mockReturnValueOnce(new Promise<Response>(() => {}))
+  const wrapper = await openHistory(true, 'group')
+  const button = wrapper.get('.message-readers-button')
+  await button.trigger('click')
+  await button.trigger('keydown', { key: 'Escape' })
+
+  expect(fetchMock.mock.calls[1][0].signal.aborted).toBe(true)
+  expect(wrapper.find('.message-readers').exists()).toBe(false)
+})
+
+test('emits session expiration when the group readers request returns HTTP 401', async () => {
+  stubFetch([savedMessage]).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openHistory(true, 'group')
+  await wrapper.get('.message-readers-button').trigger('click')
+  await flushPromises()
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+})
+
 test('omits the author label in saved messages', async () => {
   stubFetch([{ ...savedMessage, sender_username: currentUser.username }])
   const wrapper = await openHistory(true, 'personal')

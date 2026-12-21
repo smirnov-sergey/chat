@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
+import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
@@ -47,6 +48,7 @@ const readMarker = computed(() => props.conversationType === 'group'
   ? props.groupMaxReadMessageId
   : props.peerLastReadMessageId)
 const historyBody = useTemplateRef('historyBody')
+const readersMessageId = ref<number | null>(null)
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
 const openedUnreadMessageId = ref<number>()
@@ -116,6 +118,23 @@ watch(followLatest, (followsLatest) => {
     newMessages.value = null
   }
 }, { flush: 'sync' })
+
+watch(() => props.isVisible, (visible) => {
+  if (!visible) {
+    readersMessageId.value = null
+  }
+})
+
+function toggleMessageReaders(messageId: number) {
+  readersMessageId.value = readersMessageId.value === messageId ? null : messageId
+}
+
+async function closeMessageReaders() {
+  const messageId = readersMessageId.value
+  readersMessageId.value = null
+  await nextTick()
+  historyBody.value?.querySelector<HTMLButtonElement>(`[data-readers-button="${messageId}"]`)?.focus({ preventScroll: true })
+}
 
 function updateFollowLatest() {
   const history = historyBody.value
@@ -615,11 +634,32 @@ onUnmounted(() => {
                 <p class="message-text">{{ message.text }}</p>
                 <div v-if="message.kind === 'sent'" class="message-meta">
                   <time :datetime="message.created_at">{{ messageTime.format(date) }}</time>
+                  <button
+                    v-if="conversationType === 'group' && message.sender_user_id === currentUserId"
+                    class="button message-readers-button"
+                    type="button"
+                    :data-readers-button="message.id"
+                    :aria-label="`${readMarker !== undefined && message.id <= readMarker ? 'Прочитано' : 'Отправлено'}. ${readersMessageId === message.id ? 'Скрыть' : 'Показать'} список прочитавших`"
+                    :aria-expanded="readersMessageId === message.id"
+                    :aria-controls="readersMessageId === message.id ? `message-readers-${message.id}` : undefined"
+                    @click="toggleMessageReaders(message.id)"
+                    @keydown.esc.stop="closeMessageReaders"
+                  >
+                    <MessageReadReceipt :read="readMarker !== undefined && message.id <= readMarker" />
+                  </button>
                   <MessageReadReceipt
-                    v-if="conversationType !== 'personal' && message.sender_user_id === currentUserId"
+                    v-else-if="conversationType === 'direct' && message.sender_user_id === currentUserId"
                     :read="readMarker !== undefined && message.id <= readMarker"
                   />
                 </div>
+                <GroupMessageReaders
+                  v-if="readersMessageId === message.id"
+                  :key="message.id"
+                  :conversation-id="conversationId"
+                  :message-id="message.id"
+                  @close="closeMessageReaders"
+                  @session-expired="emit('session-expired')"
+                />
               </div>
             </li>
           </template>
@@ -820,6 +860,17 @@ onUnmounted(() => {
   gap: 0.25rem;
 }
 
+.message-readers-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 2rem;
+  min-block-size: 1.5rem;
+  padding: 0.125rem;
+  border-color: transparent;
+  background: transparent;
+}
+
 .message-outgoing {
   justify-content: flex-end;
 }
@@ -945,6 +996,11 @@ form .button--primary {
   .message-bubble {
     box-sizing: border-box;
     max-width: 92%;
+  }
+
+  .message-readers-button {
+    min-inline-size: 2.75rem;
+    min-block-size: 2.75rem;
   }
 
   form {
