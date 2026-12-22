@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"chat/internal/model/conversation"
@@ -65,6 +66,24 @@ func (repo *ConversationMessageRepository) List(ctx context.Context, conversatio
 func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
 	query := conversationMessagesQuery + " AND m.id > $2 ORDER BY m.id ASC LIMIT $3"
 	return repo.listPage(ctx, query, conversationID, afterID, conversationMessagePageSize+1)
+}
+
+func (repo *ConversationMessageRepository) Search(ctx context.Context, conversationID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
+	pattern := "%" + strings.NewReplacer(
+		`\`, `\\`,
+		`%`, `\%`,
+		`_`, `\_`,
+	).Replace(text) + "%"
+	query := conversationMessagesQuery + " AND m.kind = $2 AND m.text ILIKE $3"
+
+	if beforeID != nil {
+		query += " AND m.id < $4 ORDER BY m.id DESC LIMIT $5"
+		return repo.listPage(ctx, query, conversationID, conversation.MessageKindSent, pattern, *beforeID, conversationMessagePageSize+1)
+	}
+
+	query += " ORDER BY m.id DESC LIMIT $4"
+
+	return repo.listPage(ctx, query, conversationID, conversation.MessageKindSent, pattern, conversationMessagePageSize+1)
 }
 
 // ListGroupMessageReaders возвращает прочитавших сообщение текущих участников группы.
