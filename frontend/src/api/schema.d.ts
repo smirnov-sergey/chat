@@ -141,6 +141,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/users/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Поиск пользователей по логину
+         * @description Ищет пользователей по началу логина. Пробелы по краям запроса
+         *     удаляются, буквы приводятся к нижнему регистру. Символ `_` учитывается
+         *     буквально. Текущий пользователь исключается из выдачи.
+         *     Возвращает до 10 результатов по возрастанию username. При отсутствии
+         *     совпадений возвращается пустой массив.
+         *     Требует действующую сессию в cookie chat_session.
+         */
+        get: operations["searchUsers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{id}": {
         parameters: {
             query?: never;
@@ -1214,6 +1239,17 @@ export interface components {
              */
             updated_at: string;
         };
+        UserSearchResultResponse: {
+            /**
+             * Format: int64
+             * @example 42
+             */
+            id: number;
+            /** @example alex */
+            username: string;
+            /** @example Алексей */
+            name: string;
+        };
         NotificationPageResponse: {
             /** @description При отсутствии уведомлений возвращается пустой массив. */
             notifications: components["schemas"]["NotificationResponse"][];
@@ -1763,6 +1799,49 @@ export interface operations {
             200: components["responses"]["UserProfile"];
             401: components["responses"]["UserProfileUnauthorized"];
             404: components["responses"]["UserProfileNotFound"];
+            500: components["responses"]["UserProfileInternalError"];
+        };
+    };
+    searchUsers: {
+        parameters: {
+            query: {
+                /**
+                 * @description От 3 до 32 символов из a–z, 0–9 и _ после нормализации. Повторение параметра запрещено.
+                 * @example alex
+                 */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Результаты поиска пользователей. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserSearchResultResponse"][];
+                };
+            };
+            /** @description Некорректный, отсутствующий или повторяющийся поисковый запрос. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "username must contain 3 to 32 lowercase ASCII letters, digits or underscores"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["UserProfileUnauthorized"];
             500: components["responses"]["UserProfileInternalError"];
         };
     };
