@@ -239,6 +239,9 @@ func TestAppRunAuthentication(t *testing.T) {
 	t.Run("group read receipts", func(t *testing.T) {
 		testAppGroupReadReceipts(t, ctx, client, baseURL, cookies[0], secondSessionCookies[0], otherCookies[0])
 	})
+	t.Run("message search", func(t *testing.T) {
+		testAppConversationMessageSearch(t, ctx, db, client, baseURL, cookies[0], otherCookies[0])
+	})
 	t.Run("profile photo lifecycle", func(t *testing.T) {
 		readPhoto := func(cookie *http.Cookie, wantStatus int) []byte {
 			t.Helper()
