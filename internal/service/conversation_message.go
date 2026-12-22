@@ -24,12 +24,13 @@ type ConversationMessageRepository interface {
 type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
-	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error)
+	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error)
 }
 
 type ConversationMessageNotifier interface {
 	Notify(conversationID int64)
 	NotifyLists(userIDs []int64)
+	NotifyMessageDeletions(conversationID int64, userIDs []int64)
 }
 
 type ConversationMessageService struct {
@@ -200,8 +201,14 @@ func (s *ConversationMessageService) Delete(ctx context.Context, conversationID,
 		return conversation.ErrInvalidMessageDeletionScope
 	}
 
-	if _, err := s.store.Delete(ctx, conversationID, currentUserID, messageID, scope, time.Now().UTC()); err != nil {
+	userIDs, err := s.store.Delete(ctx, conversationID, currentUserID, messageID, scope, time.Now().UTC())
+	if err != nil {
 		return fmt.Errorf("delete conversation message: %w", err)
+	}
+
+	if len(userIDs) > 0 {
+		s.notifier.NotifyMessageDeletions(conversationID, userIDs)
+		s.notifier.NotifyLists(userIDs)
 	}
 
 	return nil

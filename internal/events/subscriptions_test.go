@@ -56,6 +56,45 @@ func TestSubscriptionsNotify(t *testing.T) {
 	}
 }
 
+func TestSubscriptionsNotifyMessageDeletions(t *testing.T) {
+	var subscriptions events.Subscriptions
+	first, _ := subscriptions.SubscribeMessageDeletions(7, 42, []byte("first"))
+	second, _ := subscriptions.SubscribeMessageDeletions(7, 42, []byte("second"))
+	peer, _ := subscriptions.SubscribeMessageDeletions(7, 43, []byte("peer"))
+	other, _ := subscriptions.SubscribeMessageDeletions(8, 42, []byte("first"))
+	messages, _ := subscriptions.Subscribe(7, 42, []byte("first"))
+
+	subscriptions.NotifyMessageDeletions(7, []int64{42})
+	subscriptions.NotifyMessageDeletions(7, []int64{42})
+	if len(first) != 1 || len(second) != 1 || len(peer) != 0 || len(other) != 0 || len(messages) != 0 {
+		t.Fatal("deletion signals must be scoped to the conversation and affected users and combined when pending")
+	}
+	subscriptions.Revoke(7, 42)
+	for _, signals := range []<-chan struct{}{first, second} {
+		select {
+		case _, open := <-signals:
+			if open {
+				t.Fatal("pending deletion signal survived revocation")
+			}
+		default:
+			t.Fatal("revocation must close deletion subscriptions")
+		}
+	}
+	subscriptions.NotifyMessageDeletions(7, []int64{42, 43})
+	if len(peer) != 1 || len(other) != 0 {
+		t.Fatal("revocation affected an unrelated deletion subscription")
+	}
+	subscriptions.RevokeSession([]byte("peer"))
+	select {
+	case _, open := <-peer:
+		if open {
+			t.Fatal("pending deletion signal survived session revocation")
+		}
+	default:
+		t.Fatal("session revocation must close deletion subscriptions")
+	}
+}
+
 func TestSubscriptionsUnsubscribe(t *testing.T) {
 	var subscriptions events.Subscriptions
 	tokenHash := []byte("session-hash")

@@ -30,11 +30,11 @@ func TestConversationMessageRepositoryDeletedVisibility(t *testing.T) {
 		}
 		messageIDs = append(messageIDs, message.ID)
 	}
-	if changed, err := store.Delete(ctx, group.ID, ids[0], messageIDs[51], conversation.MessageDeletionScopeSelf, now); err != nil || !changed {
-		t.Fatalf("personal deletion = (%v, %v)", changed, err)
+	if userIDs, err := store.Delete(ctx, group.ID, ids[0], messageIDs[51], conversation.MessageDeletionScopeSelf, now); err != nil || !slices.Equal(userIDs, ids[:1]) {
+		t.Fatalf("personal deletion = (%v, %v)", userIDs, err)
 	}
-	if changed, err := store.Delete(ctx, group.ID, ids[0], messageIDs[52], conversation.MessageDeletionScopeAll, now); err != nil || !changed {
-		t.Fatalf("global deletion = (%v, %v)", changed, err)
+	if userIDs, err := store.Delete(ctx, group.ID, ids[0], messageIDs[52], conversation.MessageDeletionScopeAll, now); err != nil || !slices.Equal(userIDs, ids[:]) {
+		t.Fatalf("global deletion = (%v, %v)", userIDs, err)
 	}
 	for _, tt := range []struct {
 		userID int64
@@ -149,18 +149,18 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 			{"former group member", group.ID, ids[1], formerMemberMessage.ID},
 		} {
 			t.Run(operation.name+"/"+tt.name, func(t *testing.T) {
-				changed, err := store.Delete(ctx, tt.conversationID, tt.userID, tt.messageID, operation.scope, deletedAt)
-				if !errors.Is(err, conversation.ErrNotFound) || changed {
-					t.Fatalf("delete = (%v, %v), want not found", changed, err)
+				userIDs, err := store.Delete(ctx, tt.conversationID, tt.userID, tt.messageID, operation.scope, deletedAt)
+				if !errors.Is(err, conversation.ErrNotFound) || userIDs != nil {
+					t.Fatalf("delete = (%v, %v), want not found", userIDs, err)
 				}
 			})
 		}
 	}
-	if changed, err := store.Delete(ctx, personal.ID, ids[0], personalMessage.ID, conversation.MessageDeletionScopeSelf, deletedAt); !errors.Is(err, conversation.ErrInvalidMessageDeletionScope) || changed {
-		t.Fatalf("delete saved message for self = (%v, %v), want invalid scope", changed, err)
+	if userIDs, err := store.Delete(ctx, personal.ID, ids[0], personalMessage.ID, conversation.MessageDeletionScopeSelf, deletedAt); !errors.Is(err, conversation.ErrInvalidMessageDeletionScope) || userIDs != nil {
+		t.Fatalf("delete saved message for self = (%v, %v), want invalid scope", userIDs, err)
 	}
-	if changed, err := store.Delete(ctx, direct.ID, ids[0], message.ID, "invalid", deletedAt); !errors.Is(err, conversation.ErrInvalidMessageDeletionScope) || changed {
-		t.Fatalf("delete with invalid scope = (%v, %v), want invalid scope", changed, err)
+	if userIDs, err := store.Delete(ctx, direct.ID, ids[0], message.ID, "invalid", deletedAt); !errors.Is(err, conversation.ErrInvalidMessageDeletionScope) || userIDs != nil {
+		t.Fatalf("delete with invalid scope = (%v, %v), want invalid scope", userIDs, err)
 	}
 	var count int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages_deletions").Scan(&count); err != nil || count != 0 {
@@ -170,11 +170,11 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 		t.Fatalf("globally deleted messages count = (%d, %v), want 0", count, err)
 	}
 
-	if changed, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, deletedAt); err != nil || !changed {
-		t.Fatalf("delete for self = (%v, %v), want successful deletion", changed, err)
+	if userIDs, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, deletedAt); err != nil || !slices.Equal(userIDs, ids[:1]) {
+		t.Fatalf("delete for self = (%v, %v), want successful deletion", userIDs, err)
 	}
-	if changed, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, deletedAt.Add(time.Hour)); err != nil || changed {
-		t.Fatalf("repeated delete for self = (%v, %v), want no changes", changed, err)
+	if userIDs, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, deletedAt.Add(time.Hour)); err != nil || userIDs != nil {
+		t.Fatalf("repeated delete for self = (%v, %v), want no changes", userIDs, err)
 	}
 	var storedDeletedAt time.Time
 	if err := db.QueryRowContext(ctx, `SELECT deleted_at FROM conversations_messages_deletions
@@ -188,19 +188,27 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 		t.Fatalf("self deletion must preserve the message text: %v", err)
 	}
 
-	for _, target := range []conversation.Message{message, groupMessage, personalMessage} {
-		if changed, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeAll, deletedAt); err != nil || !changed {
-			t.Fatalf("delete for all = (%v, %v), want successful deletion", changed, err)
+	for _, tt := range []struct {
+		target  conversation.Message
+		userIDs []int64
+	}{
+		{message, ids[:2]},
+		{groupMessage, []int64{ids[0], ids[2]}},
+		{personalMessage, ids[:1]},
+	} {
+		target := tt.target
+		if userIDs, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeAll, deletedAt); err != nil || !slices.Equal(userIDs, tt.userIDs) {
+			t.Fatalf("delete for all = (%v, %v), want (%v, nil)", userIDs, err, tt.userIDs)
 		}
-		if changed, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeAll, deletedAt.Add(time.Hour)); err != nil || changed {
-			t.Fatalf("repeated delete for all = (%v, %v), want no changes", changed, err)
+		if userIDs, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeAll, deletedAt.Add(time.Hour)); err != nil || userIDs != nil {
+			t.Fatalf("repeated delete for all = (%v, %v), want no changes", userIDs, err)
 		}
 		var wantSelfError error
 		if target.ConversationID == personal.ID {
 			wantSelfError = conversation.ErrInvalidMessageDeletionScope
 		}
-		if changed, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeSelf, deletedAt.Add(time.Hour)); !errors.Is(err, wantSelfError) || changed {
-			t.Fatalf("delete for self after global deletion = (%v, %v), want false, %v", changed, err, wantSelfError)
+		if userIDs, err := store.Delete(ctx, target.ConversationID, ids[0], target.ID, conversation.MessageDeletionScopeSelf, deletedAt.Add(time.Hour)); !errors.Is(err, wantSelfError) || userIDs != nil {
+			t.Fatalf("delete for self after global deletion = (%v, %v), want nil, %v", userIDs, err, wantSelfError)
 		}
 		var storedText *string
 		var storedClientID string
@@ -218,10 +226,10 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if changed, err := store.Delete(canceled, group.ID, ids[0], systemMessage.ID, conversation.MessageDeletionScopeAll, deletedAt); changed || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled global deletion = (%v, %v)", changed, err)
+	if userIDs, err := store.Delete(canceled, group.ID, ids[0], systemMessage.ID, conversation.MessageDeletionScopeAll, deletedAt); userIDs != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled global deletion = (%v, %v)", userIDs, err)
 	}
-	if changed, err := store.Delete(canceled, group.ID, ids[0], systemMessage.ID, conversation.MessageDeletionScopeSelf, deletedAt); changed || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled personal deletion = (%v, %v)", changed, err)
+	if userIDs, err := store.Delete(canceled, group.ID, ids[0], systemMessage.ID, conversation.MessageDeletionScopeSelf, deletedAt); userIDs != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled personal deletion = (%v, %v)", userIDs, err)
 	}
 }

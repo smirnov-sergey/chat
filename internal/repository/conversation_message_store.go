@@ -89,19 +89,21 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 }
 
 // Delete проверяет право на удаление и выполняет его в одной транзакции.
-// Повторное удаление доступного автору сообщения возвращает false без ошибки.
-func (store *ConversationMessageStore) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error) {
+// Возвращает ID пользователей для обновления истории и списка после commit.
+// При повторном удалении возвращает nil без ошибки.
+func (store *ConversationMessageStore) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error) {
 	if scope != conversation.MessageDeletionScopeSelf && scope != conversation.MessageDeletionScopeAll {
-		return false, conversation.ErrInvalidMessageDeletionScope
+		return nil, conversation.ErrInvalidMessageDeletionScope
 	}
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return false, fmt.Errorf("begin message deletion transaction: %w", err)
+		return nil, fmt.Errorf("begin message deletion transaction: %w", err)
 	}
 	defer tx.Rollback()
 
-	if err := NewConversationRepository(tx).lockByID(ctx, conversationID); err != nil {
-		return false, err
+	conversationRepository := NewConversationRepository(tx)
+	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
+		return nil, err
 	}
 
 	messages := NewConversationMessageRepository(tx)
@@ -114,31 +116,37 @@ func (store *ConversationMessageStore) Delete(ctx context.Context, conversationI
 	}
 
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 
 	if !changed {
 		// Отличаем повторное удаление от отсутствия прав или недопустимой области удаления.
-		return false, messages.checkDeletionAccess(ctx, conversationID, currentUserID, messageID, scope)
+		return nil, messages.checkDeletionAccess(ctx, conversationID, currentUserID, messageID, scope)
 	}
 
+	userIDs := []int64{currentUserID}
 	if scope == conversation.MessageDeletionScopeAll {
 		// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
 		// Следующий запрос увидит и уведомления, созданные этой обработкой.
 		if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID); err != nil {
-			return false, err
+			return nil, err
 		}
 
 		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID); err != nil {
-			return false, err
+			return nil, err
+		}
+
+		userIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
+		if err != nil {
+			return nil, err
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return false, fmt.Errorf("commit message deletion: %w", err)
+		return nil, fmt.Errorf("commit message deletion: %w", err)
 	}
 
-	return true, nil
+	return userIDs, nil
 }
 
 // AdvanceReadMarker возвращает ID пользователей для обновления списков после commit.

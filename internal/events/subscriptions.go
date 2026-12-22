@@ -1,6 +1,9 @@
 package events
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 type subscription struct {
 	userID    int64
@@ -10,8 +13,9 @@ type subscription struct {
 type subscriptionKind string
 
 const (
-	conversation subscriptionKind = "conversation"
-	user         subscriptionKind = "user"
+	conversation    subscriptionKind = "conversation"
+	user            subscriptionKind = "user"
+	messageDeletion subscriptionKind = "message_deletion"
 )
 
 type subscriptionTopic struct {
@@ -36,6 +40,11 @@ func (s *Subscriptions) SubscribeList(userID int64, tokenHash []byte) (<-chan st
 	return s.subscribe(subscriptionTopic{kind: user, id: userID}, userID, tokenHash)
 }
 
+// SubscribeMessageDeletions регистрирует подписку на удаление сообщений в переписке.
+func (s *Subscriptions) SubscribeMessageDeletions(conversationID, userID int64, tokenHash []byte) (<-chan struct{}, func()) {
+	return s.subscribe(subscriptionTopic{kind: messageDeletion, id: conversationID}, userID, tokenHash)
+}
+
 // Notify отправляет сигнал подписчикам переписки без ожидания чтения.
 func (s *Subscriptions) Notify(conversationID int64) {
 	s.mu.Lock()
@@ -54,15 +63,32 @@ func (s *Subscriptions) NotifyLists(userIDs []int64) {
 	}
 }
 
+// NotifyMessageDeletions отправляет сигнал только пользователям, для которых удалено сообщение.
+func (s *Subscriptions) NotifyMessageDeletions(conversationID int64, userIDs []int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for signals, subscriber := range s.byTopic[subscriptionTopic{kind: messageDeletion, id: conversationID}] {
+		if slices.Contains(userIDs, subscriber.userID) {
+			select {
+			case signals <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
 // Revoke закрывает все подписки пользователя на указанную переписку.
 func (s *Subscriptions) Revoke(conversationID, userID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	topic := subscriptionTopic{kind: conversation, id: conversationID}
-	for signals, subscriber := range s.byTopic[topic] {
-		if subscriber.userID == userID {
-			s.unsubscribeLocked(topic, signals)
+	for _, kind := range []subscriptionKind{conversation, messageDeletion} {
+		topic := subscriptionTopic{kind: kind, id: conversationID}
+		for signals, subscriber := range s.byTopic[topic] {
+			if subscriber.userID == userID {
+				s.unsubscribeLocked(topic, signals)
+			}
 		}
 	}
 }
