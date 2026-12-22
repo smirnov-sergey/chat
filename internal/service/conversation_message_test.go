@@ -206,7 +206,7 @@ func TestConversationMessageServiceCreateFailures(t *testing.T) {
 	signals, unsubscribe := subscriptions.Subscribe(7, 43, []byte("recipient-session-hash"))
 	defer unsubscribe()
 	listSignals, _ := subscriptions.SubscribeList(43, []byte("recipient-session-hash"))
-	for _, want := range []error{conversation.ErrNotFound, conversation.ErrClientMessageIDConflict, context.Canceled, errors.New("database unavailable")} {
+	for _, want := range []error{conversation.ErrNotFound, conversation.ErrClientMessageIDConflict, conversation.ErrMessageDeleted, context.Canceled, errors.New("database unavailable")} {
 		store := fakeConversationMessageStore{create: func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error) {
 			return &conversation.Message{ID: 19}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		}}

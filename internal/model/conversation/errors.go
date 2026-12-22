@@ -14,6 +14,7 @@ var (
 	ErrInvalidGroupInvitees = errors.New("group requires 1 to 49 distinct invitees other than its owner")
 
 	ErrClientMessageIDConflict = errors.New("client message ID already used with different text")
+	ErrMessageDeleted          = errors.New("message deleted")
 
 	ErrInvitationNotFound        = errors.New("group invitation not found")
 	ErrInvalidInviteeList        = errors.New("invitee list must contain 1 to 50 usernames")

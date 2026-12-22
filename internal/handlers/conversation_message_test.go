@@ -199,6 +199,7 @@ func TestConversationMessageHandlerServiceErrors(t *testing.T) {
 		{validation.ErrInvalidConversationMessageText, 400, validation.ErrInvalidConversationMessageText.Error()},
 		{validation.ErrInvalidClientMessageID, 400, validation.ErrInvalidClientMessageID.Error()},
 		{conversation.ErrClientMessageIDConflict, 409, conversation.ErrClientMessageIDConflict.Error()},
+		{conversation.ErrMessageDeleted, 410, conversation.ErrMessageDeleted.Error()},
 		{errors.New("database password must not leak"), 500, "internal server error"},
 	} {
 		s := fakeConversationMessageService{create: func(context.Context, int64, int64, string, string) (*conversation.Message, error) {

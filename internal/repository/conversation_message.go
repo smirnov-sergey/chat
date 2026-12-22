@@ -40,13 +40,27 @@ func NewConversationMessageRepository(db conversationMessageQueryer) *Conversati
 }
 
 // FindByClientMessageID возвращает nil, если сообщение с таким идентификатором отсутствует.
+// Для удалённого сообщения возвращает ErrMessageDeleted.
 func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Context, conversationID, senderUserID int64, clientMessageID string) (*conversation.Message, error) {
-	query := conversationMessagesQuery + " AND m.sender_user_id = $2 AND m.client_message_id = $3"
 	var message conversation.Message
+	var text *string
 
-	err := repo.db.QueryRowContext(ctx, query, conversationID, senderUserID, clientMessageID).Scan(
+	err := repo.db.QueryRowContext(ctx, `
+		SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind,
+		       CASE WHEN m.deleted_at IS NOT NULL OR EXISTS (
+		           SELECT 1 FROM conversations_messages_deletions d
+		           WHERE d.conversation_message_id = m.id
+		             AND d.user_id = $2
+		       ) THEN NULL ELSE m.text END,
+		       m.created_at
+		FROM conversations_messages m
+			JOIN users u ON u.id = m.sender_user_id
+		WHERE m.conversation_id = $1
+		  AND m.sender_user_id = $2
+		  AND m.client_message_id = $3`,
+		conversationID, senderUserID, clientMessageID).Scan(
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-		&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt,
+		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -56,6 +70,11 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 	if err != nil {
 		return nil, fmt.Errorf("find conversation message by client ID: %w", err)
 	}
+
+	if text == nil {
+		return nil, conversation.ErrMessageDeleted
+	}
+	message.Text = *text
 
 	return &message, nil
 }

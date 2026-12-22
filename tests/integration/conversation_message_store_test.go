@@ -202,6 +202,59 @@ func TestConversationMessageStoreCreateIdempotently(t *testing.T) {
 	}
 }
 
+func TestConversationMessageStoreRejectsRetryAfterDeletion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], time.Now().UTC())
+	store := repository.NewConversationMessageStore(db)
+	repo := repository.NewConversationMessageRepository(db)
+	for _, tt := range []struct {
+		name   string
+		delete func(context.Context, int64, int64, int64, time.Time) (bool, error)
+	}{
+		{"self", repo.DeleteForSelf},
+		{"all", repo.DeleteForAll},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const text = "Привет @anna"
+			clientID := newTestClientMessageID(t)
+			message, _, err := store.Create(ctx, group.ID, ids[0], text, clientID, "anna")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := tt.delete(ctx, group.ID, ids[0], message.ID, time.Now().UTC()); err != nil || !changed {
+				t.Fatalf("delete = (%v, %v)", changed, err)
+			}
+			var tasksBeforeRetry int
+			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).
+				Scan(&tasksBeforeRetry); err != nil {
+				t.Fatal(err)
+			}
+			if found, err := repo.FindByClientMessageID(ctx, group.ID, ids[0], clientID); found != nil || !errors.Is(err, conversation.ErrMessageDeleted) {
+				t.Fatalf("lookup = (%+v, %v), want deleted message error", found, err)
+			}
+			for _, retryText := range []string{text, "Другой текст"} {
+				repeated, recipients, err := store.Create(ctx, group.ID, ids[0], retryText, clientID, "anna")
+				if repeated != nil || recipients != nil || !errors.Is(err, conversation.ErrMessageDeleted) {
+					t.Fatalf("retry = (%+v, %v, %v), want deleted message error", repeated, recipients, err)
+				}
+			}
+			var messageCount, taskCount int
+			if err := db.QueryRowContext(ctx, `SELECT
+				(SELECT count(*) FROM conversations_messages WHERE conversation_id = $1 AND sender_user_id = $2 AND client_message_id = $3),
+				(SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $4)`,
+				group.ID, ids[0], clientID, message.ID).Scan(&messageCount, &taskCount); err != nil || messageCount != 1 || taskCount != tasksBeforeRetry {
+				t.Fatalf("after retries = (%d messages, %d tasks, %v), want one message and %d tasks", messageCount, taskCount, err, tasksBeforeRetry)
+			}
+			newMessage, _, err := store.Create(ctx, group.ID, ids[0], text, newTestClientMessageID(t))
+			if err != nil || newMessage == nil || newMessage.ID == message.ID {
+				t.Fatalf("new send = (%+v, %v), want new message", newMessage, err)
+			}
+		})
+	}
+}
+
 func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
