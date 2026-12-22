@@ -18,19 +18,27 @@ const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ 'session-expired': [] }>()
 const focused = ref(false)
 const state = ref<SearchState>({ status: 'idle' })
+const searchDelayMs = 300
 
-watch([() => model.value.trim().toLowerCase(), focused, () => props.disabled], async ([query, isFocused, disabled], _, onCleanup) => {
+watch([() => model.value.trim().toLowerCase(), focused, () => props.disabled], ([query, isFocused, disabled], _, onCleanup) => {
   state.value = { status: 'idle' }
   if (!isFocused || disabled || !/^[a-z0-9_]{3,32}$/.test(query)) {
     return
   }
 
   const request = new AbortController()
-  onCleanup(() => request.abort())
+  const timer = setTimeout(() => void search(query, request.signal), searchDelayMs)
+  onCleanup(() => {
+    clearTimeout(timer)
+    request.abort()
+  })
+})
+
+async function search(query: string, signal: AbortSignal) {
   state.value = { status: 'loading' }
   try {
-    const result = await searchUsers(query, request.signal)
-    if (request.signal.aborted) {
+    const result = await searchUsers(query, signal)
+    if (signal.aborted) {
       return
     }
     if (result === 'session-expired') {
@@ -42,11 +50,11 @@ watch([() => model.value.trim().toLowerCase(), focused, () => props.disabled], a
       state.value = { status: 'ready', users: result }
     }
   } catch {
-    if (!request.signal.aborted) {
+    if (!signal.aborted) {
       state.value = { status: 'error', message: 'Не удалось найти пользователей.' }
     }
   }
-})
+}
 </script>
 
 <template>
