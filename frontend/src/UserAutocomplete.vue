@@ -1,0 +1,140 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+import { searchUsers, type UserSearchResult } from './api/users'
+
+type SearchState =
+  | { status: 'idle' | 'loading' }
+  | { status: 'ready'; users: UserSearchResult[] }
+  | { status: 'error'; message: string }
+
+const props = defineProps<{
+  id: string
+  label: string
+  name?: string
+  disabled?: boolean
+  required?: boolean
+}>()
+const model = defineModel<string>({ required: true })
+const emit = defineEmits<{ 'session-expired': [] }>()
+const focused = ref(false)
+const state = ref<SearchState>({ status: 'idle' })
+
+watch([() => model.value.trim().toLowerCase(), focused, () => props.disabled], async ([query, isFocused, disabled], _, onCleanup) => {
+  state.value = { status: 'idle' }
+  if (!isFocused || disabled || !/^[a-z0-9_]{3,32}$/.test(query)) {
+    return
+  }
+
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  state.value = { status: 'loading' }
+  try {
+    const result = await searchUsers(query, request.signal)
+    if (request.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      state.value = { status: 'idle' }
+      emit('session-expired')
+    } else if (result === 'invalid-query') {
+      state.value = { status: 'error', message: 'Проверьте имя пользователя.' }
+    } else {
+      state.value = { status: 'ready', users: result }
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      state.value = { status: 'error', message: 'Не удалось найти пользователей.' }
+    }
+  }
+})
+</script>
+
+<template>
+  <div class="user-autocomplete">
+    <label class="field-label" :for="id">{{ label }}</label>
+    <input
+      :id="id"
+      v-model="model"
+      :name="name"
+      class="field"
+      autocomplete="off"
+      autocapitalize="none"
+      :spellcheck="false"
+      :disabled="disabled"
+      :required="required"
+      role="combobox"
+      aria-autocomplete="list"
+      :aria-expanded="state.status === 'ready' && state.users.length > 0"
+      :aria-controls="state.status === 'ready' && state.users.length > 0 ? `${id}-results` : undefined"
+      @focus="focused = true"
+      @blur="focused = false"
+    />
+    <div v-if="state.status !== 'idle'" class="user-search-panel">
+      <p v-if="state.status === 'loading'" role="status">Ищем пользователей…</p>
+      <p v-else-if="state.status === 'error'" role="alert">{{ state.message }}</p>
+      <template v-else-if="state.status === 'ready'">
+        <p v-if="state.users.length === 0" role="status">Пользователи не найдены.</p>
+        <ul v-else :id="`${id}-results`" class="user-search-results" role="listbox" :aria-label="label">
+          <li v-for="user in state.users" :key="user.id" class="user-search-result" role="option" aria-selected="false">
+            <span class="user-search-name">{{ user.name }}</span>
+            <span class="user-search-username">{{ user.username }}</span>
+          </li>
+        </ul>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.user-autocomplete {
+  display: grid;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.user-search-panel {
+  min-width: 0;
+  max-height: 16rem;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 0.625rem;
+  background: var(--color-surface);
+}
+
+.user-search-panel p {
+  margin: 0;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--color-text-muted);
+}
+
+.user-search-panel [role='alert'] {
+  color: var(--color-danger);
+}
+
+.user-search-results {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.user-search-result {
+  display: grid;
+  gap: 0.125rem;
+  padding: 0.5rem 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.user-search-result + .user-search-result {
+  border-top: 1px solid var(--color-border);
+}
+
+.user-search-name {
+  font-weight: 600;
+}
+
+.user-search-username {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+}
+</style>
