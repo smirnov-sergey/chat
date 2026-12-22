@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
   deleteConversationMessage,
+  findDeletedConversationMessageIds,
   listGroupMessageReaders,
   loadConversationMessageContext,
   searchConversationMessages,
@@ -202,6 +203,56 @@ function contextMessage(id: number): ConversationMessage {
     text: `Сообщение ${id}`, created_at: '2026-12-21T12:00:00Z',
   }
 }
+
+test('finds deleted cached messages and skips unloaded ID ranges', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [4, 8, 10, 20].map(contextMessage), next_cursor: 20 }))
+    .mockResolvedValueOnce(Response.json({ messages: [5001].map(contextMessage), next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(findDeletedConversationMessageIds(7, [4, 9, 10, 5000], new AbortController().signal))
+    .resolves.toEqual([9, 5000])
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '?after_id=3', '?after_id=4999',
+  ])
+})
+
+test('stops comparing history once the last cached message is covered', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [12, 14, 15, 16].map(contextMessage), next_cursor: 16 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(findDeletedConversationMessageIds(7, [12, 13, 14], new AbortController().signal))
+    .resolves.toEqual([13])
+  expect(fetchMock).toHaveBeenCalledOnce()
+})
+
+test('finds all missing cached IDs when the history ends', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(findDeletedConversationMessageIds(7, [50, 51, 52], new AbortController().signal))
+    .resolves.toEqual([50, 51, 52])
+  await expect(findDeletedConversationMessageIds(7, [], new AbortController().signal)).resolves.toEqual([])
+  expect(fetchMock).toHaveBeenCalledOnce()
+})
+
+test('returns session expiration instead of a partial reconciliation result', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(51)], next_cursor: 51 }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 })))
+  await expect(findDeletedConversationMessageIds(7, [50, 60], new AbortController().signal)).resolves.toBeNull()
+})
+
+test.each([
+  { messages: [contextMessage(51)], next_cursor: 49, error: 'Unexpected message history cursor' },
+  { messages: [], next_cursor: 51, error: 'Unexpected message history cursor' },
+  { messages: [contextMessage(52), contextMessage(51)], next_cursor: null, error: 'Unexpected message history order' },
+])('rejects invalid pagination during reconciliation', async ({ messages, next_cursor, error }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ messages, next_cursor })))
+  await expect(findDeletedConversationMessageIds(7, [50, 60], new AbortController().signal)).rejects.toThrow(error)
+})
 
 test.each([
   { anchor: 50, older: [49, 45], newer: [50, 52], olderCursor: 45, newerCursor: 52 },

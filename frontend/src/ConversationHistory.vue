@@ -8,6 +8,7 @@ import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
   deleteConversationMessage,
+  findDeletedConversationMessageIds,
   listConversationMessages,
   openConversationEvents,
   sendConversationMessage,
@@ -106,6 +107,8 @@ const pendingAction = ref<'sending' | 'loading-older' | null>(null)
 const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
+const isReconcilingHistory = ref(false)
+const reconciliationFailed = ref(false)
 const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
@@ -122,6 +125,8 @@ let visibleReadId = 0
 let readFrame: number | undefined
 let savingReadMarker = false
 let newMessagesRequested = false
+let reconciliationRequested = false
+let reconciliationRevision = 0
 let checkingSession = false
 const followLatest = ref(true)
 
@@ -238,16 +243,7 @@ async function confirmMessageDeletion(scope: MessageDeletionScope) {
     }
     switch (result) {
       case 'deleted': {
-        // A history request started before deletion may still return this message.
-        deletedMessageIds.add(messageId)
-        const history = state.value
-        if (history.status === 'ready') {
-          state.value = { ...history, messages: history.messages.filter((message) => message.id !== messageId) }
-        }
-        if (readersMessageId.value === messageId) {
-          readersMessageId.value = null
-        }
-        await closeMessageDeletion()
+        await removeDeletedMessages([messageId])
         break
       }
       case 'session-expired':
@@ -267,6 +263,72 @@ async function confirmMessageDeletion(scope: MessageDeletionScope) {
     }
   } finally {
     deletionPending.value = false
+  }
+}
+
+async function removeDeletedMessages(messageIds: number[]) {
+  if (messageIds.length === 0) {
+    return
+  }
+  const removedIds = new Set(messageIds)
+  // A history request started before deletion may still return a deleted message.
+  for (const id of removedIds) {
+    deletedMessageIds.add(id)
+  }
+  const history = state.value
+  if (history.status !== 'ready') {
+    return
+  }
+
+  const remaining = history.messages.filter((message) => !removedIds.has(message.id))
+  if (remaining.length === history.messages.length) {
+    return
+  }
+
+  const scroller = historyBody.value
+  const anchor = scroller && props.isVisible && !searchOpen.value && !followLatest.value
+    ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
+      !removedIds.has(Number(element.dataset.messageId)) &&
+      element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+    : undefined
+  const anchorTop = anchor?.getBoundingClientRect().top
+
+  const firstUnreadId = openedUnreadMessageId.value
+  if (firstUnreadId !== undefined && removedIds.has(firstUnreadId)) {
+    const nextUnreadId = remaining.find((message) => message.id > firstUnreadId &&
+      message.kind === 'sent' && message.sender_user_id !== props.currentUserId)?.id
+    openedUnreadMessageId.value = nextUnreadId
+    if (initialScrollMessageId === firstUnreadId) {
+      initialScrollMessageId = nextUnreadId
+    }
+  }
+  const firstNewId = newMessages.value?.firstId
+  if (firstNewId !== undefined) {
+    const remainingNew = remaining.filter((message) => message.id >= firstNewId &&
+      message.kind === 'sent' && message.sender_user_id !== props.currentUserId)
+    newMessages.value = remainingNew.length > 0
+      ? { firstId: remainingNew[0].id, count: remainingNew.length }
+      : null
+  }
+  if (searchScrollPosition?.anchorId && removedIds.has(Number(searchScrollPosition.anchorId))) {
+    const anchorId = Number(searchScrollPosition.anchorId)
+    const nextAnchor = remaining.find((message) => message.id > anchorId) ?? remaining.at(-1)
+    searchScrollPosition.anchorId = nextAnchor ? String(nextAnchor.id) : undefined
+  }
+  if (readersMessageId.value !== null && removedIds.has(readersMessageId.value)) {
+    readersMessageId.value = null
+  }
+
+  state.value = { ...history, messages: remaining }
+  if (deletionMessageId.value !== null && removedIds.has(deletionMessageId.value)) {
+    await closeMessageDeletion()
+  } else {
+    await nextTick()
+  }
+
+  if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
+    props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
+    scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
   }
 }
 
@@ -441,6 +503,7 @@ async function loadNewMessages() {
   try {
     while (newMessagesRequested) {
       newMessagesRequested = false
+      const revision = reconciliationRevision
       const page = await requestPage({ after_id: lastHistoryId.value })
       if (page === null) {
         return
@@ -451,6 +514,9 @@ async function loadNewMessages() {
       }
       lastHistoryId.value = page.next_cursor ?? page.messages.at(-1)?.id ?? lastHistoryId.value
       mergeMessages(page.messages)
+      if (page.messages.length > 0 && revision !== reconciliationRevision) {
+        void reconcileLoadedHistory()
+      }
 
       if (page.next_cursor !== null) {
         newMessagesRequested = true
@@ -466,11 +532,55 @@ async function loadNewMessages() {
   }
 }
 
+async function reconcileLoadedHistory() {
+  reconciliationRequested = true
+  if (isReconcilingHistory.value || state.value.status !== 'ready' || controller.signal.aborted) {
+    return
+  }
+
+  isReconcilingHistory.value = true
+  reconciliationFailed.value = false
+  try {
+    while (reconciliationRequested) {
+      reconciliationRequested = false
+      const history = state.value
+      if (history.status !== 'ready') {
+        return
+      }
+      reconciliationRevision++
+      const checkedIds = new Set(history.messages.map((message) => message.id))
+      const deletedIds = await findDeletedConversationMessageIds(props.conversationId, [...checkedIds], controller.signal)
+      if (controller.signal.aborted) {
+        return
+      }
+      if (deletedIds === null) {
+        emit('session-expired')
+        return
+      }
+      await removeDeletedMessages(deletedIds)
+      const current = state.value
+      if (current.status === 'ready' && current.messages.some((message) => !checkedIds.has(message.id))) {
+        reconciliationRequested = true
+      }
+    }
+    return true
+  } catch {
+    if (!controller.signal.aborted) {
+      reconciliationFailed.value = true
+    }
+  } finally {
+    isReconcilingHistory.value = false
+  }
+}
+
 async function refreshHistory() {
   const attempt = unconfirmedSend
   const refreshed = await loadNewMessages()
+  if (!refreshed || !(await reconcileLoadedHistory())) {
+    return
+  }
   const history = state.value
-  if (!refreshed || !attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
+  if (!attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
     return
   }
   if (!history.messages.some((message) => message.kind === 'sent' &&
@@ -571,6 +681,7 @@ async function loadOlder() {
   pendingAction.value = 'loading-older'
   olderLoadFailed.value = false
   try {
+    const revision = reconciliationRevision
     const page = await requestPage({ before_id: history.nextCursor })
     const current = state.value
     if (page !== null && current.status === 'ready') {
@@ -589,6 +700,9 @@ async function loadOlder() {
         if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
           scroller.scrollTop += firstText.getBoundingClientRect().top - previousTop
         }
+      }
+      if (olderMessages.length > 0 && revision !== reconciliationRevision) {
+        void reconcileLoadedHistory()
       }
     }
   } catch {
@@ -624,6 +738,7 @@ async function send() {
   sendRecovered.value = false
   unconfirmedSend = null
   try {
+    const revision = reconciliationRevision
     const result = await sendConversationMessage(props.conversationId, attempt.text, attempt.clientMessageId, controller.signal)
     if (controller.signal.aborted) {
       return
@@ -636,6 +751,9 @@ async function send() {
       followLatest.value = true
       mergeMessages([result.message])
       draft.value = ''
+      if (revision !== reconciliationRevision) {
+        void reconcileLoadedHistory()
+      }
     } else {
       sendError.value = result.status
     }
@@ -756,6 +874,7 @@ onUnmounted(() => {
         </button>
         <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
         <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
+        <p v-if="reconciliationFailed" role="alert">Не удалось обновить историю. Попробуйте ещё раз.</p>
         <div v-if="readMarkerFailed">
           <p role="alert">Не удалось отметить переписку прочитанной.</p>
           <button class="button" type="button" @click="saveReadMarker">Повторить отметку чтения</button>
@@ -867,10 +986,10 @@ onUnmounted(() => {
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
         <button
-          v-if="sendError === 'unconfirmed' || sendRecovered || newLoadFailed"
-          class="button"
+          v-if="sendError === 'unconfirmed' || sendRecovered || newLoadFailed || reconciliationFailed"
+          class="button refresh-history-button"
           type="button"
-          :disabled="isLoadingNew"
+          :disabled="isLoadingNew || isReconcilingHistory"
           @click="refreshHistory"
         >
           Обновить историю
