@@ -85,6 +85,112 @@ test.each(['direct', 'group', 'personal'] as const)('opens and closes message se
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
 })
 
+test('preserves the older view and draft while SSE updates history behind search without marking search results as read', async () => {
+  stubVisibleMessages()
+  const streams = stubEventSource()
+  const found = { ...incomingForReading, id: 8, text: 'Найденное сообщение' }
+  const earlier = { ...found, id: 7, text: 'Предыдущее' }
+  const incoming = { ...incomingForReading, id: 13, text: 'Новое входящее' }
+  const markRead = vi.fn<(request: Request) => Promise<Response>>(savedReadMarker)
+  const fetchMock = stubFetch([savedMessage], null, markRead)
+    .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [earlier], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [incoming], next_cursor: null }))
+  const wrapper = await openHistory()
+  const history = wrapper.get('.history-body')
+  Object.defineProperty(history.element, 'scrollHeight', { value: 800 })
+  history.element.scrollTop = 100
+  await history.trigger('scroll')
+  await wrapper.get('textarea').setValue('Черновик')
+
+  const toggle = wrapper.get('.conversation-search-toggle')
+  await toggle.trigger('click')
+  await wrapper.get('.message-search input').setValue('Найденное')
+  await wrapper.get('.message-search-form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('[data-search-result-id="8"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.context-message-selected').attributes('data-context-message-id')).toBe('8')
+
+  // The hidden scroll container can lose its position; its scroll events must not change followLatest.
+  history.element.scrollTop = 0
+  await history.trigger('scroll')
+  streams[0].dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(new URL(fetchMock.mock.calls[4][0].url).search).toBe('?after_id=12')
+  expect(history.findAll('.message-text').map((item) => item.text())).toEqual([savedMessage.text.trim(), incoming.text])
+  expect(markRead).not.toHaveBeenCalled()
+
+  await toggle.trigger('click')
+  await flushPromises()
+  expect(history.element.scrollTop).toBe(100)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+  expect(wrapper.get('.new-message-count').text()).toBe('1')
+  expect(wrapper.find('.message-context').exists()).toBe(false)
+  expect(markRead).toHaveBeenCalledTimes(1)
+  expect(await markRead.mock.calls[0][0].json()).toEqual({ message_id: 13 })
+  expect(streams).toHaveLength(1)
+})
+
+test('returns to the latest history when it was being followed before search', async () => {
+  const streams = stubEventSource()
+  stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({ messages: [{ ...incomingForReading, id: 13 }], next_cursor: null }))
+  const wrapper = await openHistory()
+  const history = wrapper.get('.history-body')
+  let height = 800
+  Object.defineProperties(history.element, {
+    scrollHeight: { get: () => height }, clientHeight: { value: 200 },
+  })
+  history.element.scrollTop = 600
+  await history.trigger('scroll')
+  const toggle = wrapper.get('.conversation-search-toggle')
+  await toggle.trigger('click')
+  history.element.scrollTop = 0
+  height = 900
+  streams[0].dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+
+  await toggle.trigger('click')
+  await flushPromises()
+  expect(history.element.scrollTop).toBe(900)
+  expect(wrapper.find('.new-message-count').exists()).toBe(false)
+})
+
+test('restores the visible message position when older history finishes loading during search', async () => {
+  let finishOlder!: (response: Response) => void
+  const fetchMock = stubFetch([savedMessage, { ...savedMessage, id: 11 }], 11)
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { finishOlder = resolve }))
+  const wrapper = await openHistory()
+  const history = wrapper.get('.history-body')
+  Object.defineProperties(history.element, {
+    scrollHeight: { value: 800 }, clientHeight: { value: 200 },
+  })
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === history.element) {
+      return new DOMRect(0, 0, 100, 200)
+    }
+    const rowIndex = Array.from(history.element.querySelectorAll('[data-message-id]')).indexOf(this)
+    return new DOMRect(0, rowIndex * 50 - history.element.scrollTop, 100, 50)
+  })
+  history.element.scrollTop = 30
+  await history.trigger('scroll')
+  await history.get('button[type="button"]').trigger('click')
+  const toggle = wrapper.get('.conversation-search-toggle')
+  await toggle.trigger('click')
+  history.element.scrollTop = 0
+
+  finishOlder(Response.json({ messages: [{ ...savedMessage, id: 10 }], next_cursor: null }))
+  await flushPromises()
+  await toggle.trigger('click')
+  await flushPromises()
+
+  expect(history.element.scrollTop).toBe(80)
+  expect(history.findAll('[data-message-id]').map((item) => item.attributes('data-message-id'))).toEqual(['10', '11', '12'])
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
 test('distinguishes incoming, outgoing, and system messages', async () => {
   const incoming = { ...savedMessage, id: 11, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
   const system = { ...savedMessage, id: 10, kind: 'joined_by_link', text: 'Участник вступил в группу' } satisfies ConversationMessage

@@ -52,6 +52,7 @@ const readMarker = computed(() => props.conversationType === 'group'
 const historyBody = useTemplateRef('historyBody')
 const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
+let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 const readersMessageId = ref<number | null>(null)
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
@@ -127,15 +128,35 @@ watch(() => props.isVisible, (visible) => {
   if (!visible) {
     readersMessageId.value = null
     searchOpen.value = false
+    searchScrollPosition = undefined
   }
 })
 
 async function closeSearch() {
+  const position = searchScrollPosition
+  searchScrollPosition = undefined
   searchOpen.value = false
   await nextTick()
-  if (props.isVisible) {
-    searchButton.value?.focus({ preventScroll: true })
-    scheduleVisibleReadMarker()
+  if (!props.isVisible || searchOpen.value || controller.signal.aborted) {
+    return
+  }
+
+  resizeComposer()
+  const history = historyBody.value
+  if (history && position && !followLatest.value) {
+    history.scrollTop = position.top
+    if (position.anchorId !== undefined && position.anchorOffset !== undefined) {
+      const anchor = history.querySelector(`[data-message-id="${position.anchorId}"]`)
+      if (anchor) {
+        history.scrollTop += anchor.getBoundingClientRect().top - history.getBoundingClientRect().top - position.anchorOffset
+      }
+    }
+  }
+  positionHistory()
+  searchButton.value?.focus({ preventScroll: true })
+  scheduleVisibleReadMarker()
+  if (!readMarkerFailed.value && visibleReadId > confirmedReadId) {
+    void saveReadMarker()
   }
 }
 
@@ -143,6 +164,19 @@ function toggleSearch() {
   if (searchOpen.value) {
     void closeSearch()
   } else {
+    const history = historyBody.value
+    if (history) {
+      const bounds = history.getBoundingClientRect()
+      const anchor = Array.from(history.querySelectorAll<HTMLElement>('[data-message-id]')).find((message) => {
+        const rect = message.getBoundingClientRect()
+        return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom
+      })
+      searchScrollPosition = {
+        top: history.scrollTop,
+        anchorId: anchor?.dataset.messageId,
+        anchorOffset: anchor ? anchor.getBoundingClientRect().top - bounds.top : undefined,
+      }
+    }
     readersMessageId.value = null
     searchOpen.value = true
   }
@@ -161,7 +195,7 @@ async function closeMessageReaders() {
 
 function updateFollowLatest() {
   const history = historyBody.value
-  if (history && props.isVisible) {
+  if (history && props.isVisible && !searchOpen.value) {
     followLatest.value = history.scrollHeight - history.clientHeight - history.scrollTop <= 24
   }
   scheduleVisibleReadMarker()
@@ -178,7 +212,7 @@ function jumpToLatest() {
 
 function resizeComposer() {
   const field = composer.value
-  if (!field || !props.isVisible) {
+  if (!field || !props.isVisible || searchOpen.value) {
     return
   }
 
@@ -198,14 +232,10 @@ function resizeComposer() {
 
 watch([composer, draft, () => props.isVisible], resizeComposer, { flush: 'post' })
 
-watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible]) => {
+function positionHistory() {
   const history = historyBody.value
-  if (!history || !visible) {
+  if (!history || !props.isVisible || searchOpen.value) {
     return
-  }
-  if (!wasVisible && initialScrollMessageId === undefined && state.value.status === 'ready') {
-    initialScrollMessageId = props.firstUnreadMessageId
-    openedUnreadMessageId.value = initialScrollMessageId
   }
   if (initialScrollMessageId !== undefined) {
     const firstUnread = history.querySelector(`[data-unread-message-id="${initialScrollMessageId}"]`)
@@ -219,6 +249,17 @@ watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible])
   if (followLatest.value && pendingAction.value !== 'loading-older') {
     history.scrollTop = history.scrollHeight
   }
+}
+
+watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible]) => {
+  if (!visible || searchOpen.value) {
+    return
+  }
+  if (!wasVisible && initialScrollMessageId === undefined && state.value.status === 'ready') {
+    initialScrollMessageId = props.firstUnreadMessageId
+    openedUnreadMessageId.value = initialScrollMessageId
+  }
+  positionHistory()
 }, { flush: 'post' })
 
 const sendErrors = {
@@ -455,7 +496,7 @@ async function loadOlder() {
       const scroller = historyBody.value
       // The author label can move to an older message when the two pages join.
       const firstText = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"] .message-text`)
-      const previousTop = props.isVisible ? firstText?.getBoundingClientRect().top : undefined
+      const previousTop = props.isVisible && !searchOpen.value ? firstText?.getBoundingClientRect().top : undefined
       const olderMessages = [...page.messages].reverse()
       state.value = {
         status: 'ready',
@@ -464,7 +505,7 @@ async function loadOlder() {
       }
       if (scroller && firstText && previousTop !== undefined) {
         await nextTick()
-        if (props.isVisible && !controller.signal.aborted) {
+        if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
           scroller.scrollTop += firstText.getBoundingClientRect().top - previousTop
         }
       }
