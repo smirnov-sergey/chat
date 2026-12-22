@@ -31,6 +31,17 @@ func NewNotificationRepository(db notificationQueryer) *NotificationRepository {
 	return &NotificationRepository{db: db}
 }
 
+func (repo *NotificationRepository) deleteUserMentionNotifications(ctx context.Context, messageID int64) error {
+	if _, err := repo.db.ExecContext(ctx, `
+		DELETE FROM notifications
+		WHERE conversation_message_id = $1
+		  AND kind = $2`, messageID, notification.KindUserMention); err != nil {
+		return fmt.Errorf("delete message mention notifications: %w", err)
+	}
+
+	return nil
+}
+
 func (repo *NotificationRepository) ListPageByRecipient(ctx context.Context, recipientUserID int64, before *notification.Cursor) (*notification.Page, error) {
 	if before != nil {
 		query := notificationListQuery + " AND (created_at, id) < ($2, $3)" + notificationListOrder + " LIMIT $4"

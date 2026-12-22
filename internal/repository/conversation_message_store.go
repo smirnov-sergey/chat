@@ -88,6 +88,40 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	return message, userIDs, nil
 }
 
+// DeleteForAll удаляет содержимое сообщения, задачи и уведомления в одной транзакции.
+func (store *ConversationMessageStore) DeleteForAll(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return false, fmt.Errorf("begin message deletion transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := NewConversationRepository(tx).lockByID(ctx, conversationID); err != nil {
+		return false, err
+	}
+
+	changed, err := NewConversationMessageRepository(tx).deleteForAll(ctx, conversationID, currentUserID, messageID, deletedAt)
+	if err != nil || !changed {
+		return false, err
+	}
+
+	// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
+	// Следующий запрос увидит и уведомления, созданные этой обработкой.
+	if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID); err != nil {
+		return false, err
+	}
+
+	if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID); err != nil {
+		return false, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("commit message deletion: %w", err)
+	}
+
+	return true, nil
+}
+
 // AdvanceReadMarker возвращает ID пользователей для обновления списков после commit.
 // Если отметка не продвинулась, возвращает nil.
 func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error) {

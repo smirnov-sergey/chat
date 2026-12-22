@@ -20,6 +20,7 @@ func TestConversationMessageRepositoryDeletedVisibility(t *testing.T) {
 	now := time.Now().UTC()
 	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
 	repo := repository.NewConversationMessageRepository(db)
+	store := repository.NewConversationMessageStore(db)
 	var messageIDs []int64
 	for i := 0; i < 53; i++ {
 		clientID := newTestClientMessageID(t)
@@ -32,7 +33,7 @@ func TestConversationMessageRepositoryDeletedVisibility(t *testing.T) {
 	if changed, err := repo.DeleteForSelf(ctx, group.ID, ids[0], messageIDs[51], now); err != nil || !changed {
 		t.Fatalf("personal deletion = (%v, %v)", changed, err)
 	}
-	if changed, err := repo.DeleteForAll(ctx, group.ID, ids[0], messageIDs[52], now); err != nil || !changed {
+	if changed, err := store.DeleteForAll(ctx, group.ID, ids[0], messageIDs[52], now); err != nil || !changed {
 		t.Fatalf("global deletion = (%v, %v)", changed, err)
 	}
 	for _, tt := range []struct {
@@ -102,6 +103,7 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 	}
 	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
 	repo := repository.NewConversationMessageRepository(db)
+	store := repository.NewConversationMessageStore(db)
 	create := func(conversationID, senderID int64, kind conversation.MessageKind) conversation.Message {
 		t.Helper()
 		message := conversation.Message{
@@ -132,7 +134,7 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 		delete func(context.Context, int64, int64, int64, time.Time) (bool, error)
 	}{
 		{"self", repo.DeleteForSelf},
-		{"all", repo.DeleteForAll},
+		{"all", store.DeleteForAll},
 	} {
 		for _, tt := range []struct {
 			name                              string
@@ -183,10 +185,10 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 	}
 
 	for _, target := range []conversation.Message{message, groupMessage, personalMessage} {
-		if changed, err := repo.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt); err != nil || !changed {
+		if changed, err := store.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt); err != nil || !changed {
 			t.Fatalf("delete for all = (%v, %v), want successful deletion", changed, err)
 		}
-		if changed, err := repo.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt.Add(time.Hour)); err != nil || changed {
+		if changed, err := store.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt.Add(time.Hour)); err != nil || changed {
 			t.Fatalf("repeated delete for all = (%v, %v), want no changes", changed, err)
 		}
 		if changed, err := repo.DeleteForSelf(ctx, target.ConversationID, ids[0], target.ID, deletedAt.Add(time.Hour)); err != nil || changed {
@@ -208,7 +210,7 @@ func TestConversationMessageRepositoryDeletion(t *testing.T) {
 
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if changed, err := repo.DeleteForAll(canceled, group.ID, ids[0], systemMessage.ID, deletedAt); changed || !errors.Is(err, context.Canceled) {
+	if changed, err := store.DeleteForAll(canceled, group.ID, ids[0], systemMessage.ID, deletedAt); changed || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled global deletion = (%v, %v)", changed, err)
 	}
 	if changed, err := repo.DeleteForSelf(canceled, group.ID, ids[0], systemMessage.ID, deletedAt); changed || !errors.Is(err, context.Canceled) {

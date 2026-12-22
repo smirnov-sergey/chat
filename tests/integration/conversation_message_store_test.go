@@ -214,7 +214,7 @@ func TestConversationMessageStoreRejectsRetryAfterDeletion(t *testing.T) {
 		delete func(context.Context, int64, int64, int64, time.Time) (bool, error)
 	}{
 		{"self", repo.DeleteForSelf},
-		{"all", repo.DeleteForAll},
+		{"all", store.DeleteForAll},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const text = "Привет @anna"

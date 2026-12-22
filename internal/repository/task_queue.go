@@ -63,6 +63,7 @@ func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID
 			JOIN conversations_messages ON conversations_messages.id = task_queue_user_mentions.conversation_message_id
 		WHERE task_queue.id = $1
 		  AND task_queue.kind = $2
+		  AND conversations_messages.deleted_at IS NULL
 		ON CONFLICT (conversation_message_id, recipient_user_id)
 		WHERE kind = 'user_mention' DO NOTHING`, taskID, taskKindNotifyUserMention, notification.KindUserMention); err != nil {
 		return fmt.Errorf("create queued mention notification: %w", err)
@@ -77,6 +78,18 @@ func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID
 		return fmt.Errorf("delete completed mention task: %w", err)
 	}
 
+	return nil
+}
+
+func (repo *TaskQueueRepository) deleteUserMentionTasks(ctx context.Context, messageID int64) error {
+	if _, err := repo.tx.ExecContext(ctx, `
+		DELETE FROM task_queue
+		USING task_queue_user_mentions
+		WHERE task_queue.id = task_queue_user_mentions.task_id
+		  AND task_queue.kind = $1
+		  AND task_queue_user_mentions.conversation_message_id = $2`, taskKindNotifyUserMention, messageID); err != nil {
+		return fmt.Errorf("delete message mention tasks: %w", err)
+	}
 	return nil
 }
 
@@ -139,6 +152,7 @@ func (repo *TaskQueueRepository) listMentionRecipientUserIDs(ctx context.Context
 			JOIN users recipient ON recipient.id = group_member.user_id
 		WHERE original_message.conversation_id = $1
 		  AND original_message.id = $2
+		  AND original_message.deleted_at IS NULL
 		  AND group_member.user_id <> original_message.sender_user_id
 		  AND recipient.username = ANY($3::text[])
 		  AND NOT EXISTS (

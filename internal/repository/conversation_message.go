@@ -265,8 +265,7 @@ func (repo *ConversationMessageRepository) DeleteForSelf(ctx context.Context, co
 	return true, nil
 }
 
-// DeleteForAll возвращает true, если сообщение удалено для всех участников.
-func (repo *ConversationMessageRepository) DeleteForAll(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+func (repo *ConversationMessageRepository) deleteForAll(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
 	var deletedMessageID int64
 
 	err := repo.db.QueryRowContext(ctx, `

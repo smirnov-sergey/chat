@@ -99,3 +99,116 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 		t.Fatalf("queue after retry = (%d details, %v), want one task", details, err)
 	}
 }
+
+func TestConversationMessageStoreDeleteMentions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:], now)
+	store := repository.NewConversationMessageStore(db)
+	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna @oleg", newTestClientMessageID(t), "anna", "oleg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	queue := repository.NewTaskQueueRepository(tx)
+	task, err := queue.LockNextUserMention(ctx, now.Add(time.Hour))
+	if err != nil || task == nil || task.ConversationMessageID != message.ID {
+		t.Fatalf("lock mention = (%+v, %v)", task, err)
+	}
+	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	other, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertCounts := func(messageID int64, wantTasks, wantNotifications int) {
+		t.Helper()
+		var tasks, notifications int
+		if err := db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1),
+			(SELECT count(*) FROM notifications WHERE conversation_message_id = $1)`, messageID).
+			Scan(&tasks, &notifications); err != nil || tasks != wantTasks || notifications != wantNotifications {
+			t.Fatalf("message %d: tasks = %d, notifications = %d, err = %v; want %d, %d", messageID, tasks, notifications, err, wantTasks, wantNotifications)
+		}
+	}
+	if changed, err := repository.NewConversationMessageRepository(db).DeleteForSelf(ctx, group.ID, ids[0], message.ID, now); err != nil || !changed {
+		t.Fatalf("delete for self = (%v, %v)", changed, err)
+	}
+	assertCounts(message.ID, 1, 1)
+	if changed, err := store.DeleteForAll(ctx, group.ID, ids[0], message.ID, now); err != nil || !changed {
+		t.Fatalf("delete for all = (%v, %v)", changed, err)
+	}
+	assertCounts(message.ID, 0, 0)
+	assertCounts(other.ID, 1, 0)
+	var tasks int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue`).Scan(&tasks); err != nil || tasks != 1 {
+		t.Fatalf("remaining tasks = (%d, %v), want 1", tasks, err)
+	}
+}
+
+func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
+	store := repository.NewConversationMessageStore(db)
+	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	queue := repository.NewTaskQueueRepository(tx)
+	task, err := queue.LockNextUserMention(ctx, now.Add(time.Hour))
+	if err != nil || task == nil || task.ConversationMessageID != message.ID {
+		t.Fatalf("lock mention = (%+v, %v)", task, err)
+	}
+	var pid int
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		changed bool
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		changed, err := store.DeleteForAll(ctx, group.ID, ids[0], message.ID, now)
+		done <- result{changed, err}
+	}()
+	waitForConversationLock(t, ctx, db, pid)
+	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case deleted := <-done:
+		if deleted.err != nil || !deleted.changed {
+			t.Fatalf("delete for all = (%v, %v)", deleted.changed, deleted.err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var tasks, notifications int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM task_queue),
+		(SELECT count(*) FROM notifications WHERE conversation_message_id = $1)`, message.ID).
+		Scan(&tasks, &notifications); err != nil || tasks != 0 || notifications != 0 {
+		t.Fatalf("remaining tasks and notifications = (%d, %d, %v), want empty", tasks, notifications, err)
+	}
+}
