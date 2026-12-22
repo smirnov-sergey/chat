@@ -168,6 +168,8 @@ Get-Content -Raw tests/performance/user_search.sql |
     docker compose --env-file .env -f docker/docker-compose.dev.yml exec -T postgres psql -X -U chat -d chat_test
 ```
 
+Результаты измерений пока не зафиксированы.
+
 ## Браузерный сценарий переписки
 
 ### Какие сценарии обращаются к API
