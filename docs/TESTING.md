@@ -151,6 +151,23 @@ Get-Content -Raw tests/performance/message_search.sql |
 измерить задержки, включая редкие и отсутствующие совпадения, и проверить
 выбор общего плана перед решением об индексации текста.
 
+## Производительность поиска пользователей
+
+Скрипт [user_search.sql](../tests/performance/user_search.sql) создаёт
+изолированную схему в транзакции с 1 000 000 синтетических пользователей
+и существующим уникальным индексом по `username` с `COLLATE "C"`.
+Проверяются частый и редкий префиксы, одно совпадение ближе к концу индекса
+и отсутствующий префикс. Для каждого сценария выводится
+`EXPLAIN (ANALYZE, BUFFERS, TIMING OFF)` с индивидуальным и общим планами
+подготовленного запроса. В конце транзакция откатывается.
+
+Команда для подготовленной тестовой PostgreSQL:
+
+```powershell
+Get-Content -Raw tests/performance/user_search.sql |
+    docker compose --env-file .env -f docker/docker-compose.dev.yml exec -T postgres psql -X -U chat -d chat_test
+```
+
 ## Браузерный сценарий переписки
 
 ### Какие сценарии обращаются к API
