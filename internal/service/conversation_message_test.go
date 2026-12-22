@@ -16,9 +16,9 @@ import (
 )
 
 type fakeConversationMessageRepository struct {
-	list                    func(context.Context, int64, *int64) (*conversation.MessagePage, error)
-	listAfter               func(context.Context, int64, int64) (*conversation.MessagePage, error)
-	search                  func(context.Context, int64, string, *int64) (*conversation.MessagePage, error)
+	list                    func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	listAfter               func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
+	search                  func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error)
 	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
 }
 
@@ -26,16 +26,16 @@ func (fake fakeConversationMessageRepository) ListGroupMessageReaders(ctx contex
 	return fake.listGroupMessageReaders(ctx, conversationID, currentUserID, messageID)
 }
 
-func (fake fakeConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
-	return fake.list(ctx, conversationID, beforeID)
+func (fake fakeConversationMessageRepository) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
+	return fake.list(ctx, conversationID, currentUserID, beforeID)
 }
 
-func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
-	return fake.listAfter(ctx, conversationID, afterID)
+func (fake fakeConversationMessageRepository) ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error) {
+	return fake.listAfter(ctx, conversationID, currentUserID, afterID)
 }
 
-func (fake fakeConversationMessageRepository) Search(ctx context.Context, conversationID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
-	return fake.search(ctx, conversationID, text, beforeID)
+func (fake fakeConversationMessageRepository) Search(ctx context.Context, conversationID, currentUserID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
+	return fake.search(ctx, conversationID, currentUserID, text, beforeID)
 }
 
 type fakeConversationMessageStore struct {

@@ -5,12 +5,86 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"chat/internal/model/conversation"
 	"chat/internal/repository"
 )
+
+func TestConversationMessageRepositoryDeletedVisibility(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
+	repo := repository.NewConversationMessageRepository(db)
+	var messageIDs []int64
+	for i := 0; i < 53; i++ {
+		clientID := newTestClientMessageID(t)
+		message := conversation.Message{ConversationID: group.ID, SenderUserID: ids[0], Text: "Привет", CreatedAt: now, ClientMessageID: &clientID}
+		if err := repo.Create(ctx, &message); err != nil {
+			t.Fatal(err)
+		}
+		messageIDs = append(messageIDs, message.ID)
+	}
+	if changed, err := repo.DeleteForSelf(ctx, group.ID, ids[0], messageIDs[51], now); err != nil || !changed {
+		t.Fatalf("personal deletion = (%v, %v)", changed, err)
+	}
+	if changed, err := repo.DeleteForAll(ctx, group.ID, ids[0], messageIDs[52], now); err != nil || !changed {
+		t.Fatalf("global deletion = (%v, %v)", changed, err)
+	}
+	for _, tt := range []struct {
+		userID int64
+		want   []int64
+	}{
+		{ids[0], messageIDs[:51]},
+		{ids[1], messageIDs[:52]},
+	} {
+		assertPages := func(load func(*int64) (*conversation.MessagePage, error), want []int64) {
+			t.Helper()
+			var cursor *int64
+			var got []int64
+			for pageNumber := 0; pageNumber < 2; pageNumber++ {
+				page, err := load(cursor)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, message := range page.Messages {
+					got = append(got, message.ID)
+				}
+				if pageNumber == 0 && (len(page.Messages) != 50 || page.NextCursor == nil) {
+					t.Fatalf("expected full first page and cursor, got %+v", page)
+				}
+				cursor = page.NextCursor
+			}
+			if cursor != nil || !slices.Equal(got, want) {
+				t.Fatalf("visible messages = %v, want %v", got, want)
+			}
+		}
+		descending := slices.Clone(tt.want)
+		slices.Reverse(descending)
+		assertPages(func(cursor *int64) (*conversation.MessagePage, error) {
+			return repo.List(ctx, group.ID, tt.userID, cursor)
+		}, descending)
+		assertPages(func(cursor *int64) (*conversation.MessagePage, error) {
+			return repo.Search(ctx, group.ID, tt.userID, "Привет", cursor)
+		}, descending)
+		assertPages(func(cursor *int64) (*conversation.MessagePage, error) {
+			var afterID int64
+			if cursor != nil {
+				afterID = *cursor
+			}
+			return repo.ListAfter(ctx, group.ID, tt.userID, afterID)
+		}, tt.want)
+	}
+	for _, messageID := range messageIDs[51:] {
+		if _, err := repo.ListGroupMessageReaders(ctx, group.ID, ids[0], messageID); !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("readers for deleted message = %v, want not found", err)
+		}
+	}
+}
 
 func TestConversationMessageRepositoryDeletion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)

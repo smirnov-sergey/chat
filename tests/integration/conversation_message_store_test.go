@@ -244,7 +244,7 @@ func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 	// Ordinary reads and a different conversation must complete while this lock is held.
 	probeCtx, cancelProbe := context.WithTimeout(ctx, 3*time.Second)
 	defer cancelProbe()
-	page, err := repository.NewConversationMessageRepository(db).List(probeCtx, direct.ID, nil)
+	page, err := repository.NewConversationMessageRepository(db).List(probeCtx, direct.ID, ids[0], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestConversationMessageStoreSerializesWrites(t *testing.T) {
 			t.Fatalf("ID and timestamp must be assigned after waiting: %+v", got.message)
 		}
 		assertConversationMessage(t, ctx, db, *got.message)
-		page, err = repository.NewConversationMessageRepository(db).List(ctx, direct.ID, nil)
+		page, err = repository.NewConversationMessageRepository(db).List(ctx, direct.ID, ids[0], nil)
 		if err != nil {
 			t.Fatal(err)
 		}

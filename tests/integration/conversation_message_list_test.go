@@ -29,7 +29,7 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 	}
 	repo := repository.NewConversationMessageRepository(db)
 	for _, id := range []int64{direct.ID, personal.ID, -1} {
-		page, err := repo.List(ctx, id, nil)
+		page, err := repo.List(ctx, id, ids[0], nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 			t.Fatal(err)
 		}
 		if i == 49 || i == 50 {
-			page, err := repo.List(ctx, direct.ID, nil)
+			page, err := repo.List(ctx, direct.ID, ids[0], nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -77,7 +77,7 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 			{messages[54].ID, 55, 105, false},
 			{messages[104].ID, 105, 105, false},
 		} {
-			page, err := repo.ListAfter(ctx, direct.ID, tt.afterID)
+			page, err := repo.ListAfter(ctx, direct.ID, ids[0], tt.afterID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -102,7 +102,7 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 	var beforeID *int64
 	var collected []conversation.Message
 	for pageNumber, wantSize := range []int{50, 50, 5} {
-		page, err := repo.List(ctx, direct.ID, beforeID)
+		page, err := repo.List(ctx, direct.ID, ids[0], beforeID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,14 +133,14 @@ func TestConversationMessageRepositoryList(t *testing.T) {
 		}
 	}
 	oldestID := messages[0].ID
-	page, err := repo.List(ctx, direct.ID, &oldestID)
+	page, err := repo.List(ctx, direct.ID, ids[0], &oldestID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.Messages == nil || len(page.Messages) != 0 || page.NextCursor != nil {
 		t.Fatal("cursor at oldest message must return an empty page")
 	}
-	page, err = repo.List(ctx, personal.ID, nil)
+	page, err = repo.List(ctx, personal.ID, ids[0], nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +161,7 @@ func TestConversationMessageRepositoryListErrors(t *testing.T) {
 	repo := repository.NewConversationMessageRepository(db)
 	canceledCtx, cancelRequest := context.WithCancel(ctx)
 	cancelRequest()
-	page, err := repo.List(canceledCtx, 1, nil)
+	page, err := repo.List(canceledCtx, 1, 1, nil)
 	if page != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("result = (%+v, %v), want canceled", page, err)
 	}
@@ -172,7 +172,7 @@ func TestConversationMessageRepositoryListErrors(t *testing.T) {
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	page, err = repository.NewConversationMessageRepository(tx).List(ctx, 1, nil)
+	page, err = repository.NewConversationMessageRepository(tx).List(ctx, 1, 1, nil)
 	if page != nil || !errors.Is(err, sql.ErrTxDone) {
 		t.Fatalf("result = (%+v, %v), want finished transaction", page, err)
 	}

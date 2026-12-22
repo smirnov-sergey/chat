@@ -25,8 +25,8 @@ func TestConversationMessageServiceSearch(t *testing.T) {
 					checked = true
 					return &conversation.Conversation{ID: id, Type: kind}, nil
 				}}
-				repo := fakeConversationMessageRepository{search: func(gotCtx context.Context, id int64, query string, gotBeforeID *int64) (*conversation.MessagePage, error) {
-					if !checked || gotCtx != ctx || id != 7 || query != "ПрИвЕт мир%" || gotBeforeID != beforeID {
+				repo := fakeConversationMessageRepository{search: func(gotCtx context.Context, id, userID int64, query string, gotBeforeID *int64) (*conversation.MessagePage, error) {
+					if !checked || gotCtx != ctx || id != 7 || userID != 42 || query != "ПрИвЕт мир%" || gotBeforeID != beforeID {
 						t.Fatal("search must follow access checking and use the trimmed query and original cursor")
 					}
 					searched = true
@@ -87,7 +87,7 @@ func TestConversationMessageServiceSearchFailures(t *testing.T) {
 				}
 				return &conversation.Conversation{ID: 7}, tt.accessError
 			}}
-			repo := fakeConversationMessageRepository{search: func(context.Context, int64, string, *int64) (*conversation.MessagePage, error) {
+			repo := fakeConversationMessageRepository{search: func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error) {
 				searched = true
 				return nil, tt.searchError
 			}}

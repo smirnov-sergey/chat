@@ -31,8 +31,8 @@ func TestConversationMessageServiceList(t *testing.T) {
 						checked = true
 						return &conversation.Conversation{ID: id, Type: kind}, nil
 					}}
-					repo := fakeConversationMessageRepository{list: func(gotCtx context.Context, id int64, gotBeforeID *int64) (*conversation.MessagePage, error) {
-						if !checked || gotCtx != ctx || id != 7 || gotBeforeID != beforeID {
+					repo := fakeConversationMessageRepository{list: func(gotCtx context.Context, id, userID int64, gotBeforeID *int64) (*conversation.MessagePage, error) {
+						if !checked || gotCtx != ctx || id != 7 || userID != 42 || gotBeforeID != beforeID {
 							t.Fatal("listing must follow access checking with the original context and cursor")
 						}
 						listed = true
@@ -91,7 +91,7 @@ func TestConversationMessageServiceListFailures(t *testing.T) {
 				}
 				return &conversation.Conversation{ID: 7}, tt.accessError
 			}}
-			repo := fakeConversationMessageRepository{list: func(context.Context, int64, *int64) (*conversation.MessagePage, error) {
+			repo := fakeConversationMessageRepository{list: func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error) {
 				listed = true
 				return &conversation.MessagePage{}, fmt.Errorf("repository: %w", tt.listError)
 			}}
@@ -128,8 +128,8 @@ func TestConversationMessageServiceListAfter(t *testing.T) {
 				checked = true
 				return &conversation.Conversation{ID: id}, tt.accessError
 			}}
-			repo := fakeConversationMessageRepository{listAfter: func(gotCtx context.Context, id, afterID int64) (*conversation.MessagePage, error) {
-				if !checked || gotCtx != ctx || id != 7 || afterID != tt.afterID {
+			repo := fakeConversationMessageRepository{listAfter: func(gotCtx context.Context, id, userID, afterID int64) (*conversation.MessagePage, error) {
+				if !checked || gotCtx != ctx || id != 7 || userID != 42 || afterID != tt.afterID {
 					t.Fatal("listing must follow access checking with the original context and cursor")
 				}
 				listed = true

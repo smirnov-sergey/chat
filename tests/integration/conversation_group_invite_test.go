@@ -131,7 +131,7 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 		t.Fatalf("join by revoked invite = (%+v, %v, %v), want not found", got, members, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 3)
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestConversationGroupStoreJoinByInviteRollsBackWhenMessageFails(t *testing.
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusPending)
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatalf("history = (%+v, %v), want an empty history", page, err)
 	}
@@ -305,7 +305,7 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 		t.Fatalf("repeat join at capacity = (%+v, %v, %v), want the existing membership", got, members, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 50)
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(page.Messages) != 1 || page.Messages[0].Kind != conversation.MessageKindJoinedByLink {
 		t.Fatalf("history = (%+v, %v), want one join record", page, err)
 	}

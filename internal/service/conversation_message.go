@@ -14,9 +14,9 @@ type ConversationMessageAccess interface {
 }
 
 type ConversationMessageRepository interface {
-	List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error)
-	ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error)
-	Search(ctx context.Context, conversationID int64, text string, beforeID *int64) (*conversation.MessagePage, error)
+	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
+	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
+	Search(ctx context.Context, conversationID, currentUserID int64, text string, beforeID *int64) (*conversation.MessagePage, error)
 	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 }
 
@@ -55,7 +55,7 @@ func (s *ConversationMessageService) List(ctx context.Context, conversationID, c
 		return nil, conversation.ErrInvalidCursor
 	}
 
-	page, err := s.repository.List(ctx, conversationID, beforeID)
+	page, err := s.repository.List(ctx, conversationID, currentUserID, beforeID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation messages: %w", err)
 	}
@@ -72,7 +72,7 @@ func (s *ConversationMessageService) ListAfter(ctx context.Context, conversation
 		return nil, conversation.ErrInvalidAfterCursor
 	}
 
-	page, err := s.repository.ListAfter(ctx, conversationID, afterID)
+	page, err := s.repository.ListAfter(ctx, conversationID, currentUserID, afterID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation messages after cursor: %w", err)
 	}
@@ -94,7 +94,7 @@ func (s *ConversationMessageService) Search(ctx context.Context, conversationID,
 		return nil, conversation.ErrInvalidCursor
 	}
 
-	page, err := s.repository.Search(ctx, conversationID, query, beforeID)
+	page, err := s.repository.Search(ctx, conversationID, currentUserID, query, beforeID)
 	if err != nil {
 		return nil, fmt.Errorf("search conversation messages: %w", err)
 	}

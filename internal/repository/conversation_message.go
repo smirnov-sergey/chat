@@ -19,6 +19,13 @@ const conversationMessagesQuery = `
 		JOIN users AS u ON u.id = m.sender_user_id
 	WHERE m.conversation_id = $1`
 
+const visibleConversationMessagesQuery = conversationMessagesQuery + `
+	AND m.deleted_at IS NULL
+	AND NOT EXISTS (
+		SELECT 1 FROM conversations_messages_deletions d
+		WHERE d.conversation_message_id = m.id AND d.user_id = $2
+	)`
+
 type conversationMessageQueryer interface {
 	rowQueryer
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -53,37 +60,37 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 	return &message, nil
 }
 
-func (repo *ConversationMessageRepository) List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error) {
+func (repo *ConversationMessageRepository) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	if beforeID != nil {
-		query := conversationMessagesQuery + " AND m.id < $2 ORDER BY m.id DESC LIMIT $3"
-		return repo.listPage(ctx, query, conversationID, *beforeID, conversationMessagePageSize+1)
+		query := visibleConversationMessagesQuery + " AND m.id < $3 ORDER BY m.id DESC LIMIT $4"
+		return repo.listPage(ctx, query, conversationID, currentUserID, *beforeID, conversationMessagePageSize+1)
 	}
 
-	query := conversationMessagesQuery + " ORDER BY m.id DESC LIMIT $2"
-	return repo.listPage(ctx, query, conversationID, conversationMessagePageSize+1)
+	query := visibleConversationMessagesQuery + " ORDER BY m.id DESC LIMIT $3"
+	return repo.listPage(ctx, query, conversationID, currentUserID, conversationMessagePageSize+1)
 }
 
-func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error) {
-	query := conversationMessagesQuery + " AND m.id > $2 ORDER BY m.id ASC LIMIT $3"
-	return repo.listPage(ctx, query, conversationID, afterID, conversationMessagePageSize+1)
+func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error) {
+	query := visibleConversationMessagesQuery + " AND m.id > $3 ORDER BY m.id ASC LIMIT $4"
+	return repo.listPage(ctx, query, conversationID, currentUserID, afterID, conversationMessagePageSize+1)
 }
 
-func (repo *ConversationMessageRepository) Search(ctx context.Context, conversationID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
+func (repo *ConversationMessageRepository) Search(ctx context.Context, conversationID, currentUserID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
 	pattern := "%" + strings.NewReplacer(
 		`\`, `\\`,
 		`%`, `\%`,
 		`_`, `\_`,
 	).Replace(text) + "%"
-	query := conversationMessagesQuery + " AND m.kind = $2 AND m.text ILIKE $3"
+	query := visibleConversationMessagesQuery + " AND m.kind = $3 AND m.text ILIKE $4"
 
 	if beforeID != nil {
-		query += " AND m.id < $4 ORDER BY m.id DESC LIMIT $5"
-		return repo.listPage(ctx, query, conversationID, conversation.MessageKindSent, pattern, *beforeID, conversationMessagePageSize+1)
+		query += " AND m.id < $5 ORDER BY m.id DESC LIMIT $6"
+		return repo.listPage(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, pattern, *beforeID, conversationMessagePageSize+1)
 	}
 
-	query += " ORDER BY m.id DESC LIMIT $4"
+	query += " ORDER BY m.id DESC LIMIT $5"
 
-	return repo.listPage(ctx, query, conversationID, conversation.MessageKindSent, pattern, conversationMessagePageSize+1)
+	return repo.listPage(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, pattern, conversationMessagePageSize+1)
 }
 
 // ListGroupMessageReaders возвращает прочитавших сообщение текущих участников группы.
@@ -102,6 +109,12 @@ func (repo *ConversationMessageRepository) ListGroupMessageReaders(ctx context.C
 		  AND m.sender_user_id = $2
 		  AND m.id = $3
 		  AND m.kind = 'sent'
+		  AND m.deleted_at IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM conversations_messages_deletions d
+		      WHERE d.conversation_message_id = m.id
+		        AND d.user_id = $2
+		  )
 		ORDER BY u.username`, conversationID, currentUserID, messageID)
 	if err != nil {
 		return nil, fmt.Errorf("list group message readers: %w", err)

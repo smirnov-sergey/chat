@@ -266,7 +266,7 @@ func TestConversationGroupStoreRespondToInvitation(t *testing.T) {
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
 
-	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,7 +297,7 @@ func TestConversationGroupStoreRespondToInvitationDoesNotRecordExistingMember(t 
 		t.Fatalf("accept as an existing member = (%v, %v), want no member IDs and no error", memberIDs, err)
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
-	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(history.Messages) != 0 {
 		t.Fatalf("existing member's group history = (%+v, %v), want empty", history, err)
 	}
@@ -327,7 +327,7 @@ func TestConversationGroupStoreRespondToInvitationRollsBackWhenJoinMessageFails(
 
 	assertGroupInvitationStatus(t, ctx, db, group.ID, recipientID, conversation.InvitationStatusPending)
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
-	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(history.Messages) != 0 {
 		t.Fatalf("group history after rollback = (%+v, %v), want empty", history, err)
 	}
@@ -396,7 +396,7 @@ func TestConversationGroupStoreRespondToInvitationAtLimit(t *testing.T) {
 	if _, err := repo.GetGroupByIDForUser(ctx, group.ID, pendingID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("pending user's group access error = %v, want ErrNotFound", err)
 	}
-	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	history, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(history.Messages) != 1 || history.Messages[0].SenderUserID != acceptedID ||
 		history.Messages[0].Kind != "joined_by_invitation" {
 		t.Fatalf("group history = (%+v, %v), want one join record for user %d", history, err, acceptedID)

@@ -144,7 +144,7 @@ func TestConversationGroupStoreRemoveMemberRollsBackWhenSystemMessageFails(t *te
 			if _, err := repository.NewConversationRepository(db).GetGroupByIDForUser(ctx, group.ID, ids[1]); err != nil {
 				t.Fatalf("member's access after rollback = %v, want access", err)
 			}
-			page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+			page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 			if err != nil || len(page.Messages) != 0 {
 				t.Fatalf("group history after rollback = (%+v, %v), want empty", page, err)
 			}

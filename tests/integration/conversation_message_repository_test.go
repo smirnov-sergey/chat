@@ -103,8 +103,8 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 			load func() (*conversation.MessagePage, error)
 			want []conversation.Message
 		}{
-			{"latest", func() (*conversation.MessagePage, error) { return repo.List(ctx, direct.ID, nil) }, []conversation.Message{other, messages[1], messages[0]}},
-			{"after cursor", func() (*conversation.MessagePage, error) { return repo.ListAfter(ctx, direct.ID, 0) }, []conversation.Message{messages[0], messages[1], other}},
+			{"latest", func() (*conversation.MessagePage, error) { return repo.List(ctx, direct.ID, ids[0], nil) }, []conversation.Message{other, messages[1], messages[0]}},
+			{"after cursor", func() (*conversation.MessagePage, error) { return repo.ListAfter(ctx, direct.ID, ids[0], 0) }, []conversation.Message{messages[0], messages[1], other}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				page, err := tt.load()

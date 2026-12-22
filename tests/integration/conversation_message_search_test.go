@@ -69,7 +69,7 @@ func TestConversationMessageRepositorySearch(t *testing.T) {
 		{"SQL expression as text", group.ID, `%' OR true --`, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			page, err := repo.Search(ctx, tt.conversationID, tt.query, nil)
+			page, err := repo.Search(ctx, tt.conversationID, ids[0], tt.query, nil)
 			if err != nil || page == nil || page.Messages == nil || len(page.Messages) != len(tt.want) || page.NextCursor != nil {
 				t.Fatalf("search = (%+v, %v), want %d messages without cursor", page, err, len(tt.want))
 			}
@@ -86,7 +86,7 @@ func TestConversationMessageRepositorySearch(t *testing.T) {
 
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if page, err := repo.Search(canceled, group.ID, "привет", nil); page != nil || !errors.Is(err, context.Canceled) {
+	if page, err := repo.Search(canceled, group.ID, ids[0], "привет", nil); page != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("search = (%+v, %v), want canceled", page, err)
 	}
 }
@@ -133,22 +133,22 @@ func TestConversationMessageRepositorySearchPagination(t *testing.T) {
 			t.Fatalf("next cursor = %d, want %d", *page.NextCursor, want[0])
 		}
 	}
-	first, err := repo.Search(ctx, personal.ID, "сообщ", nil)
+	first, err := repo.Search(ctx, personal.ID, ids[0], "сообщ", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertPage(first, matches[3:], true)
-	second, err := repo.Search(ctx, personal.ID, "сообщ", first.NextCursor)
+	second, err := repo.Search(ctx, personal.ID, ids[0], "сообщ", first.NextCursor)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertPage(second, matches[:3], false)
-	page, err := repo.Search(ctx, personal.ID, "сообщ", &matches[50])
+	page, err := repo.Search(ctx, personal.ID, ids[0], "сообщ", &matches[50])
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertPage(page, matches[:50], false)
-	page, err = repo.Search(ctx, personal.ID, "сообщ", &matches[0])
+	page, err = repo.Search(ctx, personal.ID, ids[0], "сообщ", &matches[0])
 	if err != nil {
 		t.Fatal(err)
 	}

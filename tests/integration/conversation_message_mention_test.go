@@ -76,7 +76,7 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 	if message != nil || userIDs != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_mention_task" {
 		t.Fatalf("create message = (%+v, %v, %v), want the queue constraint violation", message, userIDs, err)
 	}
-	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, nil)
+	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(page.Messages) != 0 {
 		t.Fatalf("history after rollback = (%+v, %v), want empty", page, err)
 	}
