@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { listGroupMessageReaders, type GroupMember } from './conversations'
+import { listGroupMessageReaders, searchConversationMessages, type ConversationMessagePage, type GroupMember } from './conversations'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -50,6 +50,82 @@ test('forwards cancellation to the group message readers request', async () => {
   vi.stubGlobal('fetch', fetchMock)
 
   const pending = listGroupMessageReaders(7, 50, controller.signal)
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  controller.abort()
+  await rejection
+  expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(true)
+})
+
+test.each<{ name: string; beforeId?: number; page: ConversationMessagePage }>([
+  {
+    name: 'first search page',
+    page: {
+      messages: [{
+        id: 50, conversation_id: 7, sender_user_id: 8, kind: 'sent',
+        text: 'Привет + %_\\&', created_at: '2026-12-21T12:00:00Z',
+      }],
+      next_cursor: 50,
+    },
+  },
+  { name: 'next search page', beforeId: 50, page: { messages: [], next_cursor: null } },
+])('loads the $name with the search query and cursor', async ({ beforeId, page }) => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(page))
+  vi.stubGlobal('fetch', fetchMock)
+  const query = 'Привет + %_\\&'
+
+  await expect(searchConversationMessages(7, query, new AbortController().signal, beforeId)).resolves.toEqual(page)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const request = fetchMock.mock.calls[0][0]
+  const url = new URL(request.url)
+  expect(request.method).toBe('GET')
+  expect(url.pathname).toBe('/api/conversations/7/messages/search')
+  expect(url.searchParams.get('q')).toBe(query)
+  expect(url.searchParams.get('before_id')).toBe(beforeId === undefined ? null : String(beforeId))
+  expect(request.body).toBeNull()
+})
+
+test.each([
+  { status: 400, result: 'invalid-query' },
+  { status: 401, result: 'session-expired' },
+  { status: 404, result: 'not-found' },
+])('returns $result for message search HTTP $status', async ({ status, result }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status })))
+  await expect(searchConversationMessages(7, 'привет', new AbortController().signal)).resolves.toBe(result)
+})
+
+test('rejects an unsuccessful message search request', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status: 500 })))
+  await expect(searchConversationMessages(7, 'привет', new AbortController().signal))
+    .rejects.toThrow('Message search request failed with HTTP 500')
+})
+
+test.each([
+  { name: 'null response', body: null },
+  { name: 'missing messages', body: { next_cursor: null } },
+  { name: 'null messages', body: { messages: null, next_cursor: null } },
+  { name: 'missing cursor', body: { messages: [] } },
+  { name: 'zero cursor', body: { messages: [], next_cursor: 0 } },
+  { name: 'negative cursor', body: { messages: [], next_cursor: -1 } },
+  { name: 'non-integer cursor', body: { messages: [], next_cursor: 1.5 } },
+])('rejects a search page with $name', async ({ body }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(body)))
+  await expect(searchConversationMessages(7, 'привет', new AbortController().signal))
+    .rejects.toThrow('Unexpected message search response')
+})
+
+test('forwards cancellation to the message search request', async () => {
+  const controller = new AbortController()
+  const fetchMock = vi.fn((request: Request) => new Promise<Response>((_, reject) => {
+    if (request.signal.aborted) {
+      reject(request.signal.reason)
+      return
+    }
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = searchConversationMessages(7, 'привет', controller.signal)
   const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
   controller.abort()
   await rejection

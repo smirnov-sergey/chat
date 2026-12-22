@@ -7,7 +7,7 @@ export type GroupInvitation = components['schemas']['ConversationGroupInvitation
 export type GroupMember = components['schemas']['ConversationGroupMemberResponse']
 export type GroupInvitationAnswer =
   components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
-type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
+export type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 export type MessageHistoryCursor = { before_id: number } | { after_id: number }
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
@@ -372,14 +372,46 @@ export async function listConversationMessages(
   if (!response.ok) {
     throw new Error(`Conversation history request failed with HTTP ${response.status}`)
   }
-  if (
-    !Array.isArray(data?.messages) ||
-    (data.next_cursor !== null && (!Number.isInteger(data.next_cursor) || data.next_cursor <= 0))
-  ) {
+  if (!isConversationMessagePage(data)) {
     throw new Error('Unexpected conversation history response')
   }
 
   return data
+}
+
+export async function searchConversationMessages(
+  conversationId: number,
+  query: string,
+  signal: AbortSignal,
+  beforeId?: number,
+): Promise<ConversationMessagePage | 'session-expired' | 'invalid-query' | 'not-found'> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/messages/search', {
+    params: { path: { id: conversationId }, query: { q: query, before_id: beforeId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 400) {
+    return 'invalid-query'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (!response.ok) {
+    throw new Error(`Message search request failed with HTTP ${response.status}`)
+  }
+  if (!isConversationMessagePage(data)) {
+    throw new Error('Unexpected message search response')
+  }
+
+  return data
+}
+
+function isConversationMessagePage(data: ConversationMessagePage | undefined): data is ConversationMessagePage {
+  return Array.isArray(data?.messages) &&
+    (data.next_cursor === null || (Number.isInteger(data.next_cursor) && data.next_cursor > 0))
 }
 
 export async function listGroupMessageReaders(
