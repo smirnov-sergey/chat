@@ -1,14 +1,18 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import type { ConversationMessage, ConversationSummary } from './api/conversations'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
+import { stubDialog } from './test/stubDialog'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
 afterEach(() => vi.restoreAllMocks())
+let restoreDialog: () => void
+beforeAll(() => { restoreDialog = stubDialog() })
+afterAll(() => restoreDialog())
 
 const draft = ' Привет!\nКак дела? '
 const savedMessage = {
@@ -279,6 +283,135 @@ test('does not use read markers in saved messages', async () => {
   await wrapper.setProps({ peerLastReadMessageId: savedMessage.id, groupMaxReadMessageId: savedMessage.id })
 
   expect(wrapper.find('.message-read-receipt').exists()).toBe(false)
+})
+
+test.each(['direct', 'group', 'personal'] as const)('offers deletion only for own ordinary messages in %s history', async (conversationType) => {
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }
+  const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
+  const fetchMock = stubFetch([incoming, savedMessage, system])
+  const wrapper = await openHistory(true, conversationType)
+
+  expect(wrapper.findAll('.message-delete-button')).toHaveLength(1)
+  const button = wrapper.get('.message-delete-button')
+  expect(button.attributes('data-delete-message-id')).toBe('12')
+  await button.trigger('click')
+  expect(wrapper.get('dialog').attributes('open')).toBeDefined()
+  await wrapper.get('dialog button[type="button"]').trigger('click')
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.findAll('.message')).toHaveLength(3)
+  expect(fetchMock).toHaveBeenCalledOnce()
+})
+
+test.each([
+  { type: 'direct', scope: 'self' },
+  { type: 'group', scope: 'all' },
+  { type: 'personal', scope: 'all' },
+] as const)('deletes the confirmed message with scope $scope in $type history', async ({ type, scope }) => {
+  let confirmDelete!: (response: Response) => void
+  const pendingResponse = new Promise<Response>((resolve) => { confirmDelete = resolve })
+  const retained = { ...savedMessage, id: 11, text: 'Предыдущее сообщение' }
+  const fetchMock = stubFetch([savedMessage, retained]).mockReturnValueOnce(pendingResponse)
+  const wrapper = await openHistory(true, type)
+  await wrapper.get('textarea').setValue('Черновик')
+  await wrapper.get('[data-delete-message-id="12"]').trigger('click')
+  if (type !== 'personal' && scope === 'all') {
+    await wrapper.get('dialog input[value="all"]').setValue(true)
+  }
+  await wrapper.get('dialog form').trigger('submit')
+  await wrapper.get('dialog form').trigger('submit')
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('DELETE')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/8/messages/12')
+  expect(new URL(request.url).search).toBe(`?scope=${scope}`)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
+  expect(wrapper.get('dialog button[type="submit"]').attributes('disabled')).toBeDefined()
+
+  confirmDelete(new Response(null, { status: 204 }))
+  await flushPromises()
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(false)
+  expect(wrapper.get('.message-text').text()).toBe(retained.text)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
+test.each([
+  { status: 400, message: 'Не удалось удалить сообщение в выбранном режиме.' },
+  { status: 403, message: 'Сообщение недоступно для удаления.' },
+  { status: 404, message: 'Сообщение недоступно для удаления.' },
+  { status: 503, message: 'Не удалось подтвердить удаление. Попробуйте ещё раз.' },
+])('keeps the message and allows retrying deletion after HTTP $status', async ({ status, message }) => {
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(new Response(null, { status }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const wrapper = await openHistory()
+  await wrapper.get('.message-delete-button').trigger('click')
+  await wrapper.get('dialog input[value="all"]').setValue(true)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('dialog [role="alert"]').text()).toBe(message)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
+  expect(wrapper.get('dialog button[type="submit"]').attributes('disabled')).toBeUndefined()
+
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(fetchMock.mock.calls[2][0].url).toBe(fetchMock.mock.calls[1][0].url)
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.find('.message').exists()).toBe(false)
+  expect(wrapper.get('.history-empty').text()).toBe('В этой переписке пока нет сообщений.')
+})
+
+test('reports an expired session when deleting a message', async () => {
+  stubFetch([savedMessage]).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openHistory()
+  await wrapper.get('.message-delete-button').trigger('click')
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
+})
+
+test('closes the readers list for a deleted group message', async () => {
+  stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json([{ user_id: 2, username: 'boris' }]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const wrapper = await openHistory(true, 'group')
+  await wrapper.get('.message-readers-button').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.message-readers').exists()).toBe(true)
+  await wrapper.get('.message-delete-button').trigger('click')
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.find('.message-readers').exists()).toBe(false)
+  expect(wrapper.find('.message').exists()).toBe(false)
+})
+
+test('does not restore a locally deleted message from an in-flight history response', async () => {
+  const streams = stubEventSource()
+  const sent = { ...savedMessage, id: 13, text: 'Новое сообщение' }
+  let finishHistory!: (response: Response) => void
+  const pendingHistory = new Promise<Response>((resolve) => { finishHistory = resolve })
+  const fetchMock = stubFetch([savedMessage])
+    .mockImplementationOnce(async (request) => Response.json({
+      ...sent, client_message_id: (await request.json()).client_message_id,
+    }, { status: 201 }))
+    .mockReturnValueOnce(pendingHistory)
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(sent.text)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  streams[0].dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
+  await wrapper.get('[data-delete-message-id="13"]').trigger('click')
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  finishHistory(Response.json({ messages: [sent], next_cursor: null }))
+  await flushPromises()
+
+  expect(wrapper.find('[data-message-id="13"]').exists()).toBe(false)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
 })
 
 test('opens the group readers list on demand for the author’s message', async () => {
@@ -944,7 +1077,7 @@ test('prepends older messages using each returned cursor until the history ends'
     'Третье',
     'Четвёртое',
   ])
-  expect(wrapper.find('.history-body button[type="button"]').exists()).toBe(false)
+  expect(wrapper.find('.load-older-messages').exists()).toBe(false)
   expect(markRead).toHaveBeenCalledTimes(1)
 })
 

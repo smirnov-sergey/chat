@@ -3,14 +3,17 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch 
 import { getCurrentUser } from './api/auth'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from './GroupMessageReaders.vue'
+import MessageDeletionDialog from './MessageDeletionDialog.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
+  deleteConversationMessage,
   listConversationMessages,
   openConversationEvents,
   sendConversationMessage,
   type ConversationMessage,
   type ConversationSummary,
+  type MessageDeletionScope,
   type MessageHistoryCursor,
 } from './api/conversations'
 
@@ -54,6 +57,10 @@ const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
 let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 const readersMessageId = ref<number | null>(null)
+const deletionMessageId = ref<number | null>(null)
+const deletionPending = ref(false)
+const deletionError = ref('')
+const deletedMessageIds = new Set<number>()
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
 const openedUnreadMessageId = ref<number>()
@@ -127,6 +134,8 @@ watch(followLatest, (followsLatest) => {
 watch(() => props.isVisible, (visible) => {
   if (!visible) {
     readersMessageId.value = null
+    deletionMessageId.value = null
+    deletionError.value = ''
     searchOpen.value = false
     searchScrollPosition = undefined
   }
@@ -191,6 +200,74 @@ async function closeMessageReaders() {
   readersMessageId.value = null
   await nextTick()
   historyBody.value?.querySelector<HTMLButtonElement>(`[data-readers-button="${messageId}"]`)?.focus({ preventScroll: true })
+}
+
+function openMessageDeletion(message: ConversationMessage) {
+  if (message.kind !== 'sent' || message.sender_user_id !== props.currentUserId || deletionPending.value) {
+    return
+  }
+  deletionMessageId.value = message.id
+  deletionError.value = ''
+}
+
+async function closeMessageDeletion() {
+  const messageId = deletionMessageId.value
+  deletionMessageId.value = null
+  deletionError.value = ''
+  await nextTick()
+  if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
+    const history = historyBody.value
+    const button = history?.querySelector<HTMLButtonElement>(`[data-delete-message-id="${messageId}"]`)
+    const focusTarget = button ?? history
+    focusTarget?.focus({ preventScroll: true })
+  }
+}
+
+async function confirmMessageDeletion(scope: MessageDeletionScope) {
+  const messageId = deletionMessageId.value
+  if (messageId === null || deletionPending.value) {
+    return
+  }
+
+  deletionPending.value = true
+  deletionError.value = ''
+  try {
+    const result = await deleteConversationMessage(props.conversationId, messageId, scope, controller.signal)
+    if (controller.signal.aborted) {
+      return
+    }
+    switch (result) {
+      case 'deleted': {
+        // A history request started before deletion may still return this message.
+        deletedMessageIds.add(messageId)
+        const history = state.value
+        if (history.status === 'ready') {
+          state.value = { ...history, messages: history.messages.filter((message) => message.id !== messageId) }
+        }
+        if (readersMessageId.value === messageId) {
+          readersMessageId.value = null
+        }
+        await closeMessageDeletion()
+        break
+      }
+      case 'session-expired':
+        emit('session-expired')
+        break
+      case 'not-found':
+      case 'forbidden':
+        deletionError.value = 'Сообщение недоступно для удаления.'
+        break
+      case 'invalid':
+        deletionError.value = 'Не удалось удалить сообщение в выбранном режиме.'
+        break
+    }
+  } catch {
+    if (!controller.signal.aborted) {
+      deletionError.value = 'Не удалось подтвердить удаление. Попробуйте ещё раз.'
+    }
+  } finally {
+    deletionPending.value = false
+  }
 }
 
 function updateFollowLatest() {
@@ -337,6 +414,9 @@ function mergeMessages(messages: ConversationMessage[]) {
   const byId = new Map(history.messages.map((message) => [message.id, message]))
   let pendingNewMessages = newMessages.value
   for (const message of messages) {
+    if (deletedMessageIds.has(message.id)) {
+      continue
+    }
     if (!followLatest.value && message.id > latestIdAtOpen && message.kind === 'sent' &&
       message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
       pendingNewMessages = {
@@ -498,7 +578,7 @@ async function loadOlder() {
       // The author label can move to an older message when the two pages join.
       const firstText = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"] .message-text`)
       const previousTop = props.isVisible && !searchOpen.value ? firstText?.getBoundingClientRect().top : undefined
-      const olderMessages = [...page.messages].reverse()
+      const olderMessages = page.messages.filter((message) => !deletedMessageIds.has(message.id)).reverse()
       state.value = {
         status: 'ready',
         messages: [...olderMessages, ...current.messages],
@@ -667,7 +747,7 @@ onUnmounted(() => {
       <template v-else-if="state.status === 'ready'">
         <button
           v-if="state.nextCursor !== null"
-          class="button"
+          class="button load-older-messages"
           type="button"
           :disabled="pendingAction !== null"
           @click="loadOlder"
@@ -731,6 +811,16 @@ onUnmounted(() => {
                     v-else-if="conversationType === 'direct' && message.sender_user_id === currentUserId"
                     :read="readMarker !== undefined && message.id <= readMarker"
                   />
+                  <button
+                    v-if="message.sender_user_id === currentUserId"
+                    class="button message-delete-button"
+                    type="button"
+                    :data-delete-message-id="message.id"
+                    aria-label="Удалить сообщение"
+                    aria-haspopup="dialog"
+                    :disabled="deletionPending"
+                    @click="openMessageDeletion(message)"
+                  >Удалить</button>
                 </div>
                 <GroupMessageReaders
                   v-if="readersMessageId === message.id"
@@ -787,6 +877,14 @@ onUnmounted(() => {
         </button>
       </form>
     </template>
+    <MessageDeletionDialog
+      v-if="deletionMessageId !== null"
+      :conversation-type="conversationType"
+      :pending="deletionPending"
+      :error="deletionError"
+      @confirm="confirmMessageDeletion"
+      @cancel="closeMessageDeletion"
+    />
   </section>
 </template>
 
@@ -943,7 +1041,17 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.25rem;
+}
+
+.message-delete-button {
+  min-block-size: 1.5rem;
+  padding: 0.125rem 0.25rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-danger);
+  font-size: 0.75rem;
 }
 
 .message-readers-button {
@@ -1084,7 +1192,8 @@ form .button--primary {
     max-width: 92%;
   }
 
-  .message-readers-button {
+  .message-readers-button,
+  .message-delete-button {
     min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
   }
