@@ -16,6 +16,7 @@ import (
 
 type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (*user.User, error)
+	SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error)
 	GetByID(ctx context.Context, id int64) (*user.User, error)
 	UpdatePhoto(ctx context.Context, id int64, photo *string, updatedAt time.Time) (*string, error)
 }
@@ -193,6 +194,24 @@ func (s *UserService) GetByID(ctx context.Context, id int64) (*user.User, error)
 	}
 
 	return u, nil
+}
+
+func (s *UserService) SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	prefix = normalizeUsername(prefix)
+	if err := validation.ValidateUsername(prefix); err != nil {
+		return nil, err
+	}
+
+	users, err := s.repository.SearchByUsername(ctx, currentUserID, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("search users: %w", err)
+	}
+
+	return users, nil
 }
 
 func (s *UserService) Logout(ctx context.Context, token string) error {

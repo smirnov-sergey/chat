@@ -15,13 +15,18 @@ import (
 )
 
 type fakeUserRepository struct {
-	getByUsername func(context.Context, string) (*user.User, error)
-	getByID       func(context.Context, int64) (*user.User, error)
-	updatePhoto   func(context.Context, int64, *string, time.Time) (*string, error)
+	getByUsername    func(context.Context, string) (*user.User, error)
+	searchByUsername func(context.Context, int64, string) ([]user.SearchResult, error)
+	getByID          func(context.Context, int64) (*user.User, error)
+	updatePhoto      func(context.Context, int64, *string, time.Time) (*string, error)
 }
 
 func (fake fakeUserRepository) GetByUsername(ctx context.Context, username string) (*user.User, error) {
 	return fake.getByUsername(ctx, username)
+}
+
+func (fake fakeUserRepository) SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error) {
+	return fake.searchByUsername(ctx, currentUserID, prefix)
 }
 
 func (fake fakeUserRepository) GetByID(ctx context.Context, id int64) (*user.User, error) {
