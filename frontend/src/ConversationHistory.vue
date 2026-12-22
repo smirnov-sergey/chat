@@ -126,6 +126,8 @@ let readFrame: number | undefined
 let savingReadMarker = false
 let newMessagesRequested = false
 let reconciliationRequested = false
+let reconcileAfterOpen = false
+let reconciliationTask: Promise<boolean | undefined> | undefined
 let reconciliationRevision = 0
 let checkingSession = false
 const followLatest = ref(true)
@@ -457,7 +459,12 @@ async function load() {
       lastHistoryId.value = messages.at(-1)?.id ?? 0
       state.value = { status: 'ready', messages, nextCursor: olderCursor }
       if (newMessagesRequested || needsCatchUp) {
-        void loadNewMessages()
+        if (await loadNewMessages() === false) {
+          return
+        }
+      }
+      if (reconciliationRequested && !isReconcilingHistory.value) {
+        void reconcileLoadedHistory()
       }
     }
   } catch {
@@ -506,7 +513,8 @@ async function loadNewMessages() {
       const revision = reconciliationRevision
       const page = await requestPage({ after_id: lastHistoryId.value })
       if (page === null) {
-        return
+        reconcileAfterOpen = false
+        return false
       }
 
       if (page.next_cursor !== null && page.next_cursor <= lastHistoryId.value) {
@@ -529,17 +537,29 @@ async function loadNewMessages() {
     }
   } finally {
     isLoadingNew.value = false
+    if (reconcileAfterOpen) {
+      reconcileAfterOpen = false
+      void reconcileLoadedHistory()
+    }
   }
 }
 
-async function reconcileLoadedHistory() {
+function reconcileLoadedHistory() {
   reconciliationRequested = true
-  if (isReconcilingHistory.value || state.value.status !== 'ready' || controller.signal.aborted) {
+  if (state.value.status !== 'ready' || controller.signal.aborted) {
     return
+  }
+  if (reconciliationTask) {
+    return reconciliationTask
   }
 
   isReconcilingHistory.value = true
   reconciliationFailed.value = false
+  reconciliationTask = runHistoryReconciliation()
+  return reconciliationTask
+}
+
+async function runHistoryReconciliation() {
   try {
     while (reconciliationRequested) {
       reconciliationRequested = false
@@ -569,6 +589,7 @@ async function reconcileLoadedHistory() {
       reconciliationFailed.value = true
     }
   } finally {
+    reconciliationTask = undefined
     isReconcilingHistory.value = false
   }
 }
@@ -576,7 +597,7 @@ async function reconcileLoadedHistory() {
 async function refreshHistory() {
   const attempt = unconfirmedSend
   const refreshed = await loadNewMessages()
-  if (!refreshed || !(await reconcileLoadedHistory())) {
+  if (!refreshed || !(await (reconciliationTask ?? reconcileLoadedHistory()))) {
     return
   }
   const history = state.value
@@ -791,6 +812,13 @@ async function handleStreamError() {
   }
 }
 
+function handleStreamOpen() {
+  streamStopped.value = false
+  // The stream does not replay deletions from before it opened.
+  reconcileAfterOpen = true
+  void loadNewMessages()
+}
+
 function connectToEvents() {
   if (events && events.readyState !== EventSource.CLOSED) {
     return
@@ -798,8 +826,9 @@ function connectToEvents() {
 
   streamStopped.value = false
   events = openConversationEvents(props.conversationId)
-  events?.addEventListener('open', loadNewMessages)
+  events?.addEventListener('open', handleStreamOpen)
   events?.addEventListener('messages_changed', loadNewMessages)
+  events?.addEventListener('messages_deleted', reconcileLoadedHistory)
   events?.addEventListener('error', handleStreamError)
 }
 

@@ -756,6 +756,10 @@ test('catches up from the initial history on stream open and follows the next cu
       messages: [{ ...savedMessage, id: 14, text: 'Второе новое' }],
       next_cursor: null,
     }))
+    .mockResolvedValueOnce(Response.json({
+      messages: [savedMessage, { ...savedMessage, id: 13, text: 'Первое новое' }, { ...savedMessage, id: 14, text: 'Второе новое' }],
+      next_cursor: null,
+    }))
   const visible = ref(true)
   const wrapper = mount({
     setup: () => () => visible.value
@@ -768,7 +772,7 @@ test('catches up from the initial history on stream open and follows the next cu
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
-    '', '?after_id=12', '?after_id=13',
+    '', '?after_id=12', '?after_id=13', '?after_id=11',
   ])
   expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
     draft.trim(), 'Первое новое', 'Второе новое',
@@ -776,6 +780,93 @@ test('catches up from the initial history on stream open and follows the next cu
   visible.value = false
   await flushPromises()
   expect(stream.close).toHaveBeenCalledTimes(1)
+})
+
+test('reconciles deletions signalled while the initial history is loading', async () => {
+  const streams = stubEventSource()
+  let finishInitial!: (response: Response) => void
+  const initial = new Promise<Response>((resolve) => { finishInitial = resolve })
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockReturnValueOnce(initial)
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationHistory, {
+    props: { ...historyProps, conversationType: 'direct', isVisible: true },
+  })
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  expect(fetchMock).toHaveBeenCalledOnce()
+
+  finishInitial(Response.json({ messages: [savedMessage], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(new URL(fetchMock.mock.calls[1][0].url).search).toBe('?after_id=11')
+  expect(wrapper.find('.message').exists()).toBe(false)
+  expect(wrapper.get('.history-empty').text()).toBe('В этой переписке пока нет сообщений.')
+})
+
+test('combines deletion signals during reconciliation and preserves the catch-up cursor after all cached messages are removed', async () => {
+  const streams = stubEventSource()
+  const newest = { ...savedMessage, id: 13 }
+  const next = { ...savedMessage, id: 14, text: 'Новое сообщение' }
+  let finishReconciliation!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finishReconciliation = resolve })
+  const fetchMock = stubFetch([newest, savedMessage])
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [next], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue('Черновик')
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  finishReconciliation(Response.json({ messages: [newest], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '', '?after_id=11', '?after_id=12',
+  ])
+  expect(wrapper.find('.message').exists()).toBe(false)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+
+  streams[0].dispatchEvent(new Event('messages_changed'))
+  await flushPromises()
+  expect(new URL(fetchMock.mock.calls[3][0].url).search).toBe('?after_id=13')
+  expect(wrapper.get('.message-text').text()).toBe(next.text)
+})
+
+test('reconciles a deletion event before the local delete request completes', async () => {
+  const streams = stubEventSource()
+  let finishDelete!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finishDelete = resolve })
+  const fetchMock = stubFetch([savedMessage])
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('.message-delete-button').trigger('click')
+  await wrapper.get('dialog form').trigger('submit')
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  await flushPromises()
+  expect(wrapper.find('.message').exists()).toBe(false)
+  expect(wrapper.find('dialog').exists()).toBe(false)
+
+  finishDelete(new Response(null, { status: 204 }))
+  await flushPromises()
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'DELETE', 'GET'])
+  expect(wrapper.find('.message').exists()).toBe(false)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('reports session expiry during deletion synchronization', async () => {
+  const streams = stubEventSource()
+  stubFetch([savedMessage]).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openHistory()
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  await flushPromises()
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
 })
 
 test('a stream signal reads past the last history cursor without duplicating a sent message', async () => {
@@ -905,18 +996,22 @@ test('marks and counts distinct incoming messages while reading older history', 
   expect(wrapper.find('.new-messages-divider').exists()).toBe(false)
 })
 
-test('reads messages missed during a reconnect without waiting for a change event', async () => {
+test('reads new messages and removes deleted messages missed during a reconnect', async () => {
   const streams = stubEventSource()
+  const beforeReconnect = { ...savedMessage, id: 13, text: 'До разрыва' }
+  const afterReconnect = { ...savedMessage, id: 14, text: 'Во время разрыва' }
   const fetchMock = stubFetch([savedMessage])
     .mockResolvedValueOnce(Response.json({
-      messages: [{ ...savedMessage, id: 13, text: 'До разрыва' }],
+      messages: [beforeReconnect],
       next_cursor: null,
     }))
+    .mockResolvedValueOnce(Response.json({ messages: [savedMessage, beforeReconnect], next_cursor: null }))
     .mockResolvedValueOnce(Response.json(currentUser))
     .mockResolvedValueOnce(Response.json({
-      messages: [{ ...savedMessage, id: 14, text: 'Во время разрыва' }],
+      messages: [afterReconnect],
       next_cursor: null,
     }))
+    .mockResolvedValueOnce(Response.json({ messages: [beforeReconnect, afterReconnect], next_cursor: null }))
   const wrapper = await openHistory()
   const [stream] = streams
   stream.dispatchEvent(new Event('open'))
@@ -927,12 +1022,13 @@ test('reads messages missed during a reconnect without waiting for a change even
   await flushPromises()
 
   const paths = fetchMock.mock.calls.map(([request]) => new URL(request.url))
-  expect(paths[2].pathname).toBe('/api/users/me')
-  expect(paths[3].search).toBe('?after_id=13')
+  expect(paths[3].pathname).toBe('/api/users/me')
+  expect(paths[4].search).toBe('?after_id=13')
+  expect(paths[5].search).toBe('?after_id=11')
   expect(streams).toHaveLength(1)
   expect(wrapper.emitted('session-expired')).toBeUndefined()
   expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
-    draft.trim(), 'До разрыва', 'Во время разрыва',
+    'До разрыва', 'Во время разрыва',
   ])
 })
 
@@ -957,6 +1053,7 @@ test('allows reconnecting a closed stream when the session check is unavailable'
   const fetchMock = stubFetch([savedMessage])
     .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
   const wrapper = await openHistory()
   streams[0].readyState = EventSource.CLOSED
   streams[0].dispatchEvent(new Event('error'))
@@ -970,6 +1067,7 @@ test('allows reconnecting a closed stream when the session check is unavailable'
   await flushPromises()
 
   expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=12')
+  expect(new URL(fetchMock.mock.calls[3][0].url).search).toBe('?after_id=11')
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
 })
 
