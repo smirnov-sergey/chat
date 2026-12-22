@@ -197,3 +197,69 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 
 	return nil
 }
+
+// DeleteForSelf возвращает true, если добавлена запись персонального удаления.
+func (repo *ConversationMessageRepository) DeleteForSelf(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+	var deletedMessageID int64
+
+	err := repo.db.QueryRowContext(ctx, `
+		INSERT INTO conversations_messages_deletions (conversation_message_id, user_id, deleted_at)
+		SELECT m.id, $2, $5
+		FROM conversations_messages m
+			JOIN conversations c ON c.id = m.conversation_id
+		WHERE m.conversation_id = $1
+		  AND m.sender_user_id = $2
+		  AND m.id = $3
+		  AND m.kind = $4
+		  AND m.deleted_at IS NULL
+		  AND c.type <> $6
+		  AND EXISTS (
+		      SELECT 1 FROM conversations_members member
+		      WHERE member.conversation_id = m.conversation_id
+		        AND member.user_id = m.sender_user_id
+		  )
+		FOR UPDATE OF m
+		ON CONFLICT (conversation_message_id, user_id) DO NOTHING
+		RETURNING conversation_message_id`, conversationID, currentUserID, messageID, conversation.MessageKindSent, deletedAt, conversation.TypePersonal).Scan(&deletedMessageID)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("delete conversation message for self: %w", err)
+	}
+
+	return true, nil
+}
+
+// DeleteForAll возвращает true, если сообщение удалено для всех участников.
+func (repo *ConversationMessageRepository) DeleteForAll(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+	var deletedMessageID int64
+
+	err := repo.db.QueryRowContext(ctx, `
+		UPDATE conversations_messages m
+		SET deleted_at = $5,
+		    text = NULL
+		WHERE m.conversation_id = $1
+		  AND m.sender_user_id = $2
+		  AND m.id = $3
+		  AND m.kind = $4
+		  AND m.deleted_at IS NULL
+		  AND EXISTS (
+		      SELECT 1 FROM conversations_members member
+		      WHERE member.conversation_id = m.conversation_id
+		        AND member.user_id = m.sender_user_id
+		  )
+		RETURNING m.id`, conversationID, currentUserID, messageID, conversation.MessageKindSent, deletedAt).Scan(&deletedMessageID)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("delete conversation message for all: %w", err)
+	}
+
+	return true, nil
+}

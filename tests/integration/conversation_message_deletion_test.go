@@ -1,0 +1,143 @@
+//go:build integration
+
+package integration_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"chat/internal/model/conversation"
+	"chat/internal/repository"
+)
+
+func TestConversationMessageRepositoryDeletion(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	deletedAt := now.Add(time.Hour)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, ids[0], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
+	repo := repository.NewConversationMessageRepository(db)
+	create := func(conversationID, senderID int64, kind conversation.MessageKind) conversation.Message {
+		t.Helper()
+		message := conversation.Message{
+			ConversationID: conversationID, SenderUserID: senderID, Kind: kind, Text: "Привет", CreatedAt: now,
+		}
+		if kind == conversation.MessageKindSent {
+			clientID := newTestClientMessageID(t)
+			message.ClientMessageID = &clientID
+		}
+		if err := repo.Create(ctx, &message); err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+
+	message := create(direct.ID, ids[0], conversation.MessageKindSent)
+	personalMessage := create(personal.ID, ids[0], conversation.MessageKindSent)
+	groupMessage := create(group.ID, ids[0], conversation.MessageKindSent)
+	systemMessage := create(group.ID, ids[0], conversation.MessageKindJoinedByLink)
+	formerMemberMessage := create(group.ID, ids[1], conversation.MessageKindSent)
+	if _, err := db.ExecContext(ctx, `DELETE FROM conversations_members WHERE conversation_id = $1 AND user_id = $2`,
+		group.ID, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, operation := range []struct {
+		name   string
+		delete func(context.Context, int64, int64, int64, time.Time) (bool, error)
+	}{
+		{"self", repo.DeleteForSelf},
+		{"all", repo.DeleteForAll},
+	} {
+		for _, tt := range []struct {
+			name                              string
+			conversationID, userID, messageID int64
+		}{
+			{"another author", direct.ID, ids[1], message.ID},
+			{"outside conversation", direct.ID, ids[2], message.ID},
+			{"message from another conversation", group.ID, ids[0], message.ID},
+			{"missing message", direct.ID, ids[0], -1},
+			{"system message", group.ID, ids[0], systemMessage.ID},
+			{"former group member", group.ID, ids[1], formerMemberMessage.ID},
+		} {
+			t.Run(operation.name+"/"+tt.name, func(t *testing.T) {
+				changed, err := operation.delete(ctx, tt.conversationID, tt.userID, tt.messageID, deletedAt)
+				if err != nil || changed {
+					t.Fatalf("delete = (%v, %v), want no changes", changed, err)
+				}
+			})
+		}
+	}
+	if changed, err := repo.DeleteForSelf(ctx, personal.ID, ids[0], personalMessage.ID, deletedAt); err != nil || changed {
+		t.Fatalf("delete saved message for self = (%v, %v), want no changes", changed, err)
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages_deletions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("personal deletions count = (%d, %v), want 0", count, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages WHERE deleted_at IS NOT NULL").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("globally deleted messages count = (%d, %v), want 0", count, err)
+	}
+
+	if changed, err := repo.DeleteForSelf(ctx, direct.ID, ids[0], message.ID, deletedAt); err != nil || !changed {
+		t.Fatalf("delete for self = (%v, %v), want successful deletion", changed, err)
+	}
+	if changed, err := repo.DeleteForSelf(ctx, direct.ID, ids[0], message.ID, deletedAt.Add(time.Hour)); err != nil || changed {
+		t.Fatalf("repeated delete for self = (%v, %v), want no changes", changed, err)
+	}
+	var storedDeletedAt time.Time
+	if err := db.QueryRowContext(ctx, `SELECT deleted_at FROM conversations_messages_deletions
+		WHERE conversation_message_id = $1 AND user_id = $2`, message.ID, ids[0]).Scan(&storedDeletedAt); err != nil || !storedDeletedAt.Equal(deletedAt) {
+		t.Fatalf("personal deletion date = (%v, %v), want %v", storedDeletedAt, err, deletedAt)
+	}
+	var text string
+	var globalDeletedAt *time.Time
+	if err := db.QueryRowContext(ctx, "SELECT text, deleted_at FROM conversations_messages WHERE id = $1", message.ID).
+		Scan(&text, &globalDeletedAt); err != nil || text != message.Text || globalDeletedAt != nil {
+		t.Fatalf("self deletion must preserve the message text: %v", err)
+	}
+
+	for _, target := range []conversation.Message{message, groupMessage, personalMessage} {
+		if changed, err := repo.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt); err != nil || !changed {
+			t.Fatalf("delete for all = (%v, %v), want successful deletion", changed, err)
+		}
+		if changed, err := repo.DeleteForAll(ctx, target.ConversationID, ids[0], target.ID, deletedAt.Add(time.Hour)); err != nil || changed {
+			t.Fatalf("repeated delete for all = (%v, %v), want no changes", changed, err)
+		}
+		if changed, err := repo.DeleteForSelf(ctx, target.ConversationID, ids[0], target.ID, deletedAt.Add(time.Hour)); err != nil || changed {
+			t.Fatalf("delete for self after global deletion = (%v, %v), want no changes", changed, err)
+		}
+		var storedText *string
+		var storedClientID string
+		var createdAt, storedGlobalDeletedAt time.Time
+		if err := db.QueryRowContext(ctx, `SELECT text, client_message_id::text, created_at, deleted_at
+			FROM conversations_messages WHERE id = $1`, target.ID).
+			Scan(&storedText, &storedClientID, &createdAt, &storedGlobalDeletedAt); err != nil ||
+			storedText != nil || storedClientID != *target.ClientMessageID || !createdAt.Equal(target.CreatedAt) || !storedGlobalDeletedAt.Equal(deletedAt) {
+			t.Fatalf("global deletion must clear text and preserve message metadata: %v", err)
+		}
+	}
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM conversations_messages_deletions").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("personal deletions count = (%d, %v), want 1", count, err)
+	}
+
+	canceled, stop := context.WithCancel(ctx)
+	stop()
+	if changed, err := repo.DeleteForAll(canceled, group.ID, ids[0], systemMessage.ID, deletedAt); changed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled global deletion = (%v, %v)", changed, err)
+	}
+	if changed, err := repo.DeleteForSelf(canceled, group.ID, ids[0], systemMessage.ID, deletedAt); changed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled personal deletion = (%v, %v)", changed, err)
+	}
+}
