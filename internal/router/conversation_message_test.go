@@ -17,12 +17,17 @@ import (
 type fakeConversationMessageService struct {
 	create                  func(context.Context, int64, int64, string, string) (*conversation.Message, error)
 	list                    func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	search                  func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker       func(context.Context, int64, int64, int64) error
 	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
 }
 
 func (fake fakeConversationMessageService) ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
 	return fake.listGroupMessageReaders(ctx, conversationID, currentUserID, messageID)
+}
+
+func (fake fakeConversationMessageService) Search(ctx context.Context, conversationID, currentUserID int64, query string, beforeID *int64) (*conversation.MessagePage, error) {
+	return fake.search(ctx, conversationID, currentUserID, query, beforeID)
 }
 
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {

@@ -116,6 +116,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidUsername)
 	case errors.Is(err, validation.ErrInvalidConversationMessageText):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidConversationMessageText)
+	case errors.Is(err, validation.ErrInvalidMessageSearchQuery):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidMessageSearchQuery)
 	case errors.Is(err, validation.ErrInvalidClientMessageID):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidClientMessageID)
 	case errors.Is(err, validation.ErrInvalidName):

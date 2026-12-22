@@ -9,6 +9,7 @@ import (
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
+	"chat/internal/validation"
 )
 
 const maxConversationMessageBodyBytes = 64 << 10
@@ -18,6 +19,7 @@ type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
+	Search(ctx context.Context, conversationID, currentUserID int64, query string, beforeID *int64) (*conversation.MessagePage, error)
 	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error
 }
@@ -200,6 +202,51 @@ func (h *ConversationMessageHandler) List(w http.ResponseWriter, r *http.Request
 		page, err = h.conversationMessageService.List(ctx, conversationID, currentUserID, nil)
 	}
 
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToConversationMessagePageResponse(page))
+}
+
+func (h *ConversationMessageHandler) Search(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(params["q"]) != 1 {
+		handleError(w, validation.ErrInvalidMessageSearchQuery)
+		return
+	}
+
+	var beforeID *int64
+	if before, exists := params["before_id"]; exists {
+		if len(before) != 1 {
+			handleError(w, conversation.ErrInvalidCursor)
+			return
+		}
+		id, ok := parsePositiveID(before[0])
+		if !ok {
+			handleError(w, conversation.ErrInvalidCursor)
+			return
+		}
+		beforeID = &id
+	}
+
+	page, err := h.conversationMessageService.Search(ctx, conversationID, currentUserID, params.Get("q"), beforeID)
 	if err != nil {
 		handleError(w, err)
 		return

@@ -38,6 +38,10 @@ func (fakeConversationMessageService) ListGroupMessageReaders(context.Context, i
 	panic("unexpected ListGroupMessageReaders call")
 }
 
+func (fakeConversationMessageService) Search(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error) {
+	panic("unexpected Search call")
+}
+
 var _ handlers.ConversationMessageService = (*service.ConversationMessageService)(nil)
 
 func conversationMessageHandler(s handlers.ConversationMessageService) http.Handler {

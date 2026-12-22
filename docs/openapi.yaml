@@ -1576,6 +1576,78 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/messages/search:
+    get:
+      summary: Поиск сообщений в переписке
+      operationId: searchConversationMessages
+      description: |
+        Ищет обычные сообщения выбранной переписки по вхождению части текста
+        без учёта регистра. Пробелы по краям запроса удаляются. Символы `%`,
+        `_` и обратная косая черта ищутся буквально.
+        Возвращает до 50 результатов по убыванию ID. Для следующей страницы
+        передаются тот же поисковый запрос и `next_cursor` как `before_id`.
+        Курсор задаёт исключительную верхнюю границу ID и не обязан совпадать
+        с существующим сообщением. При отсутствии результатов возвращаются
+        `messages: []` и `next_cursor: null`.
+        Доступ разрешён текущему участнику переписки, определённому по cookie
+        chat_session. Поиск не продвигает отметку чтения и не создаёт SSE-сигналы.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+        - name: q
+          in: query
+          required: true
+          description: От 3 до 100 кодовых точек Unicode после удаления пробелов по краям. Нулевой символ и повторение параметра запрещены.
+          schema:
+            type: string
+          example: привет
+        - name: before_id
+          in: query
+          required: false
+          description: Исключительная верхняя граница ID. Пустое значение и повторение параметра запрещены.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+          example: 150
+      responses:
+        '200':
+          description: Страница результатов поиска.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationMessagePageResponse'
+        '400':
+          description: Некорректный ID переписки, поисковый запрос или курсор.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          description: Переписка отсутствует либо пользователь не является её участником.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
+
   /conversations/{id}/messages:
     get:
       summary: Чтение истории сообщений
