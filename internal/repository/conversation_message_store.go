@@ -99,6 +99,8 @@ func (store *ConversationMessageStore) AdvanceReadMarker(ctx context.Context, co
 
 	var lastReadID sql.NullInt64
 
+	// Удалённая запись остаётся допустимой позицией истории для подтверждения чтения.
+	// Клиент мог прочитать сообщение до его удаления.
 	err = tx.QueryRowContext(ctx, `
 		SELECT m.last_read_message_id
 		FROM conversations_members m

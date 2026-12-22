@@ -239,6 +239,12 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at
 				FROM conversations_messages cm
 				WHERE cm.conversation_id = c.id
+				  AND cm.deleted_at IS NULL
+				  AND NOT EXISTS (
+				      SELECT 1 FROM conversations_messages_deletions deletion
+				      WHERE deletion.conversation_message_id = cm.id
+				        AND deletion.user_id = m.user_id
+				  )
 				ORDER BY cm.id DESC
 				LIMIT 1
 			) last_message ON true
@@ -250,6 +256,12 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				  AND cm.id > COALESCE(m.last_read_message_id, 0)
 				  AND cm.sender_user_id <> m.user_id
 				  AND cm.kind = 'sent'
+				  AND cm.deleted_at IS NULL
+				  AND NOT EXISTS (
+				      SELECT 1 FROM conversations_messages_deletions deletion
+				      WHERE deletion.conversation_message_id = cm.id
+				        AND deletion.user_id = m.user_id
+				  )
 				ORDER BY cm.id
 				LIMIT 1
 			) first_unread ON true

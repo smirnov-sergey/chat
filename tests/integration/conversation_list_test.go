@@ -120,6 +120,93 @@ func TestConversationRepositoryListByUserErrors(t *testing.T) {
 	}
 }
 
+func TestConversationRepositoryListByUserDeletedMessages(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	store := repository.NewConversationDirectStore(db)
+	direct, err := store.Create(ctx, ids[0], ids[1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Create(ctx, ids[0], ids[2], now.Add(3*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages := repository.NewConversationMessageRepository(db)
+	create := func(senderID int64, createdAt time.Time) int64 {
+		t.Helper()
+		clientID := newTestClientMessageID(t)
+		message := conversation.Message{
+			ConversationID: direct.ID, SenderUserID: senderID, Text: "Привет", CreatedAt: createdAt, ClientMessageID: &clientID,
+		}
+		if err := messages.Create(ctx, &message); err != nil {
+			t.Fatal(err)
+		}
+		return message.ID
+	}
+	first := create(ids[0], now.Add(time.Hour))
+	incoming := create(ids[1], now.Add(2*time.Hour))
+	latest := create(ids[0], now.Add(4*time.Hour))
+	repo := repository.NewConversationRepository(db)
+	assertItem := func(userID, firstConversationID, lastMessageID, unreadID, peerMarkerID int64) {
+		t.Helper()
+		list, err := repo.ListByUser(ctx, userID)
+		if err != nil || len(list) == 0 || list[0].ID != firstConversationID {
+			t.Fatalf("list = (%+v, %v), want first conversation %d", list, err, firstConversationID)
+		}
+		for _, item := range list {
+			if item.ID != direct.ID {
+				continue
+			}
+			var actualLast, actualUnread, actualPeerMarker int64
+			if item.LastMessage != nil {
+				actualLast = item.LastMessage.ID
+			}
+			if item.FirstUnreadMessageID != nil {
+				actualUnread = *item.FirstUnreadMessageID
+			}
+			if item.PeerLastReadMessageID != nil {
+				actualPeerMarker = *item.PeerLastReadMessageID
+			}
+			if actualLast != lastMessageID || actualUnread != unreadID || item.HasUnread != (unreadID != 0) || actualPeerMarker != peerMarkerID {
+				t.Fatalf("conversation = %+v, want last=%d unread=%d peer marker=%d", item, lastMessageID, unreadID, peerMarkerID)
+			}
+			return
+		}
+		t.Fatal("direct conversation is missing")
+	}
+	assertItem(ids[0], direct.ID, latest, incoming, 0)
+	assertItem(ids[1], direct.ID, latest, first, 0)
+	if changed, err := messages.DeleteForSelf(ctx, direct.ID, ids[0], latest, now.Add(5*time.Hour)); err != nil || !changed {
+		t.Fatalf("delete for self = (%v, %v)", changed, err)
+	}
+	assertItem(ids[0], other.ID, incoming, incoming, 0)
+	assertItem(ids[1], direct.ID, latest, first, 0)
+	readStore := repository.NewConversationMessageStore(db)
+	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[1], latest); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := messages.DeleteForAll(ctx, direct.ID, ids[0], latest, now.Add(5*time.Hour)); err != nil || !changed {
+		t.Fatalf("delete latest for all = (%v, %v)", changed, err)
+	}
+	assertItem(ids[0], other.ID, incoming, incoming, latest)
+	assertItem(ids[1], direct.ID, incoming, 0, 0)
+	if changed, err := messages.DeleteForAll(ctx, direct.ID, ids[1], incoming, now.Add(5*time.Hour)); err != nil || !changed {
+		t.Fatalf("delete incoming for all = (%v, %v)", changed, err)
+	}
+	assertItem(ids[0], other.ID, first, 0, latest)
+	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[0], incoming); err != nil {
+		t.Fatalf("acknowledge a message deleted while reading: %v", err)
+	}
+	if changed, err := messages.DeleteForAll(ctx, direct.ID, ids[0], first, now.Add(5*time.Hour)); err != nil || !changed {
+		t.Fatalf("delete remaining message = (%v, %v)", changed, err)
+	}
+	assertItem(ids[0], other.ID, 0, 0, latest)
+	assertItem(ids[1], direct.ID, 0, 0, incoming)
+}
+
 func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
