@@ -1,5 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { listGroupMessageReaders, searchConversationMessages, type ConversationMessagePage, type GroupMember } from './conversations'
+import {
+  listGroupMessageReaders,
+  loadConversationMessageContext,
+  searchConversationMessages,
+  type ConversationMessage,
+  type ConversationMessagePage,
+  type GroupMember,
+} from './conversations'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -130,4 +137,79 @@ test('forwards cancellation to the message search request', async () => {
   controller.abort()
   await rejection
   expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(true)
+})
+
+function contextMessage(id: number): ConversationMessage {
+  return {
+    id, conversation_id: 7, sender_user_id: 8, kind: 'sent',
+    text: `Сообщение ${id}`, created_at: '2026-12-21T12:00:00Z',
+  }
+}
+
+test.each([
+  { anchor: 50, older: [49, 45], newer: [50, 52], olderCursor: 45, newerCursor: 52 },
+  { anchor: 1, older: [], newer: [1, 2], olderCursor: null, newerCursor: null },
+  { anchor: 50, older: [49], newer: [50], olderCursor: null, newerCursor: null },
+])('loads a chronological context around message $anchor using two pages', async ({ anchor, older, newer, olderCursor, newerCursor }) => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: older.map(contextMessage), next_cursor: olderCursor }))
+    .mockResolvedValueOnce(Response.json({ messages: newer.map(contextMessage), next_cursor: newerCursor }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(loadConversationMessageContext(7, anchor, new AbortController().signal))
+    .resolves.toEqual([...older].reverse().concat(newer).map(contextMessage))
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const requests = fetchMock.mock.calls.map(([request]) => new URL(request.url))
+  expect(requests.map((url) => url.pathname)).toEqual([
+    '/api/conversations/7/messages', '/api/conversations/7/messages',
+  ])
+  expect(requests.map((url) => url.search)).toEqual([`?before_id=${anchor}`, `?after_id=${anchor - 1}`])
+})
+
+test.each([{ ids: [] }, { ids: [51, 52] }])('returns not-found if the selected message is missing from history', async ({ ids }) => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(45)], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: ids.map(contextMessage), next_cursor: null })))
+
+  await expect(loadConversationMessageContext(7, 50, new AbortController().signal)).resolves.toBe('not-found')
+})
+
+test.each([0, 1])('returns session expiration when context request %i responds with HTTP 401', async (expiredIndex) => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+  for (let index = 0; index < 2; index++) {
+    fetchMock.mockResolvedValueOnce(index === expiredIndex
+      ? new Response(null, { status: 401 })
+      : Response.json({ messages: [contextMessage(50)], next_cursor: null }))
+  }
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(loadConversationMessageContext(7, 50, new AbortController().signal)).resolves.toBe('session-expired')
+})
+
+test('rejects the message context if a history request fails', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(49)], next_cursor: null }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 })))
+
+  await expect(loadConversationMessageContext(7, 50, new AbortController().signal))
+    .rejects.toThrow('Conversation history request failed with HTTP 503')
+})
+
+test('forwards cancellation to both context requests', async () => {
+  const controller = new AbortController()
+  const fetchMock = vi.fn((request: Request) => new Promise<Response>((_, reject) => {
+    if (request.signal.aborted) {
+      reject(request.signal.reason)
+      return
+    }
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = loadConversationMessageContext(7, 50, controller.signal)
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  controller.abort()
+  await rejection
+  expect(fetchMock.mock.calls).toHaveLength(2)
+  expect(fetchMock.mock.calls.every(([request]) => request.signal.aborted)).toBe(true)
 })

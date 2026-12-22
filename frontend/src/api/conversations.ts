@@ -379,6 +379,26 @@ export async function listConversationMessages(
   return data
 }
 
+export async function loadConversationMessageContext(
+  conversationId: number,
+  messageId: number,
+  signal: AbortSignal,
+): Promise<ConversationMessage[] | 'session-expired' | 'not-found'> {
+  const [older, newer] = await Promise.all([
+    listConversationMessages(conversationId, signal, { before_id: messageId }),
+    listConversationMessages(conversationId, signal, { after_id: messageId - 1 }),
+  ])
+
+  if (older === null || newer === null) {
+    return 'session-expired'
+  }
+  if (newer.messages[0]?.id !== messageId) {
+    return 'not-found'
+  }
+
+  return [...older.messages].reverse().concat(newer.messages)
+}
+
 export async function searchConversationMessages(
   conversationId: number,
   query: string,
