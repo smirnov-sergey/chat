@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
+import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
@@ -49,6 +50,8 @@ const readMarker = computed(() => props.conversationType === 'group'
   ? props.groupMaxReadMessageId
   : props.peerLastReadMessageId)
 const historyBody = useTemplateRef('historyBody')
+const searchButton = useTemplateRef('searchButton')
+const searchOpen = ref(false)
 const readersMessageId = ref<number | null>(null)
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
@@ -123,8 +126,27 @@ watch(followLatest, (followsLatest) => {
 watch(() => props.isVisible, (visible) => {
   if (!visible) {
     readersMessageId.value = null
+    searchOpen.value = false
   }
 })
+
+async function closeSearch() {
+  searchOpen.value = false
+  await nextTick()
+  if (props.isVisible) {
+    searchButton.value?.focus({ preventScroll: true })
+    scheduleVisibleReadMarker()
+  }
+}
+
+function toggleSearch() {
+  if (searchOpen.value) {
+    void closeSearch()
+  } else {
+    readersMessageId.value = null
+    searchOpen.value = true
+  }
+}
 
 function toggleMessageReaders(messageId: number) {
   readersMessageId.value = readersMessageId.value === messageId ? null : messageId
@@ -348,14 +370,14 @@ function updatePageVisibility() {
 }
 
 function scheduleVisibleReadMarker() {
-  if (readFrame !== undefined || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+  if (readFrame !== undefined || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
     return
   }
 
   readFrame = window.requestAnimationFrame(() => {
     readFrame = undefined
     const history = historyBody.value
-    if (!history || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+    if (!history || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
       return
     }
 
@@ -388,14 +410,14 @@ function scheduleVisibleReadMarker() {
 }
 
 async function saveReadMarker() {
-  if (savingReadMarker || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
+  if (savingReadMarker || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
     return
   }
 
   savingReadMarker = true
   readMarkerFailed.value = false
   try {
-    while (props.isVisible && isPageVisible.value && visibleReadId > confirmedReadId) {
+    while (!searchOpen.value && props.isVisible && isPageVisible.value && visibleReadId > confirmedReadId) {
       const messageId = visibleReadId
       const result = await advanceConversationReadMarker(props.conversationId, messageId, controller.signal)
       if (controller.signal.aborted) {
@@ -567,8 +589,23 @@ onUnmounted(() => {
     <header class="conversation-heading">
       <slot name="back" />
       <h2 id="conversation-history-title">{{ title }}</h2>
+      <button
+        ref="searchButton"
+        class="button conversation-search-toggle"
+        type="button"
+        :aria-expanded="searchOpen"
+        :aria-controls="searchOpen ? 'conversation-message-search' : undefined"
+        @click="toggleSearch"
+      >{{ searchOpen ? 'Закрыть поиск' : 'Поиск' }}</button>
     </header>
+    <ConversationMessageSearch
+      v-if="searchOpen"
+      :conversation-id="conversationId"
+      @close="closeSearch"
+      @session-expired="emit('session-expired')"
+    />
     <div
+      v-show="!searchOpen"
       ref="historyBody"
       class="history-body"
       role="region"
@@ -670,7 +707,7 @@ onUnmounted(() => {
       </template>
     </div>
     <template v-if="state.status === 'ready'">
-      <form @submit.prevent="send">
+      <form v-show="!searchOpen" @submit.prevent="send">
         <button
           v-if="!followLatest && state.messages.length"
           class="button jump-to-latest"
@@ -739,6 +776,11 @@ onUnmounted(() => {
   margin: 0;
   font-size: 1.125rem;
   line-height: 1.3;
+}
+
+.conversation-search-toggle {
+  flex: none;
+  margin-inline-start: auto;
 }
 
 .history-body {

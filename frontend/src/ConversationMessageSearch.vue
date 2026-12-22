@@ -1,0 +1,143 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { searchConversationMessages, type ConversationMessagePage } from './api/conversations'
+
+type SearchState =
+  | { status: 'idle' }
+  | { status: 'loading'; query: string }
+  | { status: 'ready'; query: string; page: ConversationMessagePage }
+  | { status: 'error'; message: string; query?: string }
+
+const props = defineProps<{ conversationId: number }>()
+const emit = defineEmits<{ close: []; 'session-expired': [] }>()
+const searchField = useTemplateRef('searchField')
+const query = ref('')
+const state = ref<SearchState>({ status: 'idle' })
+let activeRequest: AbortController | undefined
+
+const invalidQuery = 'Введите от 3 до 100 символов для поиска.'
+
+async function search(text: string) {
+  const normalized = text.trim()
+  if (state.value.status === 'loading' && state.value.query === normalized) {
+    return
+  }
+
+  activeRequest?.abort()
+  const length = Array.from(normalized).length
+  if (length < 3 || length > 100 || normalized.includes('\0')) {
+    state.value = { status: 'error', message: invalidQuery }
+    return
+  }
+
+  const request = new AbortController()
+  activeRequest = request
+  state.value = { status: 'loading', query: normalized }
+  try {
+    const result = await searchConversationMessages(props.conversationId, normalized, request.signal)
+    if (request.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      state.value = { status: 'idle' }
+      emit('session-expired')
+    } else if (result === 'invalid-query') {
+      state.value = { status: 'error', message: invalidQuery }
+    } else if (result === 'not-found') {
+      state.value = { status: 'error', message: 'Переписка недоступна.', query: normalized }
+    } else {
+      state.value = { status: 'ready', query: normalized, page: result }
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      state.value = { status: 'error', message: 'Не удалось выполнить поиск.', query: normalized }
+    }
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined
+    }
+  }
+}
+
+function retry() {
+  if (state.value.status === 'error' && state.value.query !== undefined) {
+    void search(state.value.query)
+  }
+}
+
+onMounted(() => searchField.value?.focus())
+onUnmounted(() => activeRequest?.abort())
+</script>
+
+<template>
+  <section
+    id="conversation-message-search"
+    class="message-search"
+    aria-labelledby="message-search-title"
+    @keydown.esc.stop="emit('close')"
+  >
+    <h3 id="message-search-title">Поиск сообщений</h3>
+    <form class="message-search-form" @submit.prevent="search(query)">
+      <label class="field-label" for="message-search-query">Текст сообщения</label>
+      <input id="message-search-query" ref="searchField" v-model="query" class="field" type="search" />
+      <button class="button button--primary" type="submit">Найти</button>
+    </form>
+
+    <p v-if="state.status === 'loading'" role="status">Ищем сообщения…</p>
+    <template v-else-if="state.status === 'error'">
+      <p role="alert">{{ state.message }}</p>
+      <button v-if="state.query !== undefined" class="button" type="button" @click="retry">Повторить</button>
+    </template>
+    <template v-else-if="state.status === 'ready'">
+      <p v-if="state.page.messages.length === 0" role="status">Сообщения не найдены.</p>
+      <ul v-else class="message-search-results">
+        <li v-for="message in state.page.messages" :key="message.id">{{ message.text }}</li>
+      </ul>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.message-search {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(0.75rem, 2.5vw, 1.5rem);
+}
+
+.message-search h3,
+.message-search p {
+  margin: 0;
+}
+
+.message-search-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+}
+
+.message-search-form label {
+  grid-column: 1 / -1;
+}
+
+.message-search-results {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-search-results li {
+  padding: 0.625rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.625rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+</style>

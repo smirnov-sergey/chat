@@ -64,6 +64,27 @@ async function openHistory(isVisible = true, conversationType: ConversationSumma
   return wrapper
 }
 
+test.each(['direct', 'group', 'personal'] as const)('opens and closes message search in %s history', async (type) => {
+  const fetchMock = stubFetch([savedMessage])
+  const wrapper = await openHistory(true, type)
+  await wrapper.get('textarea').setValue('Черновик')
+  const toggle = wrapper.get('.conversation-search-toggle')
+
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  await toggle.trigger('click')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  expect(wrapper.get('.message-search').isVisible()).toBe(true)
+  expect(wrapper.get('.history-body').isVisible()).toBe(false)
+  expect(wrapper.get('textarea').isVisible()).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  await wrapper.get('.message-search').trigger('keydown', { key: 'Escape' })
+  expect(toggle.attributes('aria-expanded')).toBe('false')
+  expect(wrapper.find('.message-search').exists()).toBe(false)
+  expect(wrapper.get('.history-body').isVisible()).toBe(true)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
 test('distinguishes incoming, outgoing, and system messages', async () => {
   const incoming = { ...savedMessage, id: 11, sender_user_id: 2, sender_username: 'boris', text: 'Входящее' }
   const system = { ...savedMessage, id: 10, kind: 'joined_by_link', text: 'Участник вступил в группу' } satisfies ConversationMessage
@@ -575,7 +596,7 @@ test('allows reconnecting a closed stream when the session check is unavailable'
 
   expect(wrapper.emitted('session-expired')).toBeUndefined()
   expect(wrapper.get('[role="status"]').text()).toBe('Поток новых сообщений закрыт.')
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('.history-body button[type="button"]').trigger('click')
   expect(streams).toHaveLength(2)
   streams[1].dispatchEvent(new Event('open'))
   await flushPromises()
@@ -686,7 +707,7 @@ test.each([
   if (edit !== undefined) {
     await wrapper.get('textarea').setValue(edit)
   }
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('form button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET'])
@@ -720,7 +741,7 @@ test.each([
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('form button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(wrapper.get('textarea').element.value).toBe(draft)
@@ -760,7 +781,7 @@ test('prepends older messages using each returned cursor until the history ends'
   const wrapper = await openHistory()
 
   for (let page = 0; page < 2; page++) {
-    await wrapper.get('button[type="button"]').trigger('click')
+    await wrapper.get('.history-body button[type="button"]').trigger('click')
     await flushPromises()
   }
 
@@ -775,7 +796,7 @@ test('prepends older messages using each returned cursor until the history ends'
     'Третье',
     'Четвёртое',
   ])
-  expect(wrapper.find('button[type="button"]').exists()).toBe(false)
+  expect(wrapper.find('.history-body button[type="button"]').exists()).toBe(false)
   expect(markRead).toHaveBeenCalledTimes(1)
 })
 
@@ -785,13 +806,13 @@ test('keeps visible messages and retries the same cursor after an older page fai
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   const wrapper = await openHistory()
 
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('.history-body button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить более ранние сообщения.')
   expect(wrapper.get('.message-text').element.textContent?.trim()).toBe(draft.trim())
 
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('.history-body button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
@@ -881,7 +902,7 @@ test('allows retrying a failed read marker without reloading history', async () 
   const wrapper = await openHistory()
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось отметить переписку прочитанной.')
 
-  await wrapper.get('button[type="button"]').trigger('click')
+  await wrapper.get('.history-body button[type="button"]').trigger('click')
   await flushPromises()
 
   expect(markRead).toHaveBeenCalledTimes(2)
