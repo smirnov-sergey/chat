@@ -1,0 +1,165 @@
+<script setup lang="ts">
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { loadConversationMessageContext, type ConversationMessage } from './api/conversations'
+
+type ContextState =
+  | { status: 'loading' }
+  | { status: 'ready'; messages: ConversationMessage[] }
+  | { status: 'error'; message: string }
+
+const props = defineProps<{ conversationId: number; messageId: number }>()
+const emit = defineEmits<{ back: []; 'session-expired': [] }>()
+const contextBody = useTemplateRef('contextBody')
+const state = ref<ContextState>({ status: 'loading' })
+let activeRequest: AbortController | undefined
+const messageDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+
+async function load() {
+  activeRequest?.abort()
+  const request = new AbortController()
+  activeRequest = request
+  state.value = { status: 'loading' }
+
+  try {
+    const result = await loadConversationMessageContext(props.conversationId, props.messageId, request.signal)
+    if (request.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      state.value = { status: 'error', message: 'Сессия истекла.' }
+      emit('session-expired')
+    } else if (result === 'not-found') {
+      state.value = { status: 'error', message: 'Сообщение недоступно.' }
+    } else {
+      state.value = { status: 'ready', messages: result }
+      await nextTick()
+      if (!request.signal.aborted) {
+        const body = contextBody.value
+        const selected = body?.querySelector<HTMLElement>('[aria-current="location"]')
+        if (body && selected) {
+          const offset = selected.getBoundingClientRect().top - body.getBoundingClientRect().top
+          body.scrollTop += offset - (body.clientHeight - selected.offsetHeight) / 2
+          selected.focus({ preventScroll: true })
+        }
+      }
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      state.value = { status: 'error', message: 'Не удалось загрузить историю вокруг сообщения.' }
+      request.abort()
+    }
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined
+    }
+  }
+}
+
+onMounted(load)
+onUnmounted(() => activeRequest?.abort())
+</script>
+
+<template>
+  <section class="message-context" aria-labelledby="message-context-title" @keydown.esc.stop="emit('back')">
+    <header class="message-context-heading">
+      <h4 id="message-context-title">История вокруг сообщения</h4>
+      <button class="button" type="button" @click="emit('back')">К результатам</button>
+    </header>
+    <p v-if="state.status === 'loading'" role="status">Загружаем историю…</p>
+    <template v-else-if="state.status === 'error'">
+      <p role="alert">{{ state.message }}</p>
+      <button class="button message-context-retry" type="button" @click="load">Повторить</button>
+    </template>
+    <div v-else ref="contextBody" class="message-context-body" role="region" aria-label="Фрагмент истории" tabindex="0">
+      <ul class="message-context-list">
+        <li
+          v-for="message in state.messages"
+          :key="message.id"
+          :data-context-message-id="message.id"
+          :class="{ 'context-message-selected': message.id === messageId, 'context-message-system': message.kind !== 'sent' }"
+          :aria-current="message.id === messageId ? 'location' : undefined"
+          :tabindex="message.id === messageId ? -1 : undefined"
+        >
+          <div v-if="message.kind === 'sent'" class="context-message-meta">
+            <span>{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
+            <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+          </div>
+          <p>{{ message.text }}</p>
+        </li>
+      </ul>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.message-context {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  min-height: 0;
+}
+
+.message-context-heading,
+.context-message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.message-context-heading h4,
+.message-context p {
+  margin: 0;
+}
+
+.message-context-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.625rem;
+  background: #edf2ef;
+  overscroll-behavior-y: contain;
+}
+
+.message-context-list {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-context-list li {
+  padding: 0.625rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.625rem;
+  background: var(--color-surface);
+  overflow-wrap: anywhere;
+}
+
+.message-context-list .context-message-selected {
+  border-color: var(--color-accent);
+  background: #d7ecdf;
+}
+
+.message-context-list .context-message-system {
+  background: #e2ebe6;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.context-message-meta {
+  margin-block-end: 0.25rem;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.message-context-list p {
+  white-space: pre-wrap;
+}
+</style>

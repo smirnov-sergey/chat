@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import ConversationMessageContext from './ConversationMessageContext.vue'
 import { searchConversationMessages, type ConversationMessagePage } from './api/conversations'
 
 type SearchState =
@@ -11,10 +12,13 @@ type SearchState =
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ close: []; 'session-expired': [] }>()
 const searchField = useTemplateRef('searchField')
+const searchPanel = useTemplateRef('searchPanel')
 const query = ref('')
 const state = ref<SearchState>({ status: 'idle' })
 const loadingMore = ref(false)
 const moreFailed = ref(false)
+const selectedMessageId = ref<number | null>(null)
+let resultsScrollTop = 0
 let activeRequest: AbortController | undefined
 
 const invalidQuery = 'Введите от 3 до 100 символов для поиска.'
@@ -32,6 +36,7 @@ async function search(text: string) {
   }
 
   activeRequest?.abort()
+  selectedMessageId.value = null
   loadingMore.value = false
   moreFailed.value = false
   const length = Array.from(normalized).length
@@ -110,6 +115,28 @@ async function loadMore() {
   }
 }
 
+async function openContext(messageId: number) {
+  activeRequest?.abort()
+  loadingMore.value = false
+  resultsScrollTop = searchPanel.value?.scrollTop ?? 0
+  selectedMessageId.value = messageId
+  await nextTick()
+  if (searchPanel.value && selectedMessageId.value === messageId) {
+    searchPanel.value.scrollTop = 0
+  }
+}
+
+async function backToResults() {
+  const messageId = selectedMessageId.value
+  selectedMessageId.value = null
+  await nextTick()
+  const panel = searchPanel.value
+  if (panel && selectedMessageId.value === null) {
+    panel.scrollTop = resultsScrollTop
+    panel.querySelector<HTMLButtonElement>(`[data-search-result-id="${messageId}"]`)?.focus({ preventScroll: true })
+  }
+}
+
 function retry() {
   if (state.value.status === 'error' && state.value.query !== undefined) {
     void search(state.value.query)
@@ -122,6 +149,7 @@ onUnmounted(() => activeRequest?.abort())
 
 <template>
   <section
+    ref="searchPanel"
     id="conversation-message-search"
     class="message-search"
     aria-labelledby="message-search-title"
@@ -140,30 +168,47 @@ onUnmounted(() => activeRequest?.abort())
       <button v-if="state.query !== undefined" class="button" type="button" @click="retry">Повторить</button>
     </template>
     <template v-else-if="state.status === 'ready'">
-      <p class="search-result-query">Результаты по запросу «{{ state.query }}»</p>
-      <p v-if="state.page.messages.length === 0" role="status">Сообщения не найдены.</p>
-      <ul v-else class="message-search-results">
-        <li v-for="message in state.page.messages" :key="message.id">
-          <div class="search-result-meta">
-            <span class="search-result-author">{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
-            <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
-          </div>
-          <p class="search-result-text">
-            <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">
-              <mark v-if="index % 2 !== 0">{{ part }}</mark>
-              <span v-else>{{ part }}</span>
-            </template>
-          </p>
-        </li>
-      </ul>
-      <p v-if="moreFailed" role="alert">Не удалось загрузить следующие результаты.</p>
-      <button
-        v-if="state.page.next_cursor !== null"
-        class="button message-search-more"
-        type="button"
-        :disabled="loadingMore"
-        @click="loadMore"
-      >{{ loadingMore ? 'Загружаем…' : moreFailed ? 'Повторить' : 'Загрузить ещё' }}</button>
+      <div v-show="selectedMessageId === null" class="search-results-view">
+        <p class="search-result-query">Результаты по запросу «{{ state.query }}»</p>
+        <p v-if="state.page.messages.length === 0" role="status">Сообщения не найдены.</p>
+        <ul v-else class="message-search-results">
+          <li v-for="message in state.page.messages" :key="message.id">
+            <button
+              class="button search-result-button"
+              type="button"
+              :data-search-result-id="message.id"
+              @click="openContext(message.id)"
+            >
+              <span class="search-result-meta">
+                <span class="search-result-author">{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
+                <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+              </span>
+              <span class="search-result-text">
+                <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">
+                  <mark v-if="index % 2 !== 0">{{ part }}</mark>
+                  <span v-else>{{ part }}</span>
+                </template>
+              </span>
+            </button>
+          </li>
+        </ul>
+        <p v-if="moreFailed" role="alert">Не удалось загрузить следующие результаты.</p>
+        <button
+          v-if="state.page.next_cursor !== null"
+          class="button message-search-more"
+          type="button"
+          :disabled="loadingMore"
+          @click="loadMore"
+        >{{ loadingMore ? 'Загружаем…' : moreFailed ? 'Повторить' : 'Загрузить ещё' }}</button>
+      </div>
+      <ConversationMessageContext
+        v-if="selectedMessageId !== null"
+        :key="selectedMessageId"
+        :conversation-id="conversationId"
+        :message-id="selectedMessageId"
+        @back="backToResults"
+        @session-expired="emit('session-expired')"
+      />
     </template>
   </section>
 </template>
@@ -204,10 +249,17 @@ onUnmounted(() => activeRequest?.abort())
   list-style: none;
 }
 
-.message-search-results li {
+.search-results-view {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.search-result-button {
+  width: 100%;
   padding: 0.625rem;
-  border: 1px solid var(--color-border);
-  border-radius: 0.625rem;
+  color: var(--color-text);
+  text-align: start;
   overflow-wrap: anywhere;
 }
 
@@ -228,6 +280,7 @@ onUnmounted(() => activeRequest?.abort())
 }
 
 .search-result-text {
+  display: block;
   white-space: pre-wrap;
 }
 
