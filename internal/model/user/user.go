@@ -11,3 +11,9 @@ type User struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }
+
+type SearchResult struct {
+	ID       int64
+	Username string
+	Name     string
+}

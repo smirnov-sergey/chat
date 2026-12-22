@@ -82,6 +82,42 @@ func (repo *UserRepository) GetByUsername(ctx context.Context, username string) 
 	return u, nil
 }
 
+func (repo *UserRepository) SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error) {
+	pattern := strings.NewReplacer(
+		`\`, `\\`,
+		`%`, `\%`,
+		`_`, `\_`,
+	).Replace(prefix) + "%"
+
+	rows, err := repo.db.QueryContext(ctx, `
+		SELECT id, username, name
+		FROM users
+		WHERE username LIKE $1
+		  AND id <> $2
+		ORDER BY username
+		LIMIT 10`, pattern, currentUserID)
+
+	if err != nil {
+		return nil, fmt.Errorf("search users by username: %w", err)
+	}
+	defer rows.Close()
+
+	users := make([]user.SearchResult, 0)
+	for rows.Next() {
+		var result user.SearchResult
+		if err := rows.Scan(&result.ID, &result.Username, &result.Name); err != nil {
+			return nil, fmt.Errorf("scan user search result: %w", err)
+		}
+		users = append(users, result)
+	}
+
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read user search results: %w", err)
+	}
+
+	return users, nil
+}
+
 func (repo *UserRepository) GetIDsByUsernames(ctx context.Context, usernames []string) ([]int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
