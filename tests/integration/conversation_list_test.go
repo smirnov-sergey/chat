@@ -179,28 +179,28 @@ func TestConversationRepositoryListByUserDeletedMessages(t *testing.T) {
 	}
 	assertItem(ids[0], direct.ID, latest, incoming, 0)
 	assertItem(ids[1], direct.ID, latest, first, 0)
-	if changed, err := messages.DeleteForSelf(ctx, direct.ID, ids[0], latest, now.Add(5*time.Hour)); err != nil || !changed {
+	readStore := repository.NewConversationMessageStore(db)
+	if changed, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeSelf, now.Add(5*time.Hour)); err != nil || !changed {
 		t.Fatalf("delete for self = (%v, %v)", changed, err)
 	}
 	assertItem(ids[0], other.ID, incoming, incoming, 0)
 	assertItem(ids[1], direct.ID, latest, first, 0)
-	readStore := repository.NewConversationMessageStore(db)
 	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[1], latest); err != nil {
 		t.Fatal(err)
 	}
-	if changed, err := readStore.DeleteForAll(ctx, direct.ID, ids[0], latest, now.Add(5*time.Hour)); err != nil || !changed {
+	if changed, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || !changed {
 		t.Fatalf("delete latest for all = (%v, %v)", changed, err)
 	}
 	assertItem(ids[0], other.ID, incoming, incoming, latest)
 	assertItem(ids[1], direct.ID, incoming, 0, 0)
-	if changed, err := readStore.DeleteForAll(ctx, direct.ID, ids[1], incoming, now.Add(5*time.Hour)); err != nil || !changed {
+	if changed, err := readStore.Delete(ctx, direct.ID, ids[1], incoming, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || !changed {
 		t.Fatalf("delete incoming for all = (%v, %v)", changed, err)
 	}
 	assertItem(ids[0], other.ID, first, 0, latest)
 	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[0], incoming); err != nil {
 		t.Fatalf("acknowledge a message deleted while reading: %v", err)
 	}
-	if changed, err := readStore.DeleteForAll(ctx, direct.ID, ids[0], first, now.Add(5*time.Hour)); err != nil || !changed {
+	if changed, err := readStore.Delete(ctx, direct.ID, ids[0], first, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || !changed {
 		t.Fatalf("delete remaining message = (%v, %v)", changed, err)
 	}
 	assertItem(ids[0], other.ID, 0, 0, latest)

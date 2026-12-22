@@ -88,8 +88,12 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	return message, userIDs, nil
 }
 
-// DeleteForAll удаляет содержимое сообщения, задачи и уведомления в одной транзакции.
-func (store *ConversationMessageStore) DeleteForAll(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+// Delete проверяет право на удаление и выполняет его в одной транзакции.
+// Повторное удаление доступного автору сообщения возвращает false без ошибки.
+func (store *ConversationMessageStore) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error) {
+	if scope != conversation.MessageDeletionScopeSelf && scope != conversation.MessageDeletionScopeAll {
+		return false, conversation.ErrInvalidMessageDeletionScope
+	}
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, fmt.Errorf("begin message deletion transaction: %w", err)
@@ -100,19 +104,34 @@ func (store *ConversationMessageStore) DeleteForAll(ctx context.Context, convers
 		return false, err
 	}
 
-	changed, err := NewConversationMessageRepository(tx).deleteForAll(ctx, conversationID, currentUserID, messageID, deletedAt)
-	if err != nil || !changed {
+	messages := NewConversationMessageRepository(tx)
+	var changed bool
+
+	if scope == conversation.MessageDeletionScopeSelf {
+		changed, err = messages.deleteForSelf(ctx, conversationID, currentUserID, messageID, deletedAt)
+	} else {
+		changed, err = messages.deleteForAll(ctx, conversationID, currentUserID, messageID, deletedAt)
+	}
+
+	if err != nil {
 		return false, err
 	}
 
-	// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
-	// Следующий запрос увидит и уведомления, созданные этой обработкой.
-	if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID); err != nil {
-		return false, err
+	if !changed {
+		// Отличаем повторное удаление от отсутствия прав или недопустимой области удаления.
+		return false, messages.checkDeletionAccess(ctx, conversationID, currentUserID, messageID, scope)
 	}
 
-	if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID); err != nil {
-		return false, err
+	if scope == conversation.MessageDeletionScopeAll {
+		// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
+		// Следующий запрос увидит и уведомления, созданные этой обработкой.
+		if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID); err != nil {
+			return false, err
+		}
+
+		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID); err != nil {
+			return false, err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {

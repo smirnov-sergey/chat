@@ -230,8 +230,8 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 	return nil
 }
 
-// DeleteForSelf возвращает true, если добавлена запись персонального удаления.
-func (repo *ConversationMessageRepository) DeleteForSelf(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
+// deleteForSelf возвращает true, если добавлена запись персонального удаления.
+func (repo *ConversationMessageRepository) deleteForSelf(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
 	var deletedMessageID int64
 
 	err := repo.db.QueryRowContext(ctx, `
@@ -293,4 +293,33 @@ func (repo *ConversationMessageRepository) deleteForAll(ctx context.Context, con
 	}
 
 	return true, nil
+}
+
+func (repo *ConversationMessageRepository) checkDeletionAccess(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope) error {
+	var conversationType conversation.Type
+
+	err := repo.db.QueryRowContext(ctx, `
+		SELECT c.type
+		FROM conversations_messages m
+			JOIN conversations c ON c.id = m.conversation_id
+			JOIN conversations_members member ON member.conversation_id = c.id AND member.user_id = m.sender_user_id
+		WHERE m.conversation_id = $1
+		  AND m.sender_user_id = $2
+		  AND m.id = $3
+		  AND m.kind = $4`,
+		conversationID, currentUserID, messageID, conversation.MessageKindSent).Scan(&conversationType)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return conversation.ErrNotFound
+	}
+
+	if err != nil {
+		return fmt.Errorf("check message deletion access: %w", err)
+	}
+
+	if conversationType == conversation.TypePersonal && scope == conversation.MessageDeletionScopeSelf {
+		return conversation.ErrInvalidMessageDeletionScope
+	}
+
+	return nil
 }

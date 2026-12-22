@@ -210,11 +210,11 @@ func TestConversationMessageStoreRejectsRetryAfterDeletion(t *testing.T) {
 	store := repository.NewConversationMessageStore(db)
 	repo := repository.NewConversationMessageRepository(db)
 	for _, tt := range []struct {
-		name   string
-		delete func(context.Context, int64, int64, int64, time.Time) (bool, error)
+		name  string
+		scope conversation.MessageDeletionScope
 	}{
-		{"self", repo.DeleteForSelf},
-		{"all", store.DeleteForAll},
+		{"self", conversation.MessageDeletionScopeSelf},
+		{"all", conversation.MessageDeletionScopeAll},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const text = "Привет @anna"
@@ -223,7 +223,7 @@ func TestConversationMessageStoreRejectsRetryAfterDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if changed, err := tt.delete(ctx, group.ID, ids[0], message.ID, time.Now().UTC()); err != nil || !changed {
+			if changed, err := store.Delete(ctx, group.ID, ids[0], message.ID, tt.scope, time.Now().UTC()); err != nil || !changed {
 				t.Fatalf("delete = (%v, %v)", changed, err)
 			}
 			var tasksBeforeRetry int

@@ -41,6 +41,7 @@ func (fake fakeConversationMessageRepository) Search(ctx context.Context, conver
 type fakeConversationMessageStore struct {
 	create            func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) ([]int64, error)
+	delete            func(context.Context, int64, int64, int64, conversation.MessageDeletionScope, time.Time) (bool, error)
 }
 
 func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
@@ -49,6 +50,10 @@ func (fake fakeConversationMessageStore) Create(ctx context.Context, conversatio
 
 func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) ([]int64, error) {
 	return fake.advanceReadMarker(ctx, conversationID, userID, messageID)
+}
+
+func (fake fakeConversationMessageStore) Delete(ctx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error) {
+	return fake.delete(ctx, conversationID, userID, messageID, scope, deletedAt)
 }
 
 var (
@@ -286,5 +291,61 @@ func TestConversationMessageServiceAdvanceReadMarkerInvalidInput(t *testing.T) {
 	cancel()
 	if err := s.AdvanceReadMarker(canceled, 7, 42, 50); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled mark read error = %v, want context cancellation", err)
+	}
+}
+
+func TestConversationMessageServiceDelete(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		scope   conversation.MessageDeletionScope
+		changed bool
+		err     error
+	}{
+		{"self", conversation.MessageDeletionScopeSelf, true, nil},
+		{"all", conversation.MessageDeletionScopeAll, true, nil},
+		{"repeated", conversation.MessageDeletionScopeAll, false, nil},
+		{"not found", conversation.MessageDeletionScopeSelf, false, conversation.ErrNotFound},
+		{"invalid scope for personal", conversation.MessageDeletionScopeSelf, false, conversation.ErrInvalidMessageDeletionScope},
+		{"storage failure", conversation.MessageDeletionScopeAll, false, errors.New("database unavailable")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := t.Context()
+			startedAt := time.Now().UTC()
+			calls := 0
+			store := fakeConversationMessageStore{delete: func(gotCtx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error) {
+				calls++
+				if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 || scope != tt.scope {
+					t.Fatal("store must receive the request context, IDs and deletion scope")
+				}
+				if deletedAt.Before(startedAt) || deletedAt.After(time.Now().UTC()) || deletedAt.Location() != time.UTC {
+					t.Fatalf("unexpected deletion timestamp: %v", deletedAt)
+				}
+				return tt.changed, tt.err
+			}}
+			s := service.NewConversationMessageService(nil, nil, store, nil)
+			if err := s.Delete(ctx, 7, 42, 50, tt.scope); !errors.Is(err, tt.err) || calls != 1 {
+				t.Fatalf("delete error = %v, calls = %d, want %v and one call", err, calls, tt.err)
+			}
+		})
+	}
+}
+
+func TestConversationMessageServiceDeleteInvalidInput(t *testing.T) {
+	s := service.NewConversationMessageService(nil, nil, nil, nil)
+	ctx := t.Context()
+	for _, ids := range [][3]int64{{0, 42, 50}, {7, -1, 50}, {7, 42, 0}} {
+		if err := s.Delete(ctx, ids[0], ids[1], ids[2], conversation.MessageDeletionScopeAll); !errors.Is(err, conversation.ErrNotFound) {
+			t.Fatalf("invalid IDs %v: %v, want not found", ids, err)
+		}
+	}
+	for _, scope := range []conversation.MessageDeletionScope{"", "everyone"} {
+		if err := s.Delete(ctx, 7, 42, 50, scope); !errors.Is(err, conversation.ErrInvalidMessageDeletionScope) {
+			t.Fatalf("invalid scope %q: %v, want invalid scope", scope, err)
+		}
+	}
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.Delete(canceled, 7, 42, 50, conversation.MessageDeletionScopeAll); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled delete = %v, want context cancellation", err)
 	}
 }

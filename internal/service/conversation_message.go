@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"chat/internal/model/conversation"
 	"chat/internal/validation"
@@ -23,6 +24,7 @@ type ConversationMessageRepository interface {
 type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
+	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (bool, error)
 }
 
 type ConversationMessageNotifier interface {
@@ -180,6 +182,26 @@ func (s *ConversationMessageService) AdvanceReadMarker(ctx context.Context, conv
 
 	if len(userIDs) > 0 {
 		s.notifier.NotifyLists(userIDs)
+	}
+
+	return nil
+}
+
+func (s *ConversationMessageService) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || messageID <= 0 {
+		return conversation.ErrNotFound
+	}
+
+	if scope != conversation.MessageDeletionScopeSelf && scope != conversation.MessageDeletionScopeAll {
+		return conversation.ErrInvalidMessageDeletionScope
+	}
+
+	if _, err := s.store.Delete(ctx, conversationID, currentUserID, messageID, scope, time.Now().UTC()); err != nil {
+		return fmt.Errorf("delete conversation message: %w", err)
 	}
 
 	return nil

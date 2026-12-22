@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"chat/internal/events"
+	"chat/internal/model/conversation"
 	"chat/internal/repository"
 	"chat/internal/service"
 
@@ -141,11 +142,11 @@ func TestConversationMessageStoreDeleteMentions(t *testing.T) {
 			t.Fatalf("message %d: tasks = %d, notifications = %d, err = %v; want %d, %d", messageID, tasks, notifications, err, wantTasks, wantNotifications)
 		}
 	}
-	if changed, err := repository.NewConversationMessageRepository(db).DeleteForSelf(ctx, group.ID, ids[0], message.ID, now); err != nil || !changed {
+	if changed, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, now); err != nil || !changed {
 		t.Fatalf("delete for self = (%v, %v)", changed, err)
 	}
 	assertCounts(message.ID, 1, 1)
-	if changed, err := store.DeleteForAll(ctx, group.ID, ids[0], message.ID, now); err != nil || !changed {
+	if changed, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now); err != nil || !changed {
 		t.Fatalf("delete for all = (%v, %v)", changed, err)
 	}
 	assertCounts(message.ID, 0, 0)
@@ -187,7 +188,7 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		changed, err := store.DeleteForAll(ctx, group.ID, ids[0], message.ID, now)
+		changed, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now)
 		done <- result{changed, err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)

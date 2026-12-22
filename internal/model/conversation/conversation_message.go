@@ -4,6 +4,13 @@ import "time"
 
 type MessageKind string
 
+type MessageDeletionScope string
+
+const (
+	MessageDeletionScopeSelf MessageDeletionScope = "self"
+	MessageDeletionScopeAll  MessageDeletionScope = "all"
+)
+
 const (
 	MessageKindSent               MessageKind = "sent"
 	MessageKindJoinedByLink       MessageKind = "joined_by_link"
