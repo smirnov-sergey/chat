@@ -3,9 +3,14 @@ import { afterEach, expect, test, vi } from 'vitest'
 import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupMembers from './GroupMembers.vue'
 import GroupSettings from './GroupSettings.vue'
+import UserAutocomplete from './UserAutocomplete.vue'
+import UserMultiSelect from './UserMultiSelect.vue'
 
 enableAutoUnmount(afterEach)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 function stubRequests(ownerId: number) {
   const fetchMock = vi
@@ -23,22 +28,86 @@ async function openForm() {
   return wrapper
 }
 
+async function selectInvitee(wrapper: Awaited<ReturnType<typeof openForm>>, username: string) {
+  wrapper.getComponent(UserMultiSelect).getComponent(UserAutocomplete).vm.$emit('select', {
+    id: 8, username, name: username,
+  })
+  await flushPromises()
+}
+
 test('allows the owner to send invitations to an existing group', async () => {
-  const fetchMock = stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const users = [
+    { id: 8, username: 'alex', name: 'Алексей' },
+    { id: 9, username: 'alex_1', name: 'Александр' },
+  ]
+  let finishInvitation!: (response: Response) => void
+  const fetchMock = stubRequests(42)
+    .mockResolvedValueOnce(Response.json(users))
+    .mockResolvedValueOnce(Response.json(users))
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { finishInvitation = resolve }))
   const wrapper = await openForm()
   expect(wrapper.get('[aria-labelledby="group-settings-title"] h2').text()).toBe('Настройки группы')
-  await wrapper.get('textarea').setValue(' alice, bob\ncarol ')
-  await wrapper.get('form').trigger('submit')
+  const form = wrapper.get('form[aria-labelledby="invite-group-title"]')
+  const input = form.get('input')
+  await input.trigger('focus')
+  await input.setValue('alex')
+  await vi.advanceTimersByTimeAsync(300)
   await flushPromises()
+  await form.findAll('[role="option"]')[0].trigger('click')
+  await input.setValue('alex')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+  expect(form.findAll('[role="option"]')).toHaveLength(1)
+  await form.get('[role="option"]').trigger('click')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(form.get('.field-hint').text()).toBe('Выбрано 2 из 50')
 
-  const [details, invitation] = fetchMock.mock.calls.map(([request]) => request)
+  await form.trigger('submit')
+  await form.trigger('submit')
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(input.attributes('disabled')).toBeDefined()
+  expect(form.get('[aria-label="Удалить alex"]').attributes('disabled')).toBeDefined()
+  const [details, firstSearch, secondSearch, invitation] = fetchMock.mock.calls.map(([request]) => request)
   expect(new URL(details.url).pathname).toBe('/api/conversations/7/group')
+  for (const search of [firstSearch, secondSearch]) {
+    expect(new URL(search.url).pathname).toBe('/api/users/search')
+    expect(new URL(search.url).searchParams.get('q')).toBe('alex')
+  }
   expect(invitation.method).toBe('POST')
   expect(new URL(invitation.url).pathname).toBe('/api/conversations/7/invitations')
-  expect(await invitation.json()).toEqual({ usernames: ['alice', 'bob', 'carol'] })
+  expect(await invitation.json()).toEqual({ usernames: ['alex', 'alex_1'] })
+
+  finishInvitation(new Response(null, { status: 204 }))
+  await flushPromises()
   expect(wrapper.get('[role="status"]').text()).toBe('Запрос на приглашение обработан.')
-  expect(wrapper.get('textarea').element.value).toBe('')
+  expect(form.find('[aria-label="Выбранные пользователи"]').exists()).toBe(false)
+  expect(input.element.value).toBe('')
   expect(wrapper.findComponent(GroupLeaveAction).exists()).toBe(false)
+})
+
+test('requires at least one selected user before sending invitations', async () => {
+  const fetchMock = stubRequests(42)
+  const wrapper = await openForm()
+  await wrapper.get('form[aria-labelledby="invite-group-title"]').trigger('submit')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(wrapper.get('[role="alert"]').text()).toBe('Укажите от 1 до 50 имён пользователей.')
+})
+
+test('reports an expired session from the invitation user search', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const fetchMock = stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 401 }))
+  const wrapper = await openForm()
+  const input = wrapper.get('#existing-group-invitees')
+  await input.trigger('focus')
+  await input.setValue('alex')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
 test('hides owner controls from a regular group member', async () => {
@@ -383,7 +452,7 @@ test('hides link management when revocation returns 403', async () => {
 test('removes the form if the server rejects an outdated owner permission', async () => {
   stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 403 }))
   const wrapper = await openForm()
-  await wrapper.get('textarea').setValue('alice')
+  await selectInvitee(wrapper, 'alice')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
@@ -391,15 +460,15 @@ test('removes the form if the server rejects an outdated owner permission', asyn
   expect(wrapper.find('form').exists()).toBe(false)
 })
 
-test('keeps entered usernames when the server cannot find an invitee', async () => {
+test('keeps selected users when the server cannot find an invitee', async () => {
   stubRequests(42).mockResolvedValueOnce(new Response(null, { status: 404 }))
   const wrapper = await openForm()
-  await wrapper.get('textarea').setValue('unknown_user')
+  await selectInvitee(wrapper, 'unknown_user')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toBe('Проверьте имена пользователей и доступ к группе.')
-  expect(wrapper.get('textarea').element.value).toBe('unknown_user')
+  expect(wrapper.get('[aria-label="Выбранные пользователи"]').text()).toContain('unknown_user')
 })
 
 test.each([

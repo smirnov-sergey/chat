@@ -4,8 +4,9 @@ import GroupInviteLink from './GroupInviteLink.vue'
 import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupMembers from './GroupMembers.vue'
 import GroupRenameForm from './GroupRenameForm.vue'
+import UserMultiSelect from './UserMultiSelect.vue'
 import { getGroupOwnerId, inviteGroupUsers, type GroupMember } from './api/conversations'
-import { parseInviteeUsernames } from './groupInvitees'
+import type { UserSearchResult } from './api/users'
 
 const props = defineProps<{ conversationId: number; currentUserId: number; name: string }>()
 const emit = defineEmits<{ 'session-expired': []; renamed: []; left: [conversationId: number] }>()
@@ -14,7 +15,7 @@ const groupOwnerId = ref<number | null>(null)
 const isOwner = computed(() => groupOwnerId.value === props.currentUserId)
 const loadFailed = ref(false)
 const isSubmitting = ref(false)
-const input = ref('')
+const invitees = ref<UserSearchResult[]>([])
 const error = ref('')
 const processed = ref(false)
 const ownershipMessage = ref('')
@@ -63,7 +64,7 @@ async function submit() {
 
   error.value = ''
   processed.value = false
-  const usernames = parseInviteeUsernames(input.value)
+  const usernames = invitees.value.map((user) => user.username)
   if (usernames.length < 1 || usernames.length > 50) {
     error.value = 'Укажите от 1 до 50 имён пользователей.'
     return
@@ -80,7 +81,7 @@ async function submit() {
       return
     }
     if (result === 'processed') {
-      input.value = ''
+      invitees.value = []
       processed.value = true
     } else {
       if (result === 'forbidden') {
@@ -120,18 +121,14 @@ onUnmounted(() => controller.abort())
       <div v-if="isOwner" class="group-settings-grid">
         <form class="group-settings-card" aria-labelledby="invite-group-title" @submit.prevent="submit">
           <h3 id="invite-group-title">Пригласить в группу</h3>
-          <label class="field-label" for="existing-group-invitees">Имена пользователей</label>
-          <textarea
+          <UserMultiSelect
             id="existing-group-invitees"
-            v-model="input"
-            class="field"
-            aria-describedby="existing-group-invitees-hint"
+            v-model="invitees"
+            label="Имена пользователей"
+            :max-users="50"
             :disabled="isSubmitting"
-            required
-          ></textarea>
-          <small id="existing-group-invitees-hint" class="field-hint">
-            От 1 до 50 имён через запятую или по одному на строку.
-          </small>
+            @session-expired="emit('session-expired')"
+          />
           <button class="button button--primary" type="submit" :disabled="isSubmitting">Пригласить</button>
         </form>
         <GroupInviteLink
@@ -220,11 +217,6 @@ h2 {
 
 .group-settings-body > p {
   margin-block-end: 0.75rem;
-}
-
-textarea {
-  min-height: 3.5rem;
-  resize: vertical;
 }
 
 .group-settings :deep(.button) {
