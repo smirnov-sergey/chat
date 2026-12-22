@@ -56,11 +56,14 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var signals <-chan struct{}
+	var signals, deletionSignals <-chan struct{}
 	if r.Method != http.MethodHead {
 		// Регистрируем поток до проверки сессии и участия, чтобы отзыв мог его закрыть.
 		var unsubscribe func()
 		signals, unsubscribe = h.subscriptions.Subscribe(conversationID, currentSession.UserID, currentSession.TokenHash)
+		defer unsubscribe()
+
+		deletionSignals, unsubscribe = h.subscriptions.SubscribeMessageDeletions(conversationID, currentSession.UserID, currentSession.TokenHash)
 		defer unsubscribe()
 
 		if _, err := authenticateSession(r, h.sessions); err != nil {
@@ -78,7 +81,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	h.serveStream(w, r, currentSession.ExpiresAt, signals, "messages_changed")
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, deletionSignals, "messages_changed")
 }
 
 func (h *ConversationEventsHandler) StreamList(w http.ResponseWriter, r *http.Request) {
@@ -103,10 +106,10 @@ func (h *ConversationEventsHandler) StreamList(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	h.serveStream(w, r, currentSession.ExpiresAt, signals, "conversations_changed")
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, nil, "conversations_changed")
 }
 
-func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.Request, expiresAt time.Time, signals <-chan struct{}, eventName string) {
+func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.Request, expiresAt time.Time, signals, deletionSignals <-chan struct{}, eventName string) {
 	if !time.Now().Before(expiresAt) {
 		handleError(w, session.ErrInvalid)
 		return
@@ -154,6 +157,11 @@ func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.R
 				return
 			}
 			frame = eventFrame
+		case _, open := <-deletionSignals:
+			if !open {
+				return
+			}
+			frame = "event: messages_deleted\ndata: {}\n\n"
 		case <-heartbeat.C:
 			frame = ": heartbeat\n\n"
 		}

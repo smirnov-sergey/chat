@@ -76,21 +76,30 @@ func TestConversationEventsHead(t *testing.T) {
 	}
 }
 
-func TestConversationEventsStream(t *testing.T) {
-	for _, tt := range []struct {
-		path, frame string
-		notify      func(*events.Subscriptions)
-	}{
-		{"/conversations/7/events", "event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
-		{"/conversations/events", "event: conversations_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.NotifyLists([]int64{42}) }},
-	} {
-		t.Run(tt.path, func(t *testing.T) {
-			testConversationEventsStream(t, tt.path, tt.frame, tt.notify)
-		})
-	}
+type conversationEventStep struct {
+	frame  string
+	notify func(*events.Subscriptions)
 }
 
-func testConversationEventsStream(t *testing.T, path, frame string, notify func(*events.Subscriptions)) {
+func TestConversationEventsStream(t *testing.T) {
+	t.Run("messages", func(t *testing.T) {
+		testConversationEventsStream(t, "/conversations/7/events",
+			conversationEventStep{"event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
+			conversationEventStep{"event: messages_deleted\ndata: {}\n\n", func(s *events.Subscriptions) { s.NotifyMessageDeletions(7, []int64{42}) }},
+			conversationEventStep{"event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
+		)
+	})
+	t.Run("list", func(t *testing.T) {
+		testConversationEventsStream(t, "/conversations/events",
+			conversationEventStep{"event: conversations_changed\ndata: {}\n\n", func(s *events.Subscriptions) {
+				s.NotifyMessageDeletions(7, []int64{42})
+				s.NotifyLists([]int64{42})
+			}},
+		)
+	})
+}
+
+func testConversationEventsStream(t *testing.T, path string, steps ...conversationEventStep) {
 	t.Helper()
 	var subscriptions events.Subscriptions
 	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
@@ -138,8 +147,10 @@ func testConversationEventsStream(t *testing.T, path, frame string, notify func(
 		}
 	}
 	assertFrame(": connected\n\n")
-	notify(&subscriptions)
-	assertFrame(frame)
+	for _, step := range steps {
+		step.notify(&subscriptions)
+		assertFrame(step.frame)
+	}
 
 	cancel()
 	select {
@@ -186,6 +197,7 @@ func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
 	var subscriptions events.Subscriptions
 	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
 		// Проверка участия уже состоялась, но до её возврата подписка отозвана.
+		subscriptions.NotifyMessageDeletions(conversationID, []int64{userID})
 		subscriptions.Revoke(conversationID, userID)
 		return &conversation.Conversation{ID: conversationID}, nil
 	}}
