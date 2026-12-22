@@ -312,6 +312,55 @@ paths:
         '500':
           $ref: '#/components/responses/UserProfileInternalError'
 
+  /users/search:
+    get:
+      summary: Поиск пользователей по логину
+      operationId: searchUsers
+      description: |
+        Ищет пользователей по началу логина. Пробелы по краям запроса
+        удаляются, буквы приводятся к нижнему регистру. Символ `_` учитывается
+        буквально. Текущий пользователь исключается из выдачи.
+        Возвращает до 10 результатов по возрастанию username. При отсутствии
+        совпадений возвращается пустой массив.
+        Требует действующую сессию в cookie chat_session.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: От 3 до 32 символов из a–z, 0–9 и _ после нормализации. Повторение параметра запрещено.
+          schema:
+            type: string
+          example: alex
+      responses:
+        '200':
+          description: Результаты поиска пользователей.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 10
+                items:
+                  $ref: '#/components/schemas/UserSearchResultResponse'
+        '400':
+          description: Некорректный, отсутствующий или повторяющийся поисковый запрос.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: username must contain 3 to 32 lowercase ASCII letters, digits or underscores
+        '401':
+          $ref: '#/components/responses/UserProfileUnauthorized'
+        '500':
+          $ref: '#/components/responses/UserProfileInternalError'
+
   /users/{id}:
     get:
       summary: Получение пользователя по ID
@@ -2934,6 +2983,30 @@ components:
           format: date-time
           description: При регистрации равно created_at.
           example: '2026-11-16T12:00:00Z'
+    UserSearchResultResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - username
+        - name
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 42
+        username:
+          type: string
+          minLength: 3
+          maxLength: 32
+          pattern: '^[a-z0-9_]{3,32}$'
+          example: alex
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+          example: Алексей
     NotificationPageResponse:
       type: object
       additionalProperties: false
