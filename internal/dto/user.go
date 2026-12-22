@@ -34,3 +34,23 @@ func ToUserResponse(u *user.User) UserResponse {
 		UpdatedAt: u.UpdatedAt.UTC(),
 	}
 }
+
+type UserSearchResultResponse struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+}
+
+func ToUserSearchResultsResponse(users []user.SearchResult) []UserSearchResultResponse {
+	response := make([]UserSearchResultResponse, len(users))
+
+	for i, u := range users {
+		response[i] = UserSearchResultResponse{
+			ID:       u.ID,
+			Username: u.Username,
+			Name:     u.Name,
+		}
+	}
+
+	return response
+}

@@ -19,13 +19,14 @@ import (
 )
 
 type fakeUserService struct {
-	deletePhoto func(context.Context, int64) error
-	uploadPhoto func(context.Context, int64, []byte) error
-	getPhoto    func(context.Context, int64) ([]byte, error)
-	logout      func(context.Context, string) error
-	getByID     func(context.Context, int64) (*user.User, error)
-	register    func(context.Context, string, string, string) (*service.UserSession, error)
-	login       func(context.Context, string, string) (*service.UserSession, error)
+	searchByUsername func(context.Context, int64, string) ([]user.SearchResult, error)
+	deletePhoto      func(context.Context, int64) error
+	uploadPhoto      func(context.Context, int64, []byte) error
+	getPhoto         func(context.Context, int64) ([]byte, error)
+	logout           func(context.Context, string) error
+	getByID          func(context.Context, int64) (*user.User, error)
+	register         func(context.Context, string, string, string) (*service.UserSession, error)
+	login            func(context.Context, string, string) (*service.UserSession, error)
 }
 
 func (fake fakeUserService) DeletePhoto(ctx context.Context, id int64) error {
@@ -46,6 +47,10 @@ func (fake fakeUserService) Logout(ctx context.Context, token string) error {
 
 func (fake fakeUserService) GetByID(ctx context.Context, id int64) (*user.User, error) {
 	return fake.getByID(ctx, id)
+}
+
+func (fake fakeUserService) SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error) {
+	return fake.searchByUsername(ctx, currentUserID, prefix)
 }
 
 func (fake fakeUserService) Register(ctx context.Context, username, name, password string) (*service.UserSession, error) {

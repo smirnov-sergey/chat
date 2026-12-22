@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"chat/internal/dto"
 	"chat/internal/model/session"
 	"chat/internal/model/user"
 	"chat/internal/service"
+	"chat/internal/validation"
 )
 
 const (
@@ -20,6 +22,7 @@ type UserService interface {
 	Login(ctx context.Context, username, password string) (*service.UserSession, error)
 	Logout(ctx context.Context, token string) error
 	GetByID(ctx context.Context, id int64) (*user.User, error)
+	SearchByUsername(ctx context.Context, currentUserID int64, prefix string) ([]user.SearchResult, error)
 	UploadPhoto(ctx context.Context, userID int64, data []byte) error
 	GetPhoto(ctx context.Context, userID int64) ([]byte, error)
 	DeletePhoto(ctx context.Context, userID int64) error
@@ -107,6 +110,31 @@ func (h *UserHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.writeProfile(r.Context(), w, id)
+}
+
+func (h *UserHandler) Search(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(params["q"]) != 1 {
+		handleError(w, validation.ErrInvalidUsername)
+		return
+	}
+
+	users, err := h.userService.SearchByUsername(ctx, currentUserID, params.Get("q"))
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToUserSearchResultsResponse(users))
 }
 
 func (h *UserHandler) Logout(w http.ResponseWriter, r *http.Request) {
