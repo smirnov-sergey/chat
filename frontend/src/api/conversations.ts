@@ -14,7 +14,7 @@ export type MessageDeletionScope = operations['deleteConversationMessage']['para
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
-  | { status: 'session-expired' | 'invalid-message' | 'unavailable' | 'conflict' }
+  | { status: 'session-expired' | 'invalid-message' | 'unavailable' | 'conflict' | 'deleted' }
 
 export async function listConversations(signal: AbortSignal): Promise<ConversationSummary[] | null> {
   const { data, response } = await apiClient.GET('/conversations', { signal })
@@ -514,6 +514,9 @@ export async function sendConversationMessage(
   }
   if (response.status === 409) {
     return { status: 'conflict' }
+  }
+  if (response.status === 410) {
+    return { status: 'deleted' }
   }
   if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId ||
     data.client_message_id !== clientMessageId) {

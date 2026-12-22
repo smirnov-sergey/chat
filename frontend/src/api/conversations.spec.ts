@@ -4,12 +4,19 @@ import {
   listGroupMessageReaders,
   loadConversationMessageContext,
   searchConversationMessages,
+  sendConversationMessage,
   type ConversationMessage,
   type ConversationMessagePage,
   type GroupMember,
 } from './conversations'
 
 afterEach(() => vi.unstubAllGlobals())
+
+test('returns deleted when a message send is rejected with HTTP 410', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ error: 'message deleted' }, { status: 410 })))
+  await expect(sendConversationMessage(7, 'Привет', '0c9346c6-bc87-4a2d-b813-22c4110d3a14', new AbortController().signal))
+    .resolves.toEqual({ status: 'deleted' })
+})
 
 test.each(['self', 'all'] as const)('deletes a message with scope %s', async (scope) => {
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()

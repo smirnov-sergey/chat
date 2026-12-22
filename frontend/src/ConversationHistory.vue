@@ -100,7 +100,7 @@ const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
 const streamStopped = ref(false)
-const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'unconfirmed' | null>(null)
+const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
 let unconfirmedSend: { text: string; clientMessageId: string } | null = null
 let events: EventSource | null = null
@@ -266,6 +266,7 @@ const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
   unavailable: 'Переписка недоступна.',
   conflict: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.',
+  deleted: 'Сообщение уже было отправлено и удалено. Повторная отправка создаст новое сообщение.',
   unconfirmed: 'Не удалось подтвердить отправку. Перед повтором обновите историю.',
 }
 

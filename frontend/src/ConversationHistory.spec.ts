@@ -794,6 +794,41 @@ test.each([
   expect(field.element.value).toBe('')
 })
 
+test('preserves the draft and starts a new send attempt only when requested after HTTP 410', async () => {
+  const fetchMock = stubFetch()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({ error: 'message deleted' }, { status: 410 }))
+    .mockImplementationOnce(async (request) => {
+      const body = await request.clone().json()
+      return Response.json({ ...savedMessage, text: body.text, client_message_id: body.client_message_id }, { status: 201 })
+    })
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  await field.setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const first = await fetchMock.mock.calls[1][0].json()
+
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const retry = await fetchMock.mock.calls[2][0].json()
+  expect(retry).toEqual(first)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(wrapper.get('[role="alert"]').text()).toBe('Сообщение уже было отправлено и удалено. Повторная отправка создаст новое сообщение.')
+  expect(field.element.value).toBe(draft)
+  expect(wrapper.find('.message-text').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('Обновить историю')
+
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const next = await fetchMock.mock.calls[3][0].json()
+  expect(next.text).toBe(draft)
+  expect(next.client_message_id).not.toBe(first.client_message_id)
+  expect(field.element.value).toBe('')
+  expect(wrapper.get('.message-text').text()).toBe(draft.trim())
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
 test.each([
   { edit: undefined, expected: '' },
   { edit: 'Новый черновик', expected: 'Новый черновик' },
@@ -864,6 +899,7 @@ test.each([
   { status: 400, message: 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.' },
   { status: 404, message: 'Переписка недоступна.' },
   { status: 409, message: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.' },
+  { status: 410, message: 'Сообщение уже было отправлено и удалено. Повторная отправка создаст новое сообщение.' },
 ])('keeps the draft and displays an error on HTTP $status', async ({ status, message }) => {
   stubFetch().mockResolvedValueOnce(new Response(null, { status }))
   const wrapper = await openHistory()
