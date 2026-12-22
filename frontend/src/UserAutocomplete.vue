@@ -13,6 +13,8 @@ const props = defineProps<{
   name?: string
   disabled?: boolean
   required?: boolean
+  excludedUserIds?: number[]
+  preventFormSubmit?: boolean
 }>()
 const model = defineModel<string>({ required: true })
 const emit = defineEmits<{ 'session-expired': []; select: [user: UserSearchResult] }>()
@@ -20,8 +22,13 @@ const searchActive = ref(false)
 const state = ref<SearchState>({ status: 'idle' })
 const activeIndex = ref(-1)
 const resultsList = useTemplateRef<HTMLUListElement>('resultsList')
-const activeUser = computed(() => state.value.status === 'ready' ? state.value.users[activeIndex.value] : undefined)
+const availableUsers = computed(() => state.value.status === 'ready'
+  ? state.value.users.filter((user) => !props.excludedUserIds?.includes(user.id))
+  : [])
+const activeUser = computed(() => availableUsers.value[activeIndex.value])
 const searchDelayMs = 300
+
+watch(availableUsers, () => { activeIndex.value = -1 })
 
 watch([() => model.value.trim().toLowerCase(), searchActive, () => props.disabled], ([query, isActive, disabled], _, onCleanup) => {
   state.value = { status: 'idle' }
@@ -82,11 +89,14 @@ function handleKeydown(event: KeyboardEvent) {
     closeSearch()
     return
   }
-  if (state.value.status !== 'ready' || state.value.users.length === 0) {
+  if (event.key === 'Enter' && props.preventFormSubmit) {
+    event.preventDefault()
+  }
+  if (availableUsers.value.length === 0) {
     return
   }
 
-  const lastIndex = state.value.users.length - 1
+  const lastIndex = availableUsers.value.length - 1
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
     if (event.key === 'ArrowDown') {
@@ -118,8 +128,8 @@ function handleKeydown(event: KeyboardEvent) {
       :required="required"
       role="combobox"
       aria-autocomplete="list"
-      :aria-expanded="state.status === 'ready' && state.users.length > 0"
-      :aria-controls="state.status === 'ready' && state.users.length > 0 ? `${id}-results` : undefined"
+      :aria-expanded="availableUsers.length > 0"
+      :aria-controls="availableUsers.length > 0 ? `${id}-results` : undefined"
       :aria-activedescendant="activeUser ? `${id}-result-${activeUser.id}` : undefined"
       @focus="searchActive = true"
       @input="searchActive = true"
@@ -130,10 +140,10 @@ function handleKeydown(event: KeyboardEvent) {
       <p v-if="state.status === 'loading'" role="status">Ищем пользователей…</p>
       <p v-else-if="state.status === 'error'" role="alert">{{ state.message }}</p>
       <template v-else-if="state.status === 'ready'">
-        <p v-if="state.users.length === 0" role="status">Пользователи не найдены.</p>
+        <p v-if="availableUsers.length === 0" role="status">Пользователи не найдены.</p>
         <ul v-else :id="`${id}-results`" ref="resultsList" class="user-search-results" role="listbox" :aria-label="label">
           <li
-            v-for="(user, index) in state.users"
+            v-for="(user, index) in availableUsers"
             :id="`${id}-result-${user.id}`"
             :key="user.id"
             class="user-search-result"

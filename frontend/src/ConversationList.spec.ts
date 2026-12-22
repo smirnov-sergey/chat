@@ -3,7 +3,10 @@ import { afterEach, expect, test, vi } from 'vitest'
 import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
 import GroupLeaveAction from './GroupLeaveAction.vue'
+import UserAutocomplete from './UserAutocomplete.vue'
+import UserMultiSelect from './UserMultiSelect.vue'
 import type { ConversationMessage, ConversationSummary } from './api/conversations'
+import type { UserSearchResult } from './api/users'
 import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
@@ -669,13 +672,23 @@ test('refreshes both group titles after renaming and preserves the message draft
   expect(form.get('input').element.value).toBe(renamedGroup.title)
 })
 
-async function fillGroupForm(invitees: string) {
+const groupInvitees: UserSearchResult[] = [
+  { id: 2, username: 'boris', name: 'Борис' },
+  { id: 3, username: 'carol', name: 'Каролина' },
+  { id: 4, username: 'petr', name: 'Пётр' },
+]
+
+async function fillGroupForm(invitees: UserSearchResult[]) {
   const wrapper = mountList()
   await flushPromises()
   wrapper.get('details + details').element.setAttribute('open', '')
   const form = wrapper.get('form[aria-labelledby="create-group-title"]')
   await form.get('input').setValue(' Команда ')
-  await form.get('textarea').setValue(invitees)
+  const autocomplete = wrapper.getComponent(UserMultiSelect).getComponent(UserAutocomplete)
+  for (const invitee of invitees) {
+    autocomplete.vm.$emit('select', invitee)
+    await flushPromises()
+  }
   return { wrapper, form }
 }
 
@@ -695,7 +708,7 @@ test('creates a group with invitations and opens its history after refreshing th
     .mockResolvedValueOnce(Response.json({ id: 9, type: 'group', owner_user_id: 1 }))
   vi.stubGlobal('fetch', fetchMock)
 
-  const { wrapper, form } = await fillGroupForm(' alice, bob\n carol ')
+  const { wrapper, form } = await fillGroupForm(groupInvitees)
   await form.trigger('submit')
   await form.trigger('submit')
 
@@ -703,7 +716,9 @@ test('creates a group with invitations and opens its history after refreshing th
   const request = fetchMock.mock.calls[1][0]
   expect(request.url).toBe(`${window.location.origin}/api/conversations/group`)
   expect(request.method).toBe('POST')
-  expect(await request.json()).toEqual({ name: ' Команда ', usernames: ['alice', 'bob', 'carol'] })
+  expect(await request.json()).toEqual({ name: ' Команда ', usernames: ['boris', 'carol', 'petr'] })
+  expect(form.get('#group-invitees').attributes('disabled')).toBeDefined()
+  expect(form.get('[aria-label="Удалить boris"]').attributes('disabled')).toBeDefined()
 
   const { id, type, created_at, title } = groupConversation
   confirmCreation(
@@ -715,13 +730,13 @@ test('creates a group with invitations and opens its history after refreshing th
   expect(wrapper.get('li button').attributes('aria-current')).toBe('true')
   expect(wrapper.getComponent(ConversationHistory).get('h2').text()).toBe('Команда')
   expect(wrapper.find('form[aria-labelledby="invite-group-title"]').exists()).toBe(true)
-  expect(form.get('textarea').element.value).toBe('')
+  expect(form.find('[aria-label="Выбранные пользователи"]').exists()).toBe(false)
 })
 
 test('requires at least one invitee before sending a group creation request', async () => {
   const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([]))
   vi.stubGlobal('fetch', fetchMock)
-  const { form } = await fillGroupForm(' , \n ')
+  const { form } = await fillGroupForm([])
 
   await form.trigger('submit')
   await flushPromises()
@@ -742,14 +757,14 @@ test.each([
     .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(new Response(null, { status }))
   vi.stubGlobal('fetch', fetchMock)
-  const { form } = await fillGroupForm('alice')
+  const { form } = await fillGroupForm([groupInvitees[0]])
 
   await form.trigger('submit')
   await flushPromises()
 
   expect(form.get('[role="alert"]').text()).toBe(message)
   expect(form.get('input').element.value).toBe(' Команда ')
-  expect(form.get('textarea').element.value).toBe('alice')
+  expect(form.get('[aria-label="Выбранные пользователи"]').text()).toContain('boris')
 })
 
 function message(id: number, conversationId: number, text: string): ConversationMessage {

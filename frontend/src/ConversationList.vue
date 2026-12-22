@@ -4,7 +4,8 @@ import ConversationHistory from './ConversationHistory.vue'
 import GroupSettings from './GroupSettings.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import UserAutocomplete from './UserAutocomplete.vue'
-import { parseInviteeUsernames } from './groupInvitees'
+import UserMultiSelect from './UserMultiSelect.vue'
+import type { UserSearchResult } from './api/users'
 import {
   createDirectConversation,
   createGroupConversation,
@@ -48,7 +49,7 @@ const pendingAction = ref<'direct' | 'favorites' | 'group' | null>(null)
 const dialogFeedback = ref<{ role: 'status' | 'alert'; message: string } | null>(null)
 const favoritesOpenFailed = ref(false)
 const groupName = ref('')
-const groupInvitees = ref('')
+const groupInvitees = ref<UserSearchResult[]>([])
 const groupError = ref<
   'invitee-count' | 'invalid-group' | 'invitee-not-found' | 'unconfirmed' | null
 >(null)
@@ -242,7 +243,7 @@ async function openNewConversation(action: 'favorites' | 'group') {
   }
 
   const usernames =
-    action === 'group' ? parseInviteeUsernames(groupInvitees.value) : []
+    action === 'group' ? groupInvitees.value.map((user) => user.username) : []
   if (action === 'group' && (usernames.length === 0 || usernames.length > 49)) {
     groupError.value = 'invitee-count'
     return
@@ -274,7 +275,7 @@ async function openNewConversation(action: 'favorites' | 'group') {
 
     if (action === 'group') {
       groupName.value = ''
-      groupInvitees.value = ''
+      groupInvitees.value = []
     }
     await openAfterRefresh(result)
   } catch {
@@ -415,18 +416,14 @@ defineExpose({ refresh: load, openAfterRefresh })
           <form aria-labelledby="create-group-title" @submit.prevent="openNewConversation('group')">
             <label class="field-label" for="group-name">Название группы</label>
             <input id="group-name" v-model="groupName" class="field" :disabled="pendingAction === 'group'" required />
-            <label class="field-label" for="group-invitees">Имена пользователей для приглашения</label>
-            <textarea
+            <UserMultiSelect
               id="group-invitees"
               v-model="groupInvitees"
-              class="field"
-              aria-describedby="group-invitees-hint"
+              label="Имена пользователей для приглашения"
+              :max-users="49"
               :disabled="pendingAction === 'group'"
-              required
-            ></textarea>
-            <small id="group-invitees-hint" class="field-hint">
-              От 1 до 49 имён через запятую или по одному на строку.
-            </small>
+              @session-expired="emit('session-expired')"
+            />
             <button
               class="button button--primary"
               type="submit"
