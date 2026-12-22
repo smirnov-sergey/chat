@@ -77,3 +77,33 @@ func TestValidateClientMessageID(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateMessageSearchQuery(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		query string
+		valid bool
+	}{
+		{"empty", "", false},
+		{"whitespace", " \t\n\u00a0", false},
+		{"too short after trimming", "  да  ", false},
+		{"minimum length", "  мир  ", true},
+		{"Unicode query", "👋你好", true},
+		{"internal whitespace", "a b", true},
+		{"literal special characters", `%_\`, true},
+		{"maximum length", "  " + strings.Repeat("я", 100) + "  ", true},
+		{"over maximum length", strings.Repeat("я", 101), false},
+		{"null", "hello\x00world", false},
+		{"invalid UTF-8", "hello\xff", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validation.ValidateMessageSearchQuery(tt.query)
+			if tt.valid && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !tt.valid && !errors.Is(err, validation.ErrInvalidMessageSearchQuery) {
+				t.Fatalf("error = %v, want invalid message search query", err)
+			}
+		})
+	}
+}

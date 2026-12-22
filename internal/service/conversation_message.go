@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"chat/internal/model/conversation"
 	"chat/internal/validation"
@@ -15,6 +16,7 @@ type ConversationMessageAccess interface {
 type ConversationMessageRepository interface {
 	List(ctx context.Context, conversationID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, afterID int64) (*conversation.MessagePage, error)
+	Search(ctx context.Context, conversationID int64, text string, beforeID *int64) (*conversation.MessagePage, error)
 	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 }
 
@@ -73,6 +75,28 @@ func (s *ConversationMessageService) ListAfter(ctx context.Context, conversation
 	page, err := s.repository.ListAfter(ctx, conversationID, afterID)
 	if err != nil {
 		return nil, fmt.Errorf("list conversation messages after cursor: %w", err)
+	}
+
+	return page, nil
+}
+
+func (s *ConversationMessageService) Search(ctx context.Context, conversationID, currentUserID int64, query string, beforeID *int64) (*conversation.MessagePage, error) {
+	if err := s.checkHistoryAccess(ctx, conversationID, currentUserID); err != nil {
+		return nil, err
+	}
+
+	query = strings.TrimSpace(query)
+	if err := validation.ValidateMessageSearchQuery(query); err != nil {
+		return nil, err
+	}
+
+	if beforeID != nil && *beforeID <= 0 {
+		return nil, conversation.ErrInvalidCursor
+	}
+
+	page, err := s.repository.Search(ctx, conversationID, query, beforeID)
+	if err != nil {
+		return nil, fmt.Errorf("search conversation messages: %w", err)
 	}
 
 	return page, nil
