@@ -8,6 +8,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const message = {
   id: 12, conversation_id: 8, sender_user_id: 2, kind: 'sent',
+  sender_username: 'boris',
   text: 'Привет, мир!', created_at: '2026-12-15T10:00:00Z',
 } satisfies ConversationMessage
 
@@ -32,7 +33,10 @@ test('searches only after submitting the trimmed query and displays the result',
 
   finishRequest(Response.json({ messages: [message], next_cursor: null }))
   await flushPromises()
-  expect(wrapper.get('.message-search-results li').text()).toBe(message.text)
+  expect(wrapper.get('.search-result-text').element.textContent).toBe(message.text)
+  expect(wrapper.get('.search-result-author').text()).toBe('boris')
+  expect(wrapper.get('.search-result-meta time').attributes('datetime')).toBe(message.created_at)
+  expect(wrapper.get('.search-result-text mark').text()).toBe('Привет')
 })
 
 test.each(['', '  да  ', 'я'.repeat(101), 'abc\0'])('rejects invalid search input %s without a request', async (query) => {
@@ -117,4 +121,120 @@ test('emits session expiration on HTTP 401', async () => {
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(wrapper.emitted('session-expired')).toEqual([[]])
+})
+
+test('highlights every literal case-insensitive match without interpreting message text as HTML', async () => {
+  const text = 'A+B и a+b <img src=x>'
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({
+    messages: [{ ...message, text }], next_cursor: null,
+  })))
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('a+b')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  const result = wrapper.get('.search-result-text')
+  expect(result.element.textContent).toBe(text)
+  expect(result.findAll('mark').map((part) => part.text())).toEqual(['A+B', 'a+b'])
+  expect(result.find('img').exists()).toBe(false)
+})
+
+test('appends search pages in order using the submitted query until the cursor is absent', async () => {
+  let finishPage!: (response: Response) => void
+  const second = { ...message, id: 9, text: 'Привет ещё раз' }
+  const third = { ...message, id: 6, text: 'Привет раньше' }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: message.id }))
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { finishPage = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [third], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('input').setValue('Ещё не отправлено')
+  const more = wrapper.get('.message-search-more')
+
+  await more.trigger('click')
+  expect(more.attributes('disabled')).toBeDefined()
+  expect(wrapper.findAll('.search-result-text')).toHaveLength(1)
+  const secondURL = new URL(fetchMock.mock.calls[1][0].url)
+  expect(secondURL.searchParams.get('q')).toBe('Привет')
+  expect(secondURL.searchParams.get('before_id')).toBe('12')
+
+  finishPage(Response.json({ messages: [second], next_cursor: second.id }))
+  await flushPromises()
+  expect(wrapper.findAll('.search-result-text').map((item) => item.element.textContent)).toEqual([message.text, second.text])
+  await more.trigger('click')
+  await flushPromises()
+  expect(new URL(fetchMock.mock.calls[2][0].url).searchParams.get('before_id')).toBe('9')
+  expect(wrapper.findAll('.search-result-text').map((item) => item.element.textContent)).toEqual([message.text, second.text, third.text])
+  expect(wrapper.find('.message-search-more').exists()).toBe(false)
+  expect(wrapper.get('input').element.value).toBe('Ещё не отправлено')
+})
+
+test('retains existing results and retries the same cursor after loading another page fails', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: message.id }))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: message.id }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const more = wrapper.get('.message-search-more')
+
+  await more.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить следующие результаты.')
+  expect(wrapper.get('.search-result-text').element.textContent).toBe(message.text)
+  await more.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').exists()).toBe(true)
+  await more.trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.slice(1).map(([request]) => new URL(request.url).searchParams.get('before_id'))).toEqual(['12', '12', '12'])
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.find('.message-search-more').exists()).toBe(false)
+  expect(wrapper.get('.search-result-text').element.textContent).toBe(message.text)
+})
+
+test('discards an old pagination response when a new search is submitted', async () => {
+  let finishPage!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: message.id }))
+    .mockReturnValueOnce(new Promise<Response>((resolve) => { finishPage = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.message-search-more').trigger('click')
+  await wrapper.get('input').setValue('Другой текст')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls[1][0].signal.aborted).toBe(true)
+  finishPage(Response.json({ messages: [{ ...message, id: 9 }], next_cursor: null }))
+  await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
+  expect(wrapper.find('.message-search-results').exists()).toBe(false)
+})
+
+test('clears loaded search results if access is lost on the next page', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: message.id }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 })))
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.message-search-more').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Переписка недоступна.')
+  expect(wrapper.find('.message-search-results').exists()).toBe(false)
 })

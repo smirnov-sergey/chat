@@ -13,9 +13,17 @@ const emit = defineEmits<{ close: []; 'session-expired': [] }>()
 const searchField = useTemplateRef('searchField')
 const query = ref('')
 const state = ref<SearchState>({ status: 'idle' })
+const loadingMore = ref(false)
+const moreFailed = ref(false)
 let activeRequest: AbortController | undefined
 
 const invalidQuery = 'Введите от 3 до 100 символов для поиска.'
+const messageDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
+
+function highlightParts(text: string, searchQuery: string) {
+  const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return text.split(new RegExp(`(${escapedQuery})`, 'giu'))
+}
 
 async function search(text: string) {
   const normalized = text.trim()
@@ -24,6 +32,8 @@ async function search(text: string) {
   }
 
   activeRequest?.abort()
+  loadingMore.value = false
+  moreFailed.value = false
   const length = Array.from(normalized).length
   if (length < 3 || length > 100 || normalized.includes('\0')) {
     state.value = { status: 'error', message: invalidQuery }
@@ -59,6 +69,47 @@ async function search(text: string) {
   }
 }
 
+async function loadMore() {
+  const current = state.value
+  if (current.status !== 'ready' || current.page.next_cursor === null || loadingMore.value) {
+    return
+  }
+
+  const cursor = current.page.next_cursor
+  const request = new AbortController()
+  activeRequest = request
+  loadingMore.value = true
+  moreFailed.value = false
+  try {
+    const result = await searchConversationMessages(props.conversationId, current.query, request.signal, cursor)
+    if (request.signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      state.value = { status: 'idle' }
+      emit('session-expired')
+    } else if (result === 'not-found') {
+      state.value = { status: 'error', message: 'Переписка недоступна.', query: current.query }
+    } else if (result === 'invalid-query' || (result.next_cursor !== null && result.next_cursor >= cursor)) {
+      moreFailed.value = true
+    } else {
+      state.value = {
+        ...current,
+        page: { messages: [...current.page.messages, ...result.messages], next_cursor: result.next_cursor },
+      }
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      moreFailed.value = true
+    }
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined
+      loadingMore.value = false
+    }
+  }
+}
+
 function retry() {
   if (state.value.status === 'error' && state.value.query !== undefined) {
     void search(state.value.query)
@@ -89,10 +140,30 @@ onUnmounted(() => activeRequest?.abort())
       <button v-if="state.query !== undefined" class="button" type="button" @click="retry">Повторить</button>
     </template>
     <template v-else-if="state.status === 'ready'">
+      <p class="search-result-query">Результаты по запросу «{{ state.query }}»</p>
       <p v-if="state.page.messages.length === 0" role="status">Сообщения не найдены.</p>
       <ul v-else class="message-search-results">
-        <li v-for="message in state.page.messages" :key="message.id">{{ message.text }}</li>
+        <li v-for="message in state.page.messages" :key="message.id">
+          <div class="search-result-meta">
+            <span class="search-result-author">{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
+            <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+          </div>
+          <p class="search-result-text">
+            <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">
+              <mark v-if="index % 2 !== 0">{{ part }}</mark>
+              <span v-else>{{ part }}</span>
+            </template>
+          </p>
+        </li>
       </ul>
+      <p v-if="moreFailed" role="alert">Не удалось загрузить следующие результаты.</p>
+      <button
+        v-if="state.page.next_cursor !== null"
+        class="button message-search-more"
+        type="button"
+        :disabled="loadingMore"
+        @click="loadMore"
+      >{{ loadingMore ? 'Загружаем…' : moreFailed ? 'Повторить' : 'Загрузить ещё' }}</button>
     </template>
   </section>
 </template>
@@ -138,6 +209,36 @@ onUnmounted(() => activeRequest?.abort())
   border: 1px solid var(--color-border);
   border-radius: 0.625rem;
   overflow-wrap: anywhere;
+}
+
+.search-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin-block-end: 0.25rem;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.search-result-author {
+  font-weight: 600;
+  color: var(--color-accent-strong);
+}
+
+.search-result-text {
   white-space: pre-wrap;
+}
+
+.search-result-text mark {
+  background: #f7e6a2;
+  color: inherit;
+}
+
+.search-result-query {
+  overflow-wrap: anywhere;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
 }
 </style>
