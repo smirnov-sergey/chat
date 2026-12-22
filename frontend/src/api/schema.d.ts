@@ -573,6 +573,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/conversations/{id}/messages/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Поиск сообщений в переписке
+         * @description Ищет обычные сообщения выбранной переписки по вхождению части текста
+         *     без учёта регистра. Пробелы по краям запроса удаляются. Символы `%`,
+         *     `_` и обратная косая черта ищутся буквально.
+         *     Возвращает до 50 результатов по убыванию ID. Для следующей страницы
+         *     передаются тот же поисковый запрос и `next_cursor` как `before_id`.
+         *     Курсор задаёт исключительную верхнюю границу ID и не обязан совпадать
+         *     с существующим сообщением. При отсутствии результатов возвращаются
+         *     `messages: []` и `next_cursor: null`.
+         *     Доступ разрешён текущему участнику переписки, определённому по cookie
+         *     chat_session. Поиск не продвигает отметку чтения и не создаёт SSE-сигналы.
+         */
+        get: operations["searchConversationMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/conversations/{id}/messages": {
         parameters: {
             query?: never;
@@ -2886,6 +2915,60 @@ export interface operations {
             };
             401: components["responses"]["ConversationUnauthorized"];
             /** @description Группа или сообщение отсутствуют, запись является системной либо доступ к списку прочитавших запрещён. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["ConversationInternalError"];
+        };
+    };
+    searchConversationMessages: {
+        parameters: {
+            query: {
+                /**
+                 * @description От 3 до 100 кодовых точек Unicode после удаления пробелов по краям. Нулевой символ и повторение параметра запрещены.
+                 * @example привет
+                 */
+                q: string;
+                /**
+                 * @description Исключительная верхняя граница ID. Пустое значение и повторение параметра запрещены.
+                 * @example 150
+                 */
+                before_id?: number;
+            };
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Страница результатов поиска. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessagePageResponse"];
+                };
+            };
+            /** @description Некорректный ID переписки, поисковый запрос или курсор. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["ConversationUnauthorized"];
+            /** @description Переписка отсутствует либо пользователь не является её участником. */
             404: {
                 headers: {
                     [name: string]: unknown;
