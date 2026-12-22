@@ -7,7 +7,10 @@ import type { ConversationMessage, ConversationSummary } from './api/conversatio
 import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
 
 function mountList() {
   return mount(ConversationList, { props: { currentUserId: 1, currentUsername: 'alice' } })
@@ -319,6 +322,68 @@ test('starts a direct dialogue by username and reloads the list', async () => {
     expect.objectContaining({ method: 'GET', url: `${window.location.origin}/api/conversations` }),
   )
   expect(wrapper.get('li').text()).toBe('Алиса')
+})
+
+test('starts a direct dialogue with the user selected from autocomplete', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const conversation = { ...aliceConversation, title: 'Борис' }
+  const { id, type, created_at } = conversation
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([{ id: 2, username: 'boris', name: 'Борис' }]))
+    .mockResolvedValueOnce(Response.json({ id, type, created_at }))
+    .mockResolvedValueOnce(Response.json([conversation]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  wrapper.get('details').element.open = true
+  const form = wrapper.get('form[aria-label="Начать прямой диалог"]')
+  const input = form.get('input[name="recipient_username"]')
+  await input.trigger('focus')
+  await input.setValue('bor')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+
+  const searchRequest = fetchMock.mock.calls[1][0]
+  expect(new URL(searchRequest.url).pathname).toBe('/api/users/search')
+  expect(new URL(searchRequest.url).searchParams.get('q')).toBe('bor')
+  expect(form.get('[role="option"]').text()).toContain('Борис')
+  await form.get('[role="option"]').trigger('click')
+  expect(input.element.value).toBe('boris')
+  expect(form.find('[role="listbox"]').exists()).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+
+  await form.trigger('submit')
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  const request = fetchMock.mock.calls[2][0]
+  expect(new URL(request.url).pathname).toBe('/api/conversations/direct')
+  expect(request.method).toBe('POST')
+  expect(await request.json()).toEqual({ recipient_username: 'boris' })
+  expect(input.element.value).toBe('')
+  expect(form.get('[role="status"]').text()).toBe('Диалог готов.')
+  expect(wrapper.get('.conversation-list').text()).toContain('Борис')
+})
+
+test('reports an expired session from the direct dialogue user search', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  wrapper.get('details').element.open = true
+  const input = wrapper.get('input[name="recipient_username"]')
+  await input.trigger('focus')
+  await input.setValue('bor')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+
+  expect(wrapper.emitted('session-expired')).toEqual([[]])
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })
 
 test.each([

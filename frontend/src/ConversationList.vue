@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 
 import ConversationHistory from './ConversationHistory.vue'
 import GroupSettings from './GroupSettings.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
+import UserAutocomplete from './UserAutocomplete.vue'
 import { parseInviteeUsernames } from './groupInvitees'
 import {
   createDirectConversation,
@@ -390,14 +391,14 @@ defineExpose({ refresh: load, openAfterRefresh })
         <details>
           <summary>Новый диалог</summary>
           <form aria-label="Начать прямой диалог" @submit.prevent="startDialog">
-            <label class="field-label" for="recipient-username">Имя пользователя собеседника</label>
-            <input
+            <UserAutocomplete
               id="recipient-username"
               v-model="recipientUsername"
-              class="field"
+              label="Имя пользователя собеседника"
               name="recipient_username"
               :disabled="pendingAction === 'direct'"
               required
+              @session-expired="emit('session-expired')"
             />
             <button
               class="button button--primary"
