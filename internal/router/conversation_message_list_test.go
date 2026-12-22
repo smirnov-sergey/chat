@@ -25,7 +25,7 @@ func TestConversationMessageListRoute(t *testing.T) {
 		{"invalid ID", "GET", "/conversations/abc/messages", "valid", 400, 0, false},
 		{"invalid cursor", "GET", "/conversations/7/messages?before_id=0", "valid", 400, 0, false},
 		{"wrong method", "DELETE", "/conversations/7/messages", "valid", 405, 0, false},
-		{"wrong path", "GET", "/conversations/7/messages/extra", "valid", 404, 0, false},
+		{"wrong path", "GET", "/conversations/7/messages/extra/unknown", "valid", 404, 0, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0

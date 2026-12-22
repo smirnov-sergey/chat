@@ -20,6 +20,11 @@ type fakeConversationMessageService struct {
 	search                  func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker       func(context.Context, int64, int64, int64) error
 	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
+	delete                  func(context.Context, int64, int64, int64, conversation.MessageDeletionScope) error
+}
+
+func (fake fakeConversationMessageService) Delete(ctx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope) error {
+	return fake.delete(ctx, conversationID, userID, messageID, scope)
 }
 
 func (fake fakeConversationMessageService) ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error) {
@@ -46,7 +51,7 @@ func TestConversationMessageRoute(t *testing.T) {
 		{"cross origin", "POST", "/conversations/7/messages", "valid", true, 403, 0},
 		{"invalid ID", "POST", "/conversations/abc/messages", "valid", false, 400, 0},
 		{"wrong method", "DELETE", "/conversations/7/messages", "valid", false, 405, 0},
-		{"wrong path", "POST", "/conversations/7/messages/extra", "valid", false, 404, 0},
+		{"wrong path", "POST", "/conversations/7/messages/extra/unknown", "valid", false, 404, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0

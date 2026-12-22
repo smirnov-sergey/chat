@@ -26,6 +26,10 @@ type fakeConversationMessageService struct {
 	listAfter func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
 }
 
+func (fakeConversationMessageService) Delete(context.Context, int64, int64, int64, conversation.MessageDeletionScope) error {
+	panic("unexpected Delete call")
+}
+
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }

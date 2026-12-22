@@ -58,6 +58,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, conversation.ErrClientMessageIDConflict)
 	case errors.Is(err, conversation.ErrMessageDeleted):
 		writeError(w, http.StatusGone, conversation.ErrMessageDeleted)
+	case errors.Is(err, conversation.ErrInvalidMessageDeletionScope):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidMessageDeletionScope)
 	case errors.Is(err, conversation.ErrInvalidInvitationResponse):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidInvitationResponse)
 	case errors.Is(err, conversation.ErrInvitationNotFound):

@@ -22,6 +22,7 @@ type ConversationMessageService interface {
 	Search(ctx context.Context, conversationID, currentUserID int64, query string, beforeID *int64) (*conversation.MessagePage, error)
 	ListGroupMessageReaders(ctx context.Context, conversationID, currentUserID, messageID int64) ([]conversation.GroupMember, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error
+	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope) error
 }
 
 type ConversationMessageHandler struct {
@@ -69,6 +70,48 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 	}
 
 	writeJSON(w, http.StatusCreated, dto.ToConversationMessageResponse(message))
+}
+
+func (h *ConversationMessageHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	messageID, ok := parsePositiveID(r.PathValue("message_id"))
+	if !ok {
+		handleError(w, errInvalidMessageID)
+		return
+	}
+
+	params, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(params["scope"]) != 1 {
+		handleError(w, conversation.ErrInvalidMessageDeletionScope)
+		return
+	}
+
+	scope := conversation.MessageDeletionScope(params.Get("scope"))
+	if scope != conversation.MessageDeletionScopeSelf && scope != conversation.MessageDeletionScopeAll {
+		handleError(w, conversation.ErrInvalidMessageDeletionScope)
+		return
+	}
+
+	if err := h.conversationMessageService.Delete(ctx, conversationID, currentUserID, messageID, scope); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *ConversationMessageHandler) AdvanceReadMarker(w http.ResponseWriter, r *http.Request) {
