@@ -192,7 +192,7 @@ test('retains existing results and retries the same cursor after loading another
   expect(wrapper.get('.search-result-text').element.textContent).toBe(message.text)
   await more.trigger('click')
   await flushPromises()
-  expect(wrapper.get('[role="alert"]').exists()).toBe(true)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
   await more.trigger('click')
   await flushPromises()
 
@@ -247,7 +247,11 @@ test('opens the selected message context and returns to the same search results'
     .mockResolvedValueOnce(Response.json({ messages: [older], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ messages: [message, newer], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
-  const wrapper = openSearch()
+  // jsdom invalidates computed styles only for elements attached to the document.
+  const wrapper = mount(ConversationMessageSearch, {
+    attachTo: document.body,
+    props: { conversationId: 8 },
+  })
   await wrapper.get('input').setValue('Привет')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -266,11 +270,12 @@ test('opens the selected message context and returns to the same search results'
   expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=11')
 
   await wrapper.get('.message-context-heading button').trigger('click')
+  await flushPromises()
   expect(wrapper.find('.message-context').exists()).toBe(false)
   expect(wrapper.get('.search-results-view').isVisible()).toBe(true)
   expect(wrapper.get('.message-search').element.scrollTop).toBe(90)
   expect(wrapper.get('input').element.value).toBe('Привет')
-  expect(wrapper.get('.message-search-more').exists()).toBe(true)
+  expect(wrapper.find('.message-search-more').exists()).toBe(true)
   expect(fetchMock).toHaveBeenCalledTimes(3)
 })
 

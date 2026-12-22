@@ -342,7 +342,7 @@ test('starts a direct dialogue with the user selected from autocomplete', async 
   await flushPromises()
   wrapper.get('details').element.open = true
   const form = wrapper.get('form[aria-label="Начать прямой диалог"]')
-  const input = form.get('input[name="recipient_username"]')
+  const input = form.get<HTMLInputElement>('input[name="recipient_username"]')
   await input.trigger('focus')
   await input.setValue('bor')
   await vi.advanceTimersByTimeAsync(300)

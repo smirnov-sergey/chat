@@ -66,7 +66,12 @@ async function openHistory(isVisible = true, conversationType: ConversationSumma
 
 test.each(['direct', 'group', 'personal'] as const)('opens and closes message search in %s history', async (type) => {
   const fetchMock = stubFetch([savedMessage])
-  const wrapper = await openHistory(true, type)
+  // jsdom invalidates computed styles only for elements attached to the document.
+  const wrapper = mount(ConversationHistory, {
+    attachTo: document.body,
+    props: { ...historyProps, conversationType: type, isVisible: true },
+  })
+  await flushPromises()
   await wrapper.get('textarea').setValue('Черновик')
   const toggle = wrapper.get('.conversation-search-toggle')
 
@@ -79,6 +84,7 @@ test.each(['direct', 'group', 'personal'] as const)('opens and closes message se
   expect(fetchMock).toHaveBeenCalledTimes(1)
 
   await wrapper.get('.message-search').trigger('keydown', { key: 'Escape' })
+  await flushPromises()
   expect(toggle.attributes('aria-expanded')).toBe('false')
   expect(wrapper.find('.message-search').exists()).toBe(false)
   expect(wrapper.get('.history-body').isVisible()).toBe(true)
