@@ -108,7 +108,7 @@ func TestConversationsMessagesMigration(t *testing.T) {
 	}{
 		{"missing conversation", nil, userIDs[0], "text", now, "23502", ""},
 		{"missing sender", direct.ID, nil, "text", now, "23502", ""},
-		{"missing text", direct.ID, userIDs[0], nil, now, "23502", ""},
+		{"missing text", direct.ID, userIDs[0], nil, now, "23514", "conversations_messages_deletion_check"},
 		{"missing date", direct.ID, userIDs[0], "text", nil, "23502", ""},
 		{"unknown conversation", int64(-1), userIDs[0], "text", now, "23503", "conversations_messages_conversation_id_fkey"},
 		{"unknown sender", direct.ID, int64(-1), "text", now, "23503", "conversations_messages_sender_user_id_fkey"},
