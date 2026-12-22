@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { components } from './schema'
+import type { components, operations } from './schema'
 
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
@@ -9,6 +9,7 @@ export type GroupInvitationAnswer =
   components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
 export type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 export type MessageHistoryCursor = { before_id: number } | { after_id: number }
+export type MessageDeletionScope = operations['deleteConversationMessage']['parameters']['query']['scope']
 
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 type SendMessageResult =
@@ -520,4 +521,31 @@ export async function sendConversationMessage(
   }
 
   return { status: 'sent', message: data }
+}
+
+export async function deleteConversationMessage(
+  conversationId: number,
+  messageId: number,
+  scope: MessageDeletionScope,
+  signal: AbortSignal,
+): Promise<'deleted' | 'invalid' | 'session-expired' | 'forbidden' | 'not-found'> {
+  const { response } = await apiClient.DELETE('/conversations/{id}/messages/{message_id}', {
+    params: { path: { id: conversationId, message_id: messageId }, query: { scope } },
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'deleted'
+    case 400:
+      return 'invalid'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+    default:
+      throw new Error(`Message deletion request failed with HTTP ${response.status}`)
+  }
 }

@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
+  deleteConversationMessage,
   listGroupMessageReaders,
   loadConversationMessageContext,
   searchConversationMessages,
@@ -9,6 +10,55 @@ import {
 } from './conversations'
 
 afterEach(() => vi.unstubAllGlobals())
+
+test.each(['self', 'all'] as const)('deletes a message with scope %s', async (scope) => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(deleteConversationMessage(7, 50, scope, new AbortController().signal)).resolves.toBe('deleted')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  const request = fetchMock.mock.calls[0][0]
+  const url = new URL(request.url)
+  expect(request.method).toBe('DELETE')
+  expect(url.pathname).toBe('/api/conversations/7/messages/50')
+  expect(url.search).toBe(`?scope=${scope}`)
+  expect(request.body).toBeNull()
+})
+
+test.each([
+  { status: 400, result: 'invalid' },
+  { status: 401, result: 'session-expired' },
+  { status: 403, result: 'forbidden' },
+  { status: 404, result: 'not-found' },
+])('returns $result for message deletion HTTP $status', async ({ status, result }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status })))
+  await expect(deleteConversationMessage(7, 50, 'all', new AbortController().signal)).resolves.toBe(result)
+})
+
+test.each([200, 500])('rejects unexpected message deletion HTTP %i', async (status) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status })))
+  await expect(deleteConversationMessage(7, 50, 'all', new AbortController().signal))
+    .rejects.toThrow(`Message deletion request failed with HTTP ${status}`)
+})
+
+test('forwards cancellation to the message deletion request', async () => {
+  const controller = new AbortController()
+  const fetchMock = vi.fn((request: Request) => new Promise<Response>((_, reject) => {
+    if (request.signal.aborted) {
+      reject(request.signal.reason)
+      return
+    }
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = deleteConversationMessage(7, 50, 'self', controller.signal)
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  controller.abort()
+  await rejection
+  expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(true)
+})
 
 test.each<{ name: string; readers: GroupMember[] }>([
   { name: 'readers', readers: [{ user_id: 8, username: 'anna' }, { user_id: 9, username: 'petr' }] },
