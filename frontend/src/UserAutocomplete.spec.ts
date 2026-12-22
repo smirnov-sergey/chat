@@ -208,3 +208,107 @@ test('emits session-expired and closes the panel on HTTP 401', async () => {
   expect(wrapper.emitted('session-expired')).toHaveLength(1)
   expect(wrapper.find('.user-search-panel').exists()).toBe(false)
 })
+
+const users = [
+  { id: 8, username: 'alex', name: 'Алексей' },
+  { id: 9, username: 'alex_1', name: 'Александр' },
+  { id: 10, username: 'alex_2', name: 'Александра' },
+]
+
+async function openResults() {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(users))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mountAutocomplete()
+  const input = wrapper.get('input')
+  await input.trigger('focus')
+  await input.setValue('alex')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+  return { wrapper, input, fetchMock }
+}
+
+test('selects a clicked user and closes the result list without searching again', async () => {
+  const { wrapper, input, fetchMock } = await openResults()
+  await wrapper.findAll('[role="option"]')[1].trigger('mousedown')
+  await wrapper.findAll('[role="option"]')[1].trigger('click')
+
+  expect(wrapper.emitted('select')).toEqual([[users[1]]])
+  expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['alex_1'])
+  expect(input.element.value).toBe('alex_1')
+  expect(input.attributes('aria-expanded')).toBe('false')
+  expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test('moves the active option with arrow keys and selects it with Enter', async () => {
+  const { wrapper, input, fetchMock } = await openResults()
+  const options = wrapper.findAll('[role="option"]')
+  expect(input.attributes('aria-activedescendant')).toBeUndefined()
+
+  await input.trigger('keydown', { key: 'ArrowDown' })
+  expect(input.attributes('aria-activedescendant')).toBe(options[0].attributes('id'))
+  expect(options[0].attributes('aria-selected')).toBe('true')
+  await input.trigger('keydown', { key: 'ArrowDown' })
+  expect(options[0].attributes('aria-selected')).toBe('false')
+  expect(options[1].attributes('aria-selected')).toBe('true')
+  await input.trigger('keydown', { key: 'ArrowDown' })
+  await input.trigger('keydown', { key: 'ArrowDown' })
+  expect(options[2].attributes('aria-selected')).toBe('true')
+  await input.trigger('keydown', { key: 'ArrowUp' })
+  expect(input.attributes('aria-activedescendant')).toBe(options[1].attributes('id'))
+  expect(options[1].attributes('aria-selected')).toBe('true')
+
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  input.element.dispatchEvent(enter)
+  await flushPromises()
+  expect(enter.defaultPrevented).toBe(true)
+  expect(wrapper.emitted('select')).toEqual([[users[1]]])
+  expect(input.element.value).toBe('alex_1')
+  expect(input.attributes('aria-activedescendant')).toBeUndefined()
+  expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+test('allows Enter to submit the parent form when no option is active', async () => {
+  const { wrapper, input } = await openResults()
+  const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  input.element.dispatchEvent(enter)
+  expect(enter.defaultPrevented).toBe(false)
+  expect(wrapper.emitted('select')).toBeUndefined()
+})
+
+test('Escape closes the list and typing again starts a new search', async () => {
+  const { wrapper, input, fetchMock } = await openResults()
+  await input.trigger('keydown', { key: 'ArrowUp' })
+  expect(wrapper.findAll('[role="option"]')[2].attributes('aria-selected')).toBe('true')
+  await input.trigger('keydown', { key: 'Escape' })
+  expect(input.element.value).toBe('alex')
+  expect(input.attributes('aria-activedescendant')).toBeUndefined()
+  expect(input.attributes('aria-expanded')).toBe('false')
+
+  fetchMock.mockResolvedValueOnce(Response.json([{ id: 20, username: 'anna', name: 'Анна' }]))
+  await input.setValue('anna')
+  await vi.advanceTimersByTimeAsync(300)
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[role="option"]').text()).toContain('anna')
+  expect(wrapper.get('[role="option"]').attributes('aria-selected')).toBe('false')
+})
+
+test('Escape cancels a search during the debounce delay', async () => {
+  const fetchMock = vi.fn()
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mountAutocomplete()
+  const input = wrapper.get('input')
+  await input.trigger('focus')
+  await input.setValue('alex')
+  await vi.advanceTimersByTimeAsync(100)
+  await input.trigger('keydown', { key: 'Escape' })
+  await vi.advanceTimersByTimeAsync(300)
+
+  expect(fetchMock).not.toHaveBeenCalled()
+  expect(wrapper.find('.user-search-panel').exists()).toBe(false)
+})

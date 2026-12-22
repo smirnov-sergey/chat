@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
 import { searchUsers, type UserSearchResult } from './api/users'
 
 type SearchState =
@@ -15,14 +15,18 @@ const props = defineProps<{
   required?: boolean
 }>()
 const model = defineModel<string>({ required: true })
-const emit = defineEmits<{ 'session-expired': [] }>()
-const focused = ref(false)
+const emit = defineEmits<{ 'session-expired': []; select: [user: UserSearchResult] }>()
+const searchActive = ref(false)
 const state = ref<SearchState>({ status: 'idle' })
+const activeIndex = ref(-1)
+const resultsList = useTemplateRef<HTMLUListElement>('resultsList')
+const activeUser = computed(() => state.value.status === 'ready' ? state.value.users[activeIndex.value] : undefined)
 const searchDelayMs = 300
 
-watch([() => model.value.trim().toLowerCase(), focused, () => props.disabled], ([query, isFocused, disabled], _, onCleanup) => {
+watch([() => model.value.trim().toLowerCase(), searchActive, () => props.disabled], ([query, isActive, disabled], _, onCleanup) => {
   state.value = { status: 'idle' }
-  if (!isFocused || disabled || !/^[a-z0-9_]{3,32}$/.test(query)) {
+  activeIndex.value = -1
+  if (!isActive || disabled || !/^[a-z0-9_]{3,32}$/.test(query)) {
     return
   }
 
@@ -55,6 +59,48 @@ async function search(query: string, signal: AbortSignal) {
     }
   }
 }
+
+function closeSearch() {
+  searchActive.value = false
+  state.value = { status: 'idle' }
+  activeIndex.value = -1
+}
+
+function selectUser(user: UserSearchResult) {
+  closeSearch()
+  model.value = user.username
+  emit('select', user)
+}
+
+function handleKeydown(event: KeyboardEvent) {
+  if (event.isComposing) {
+    return
+  }
+  if (event.key === 'Escape' && searchActive.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    closeSearch()
+    return
+  }
+  if (state.value.status !== 'ready' || state.value.users.length === 0) {
+    return
+  }
+
+  const lastIndex = state.value.users.length - 1
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (event.key === 'ArrowDown') {
+      activeIndex.value = Math.min(activeIndex.value + 1, lastIndex)
+    } else {
+      activeIndex.value = activeIndex.value < 0 ? lastIndex : Math.max(activeIndex.value - 1, 0)
+    }
+    void nextTick(() => resultsList.value?.children[activeIndex.value]?.scrollIntoView?.({ block: 'nearest' }))
+  } else if (event.key === 'Enter' && activeUser.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    selectUser(activeUser.value)
+  }
+}
 </script>
 
 <template>
@@ -74,16 +120,28 @@ async function search(query: string, signal: AbortSignal) {
       aria-autocomplete="list"
       :aria-expanded="state.status === 'ready' && state.users.length > 0"
       :aria-controls="state.status === 'ready' && state.users.length > 0 ? `${id}-results` : undefined"
-      @focus="focused = true"
-      @blur="focused = false"
+      :aria-activedescendant="activeUser ? `${id}-result-${activeUser.id}` : undefined"
+      @focus="searchActive = true"
+      @input="searchActive = true"
+      @blur="closeSearch"
+      @keydown="handleKeydown"
     />
     <div v-if="state.status !== 'idle'" class="user-search-panel">
       <p v-if="state.status === 'loading'" role="status">Ищем пользователей…</p>
       <p v-else-if="state.status === 'error'" role="alert">{{ state.message }}</p>
       <template v-else-if="state.status === 'ready'">
         <p v-if="state.users.length === 0" role="status">Пользователи не найдены.</p>
-        <ul v-else :id="`${id}-results`" class="user-search-results" role="listbox" :aria-label="label">
-          <li v-for="user in state.users" :key="user.id" class="user-search-result" role="option" aria-selected="false">
+        <ul v-else :id="`${id}-results`" ref="resultsList" class="user-search-results" role="listbox" :aria-label="label">
+          <li
+            v-for="(user, index) in state.users"
+            :id="`${id}-result-${user.id}`"
+            :key="user.id"
+            class="user-search-result"
+            role="option"
+            :aria-selected="activeIndex === index"
+            @mousedown.prevent
+            @click="selectUser(user)"
+          >
             <span class="user-search-name">{{ user.name }}</span>
             <span class="user-search-username">{{ user.username }}</span>
           </li>
@@ -131,6 +189,12 @@ async function search(query: string, signal: AbortSignal) {
   gap: 0.125rem;
   padding: 0.5rem 0.75rem;
   overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.user-search-result:hover,
+.user-search-result[aria-selected='true'] {
+  background: #edf2ef;
 }
 
 .user-search-result + .user-search-result {
