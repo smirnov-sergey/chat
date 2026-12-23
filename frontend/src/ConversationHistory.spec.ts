@@ -425,7 +425,7 @@ test.each(['direct', 'group', 'personal'] as const)('updates the existing messag
   expect(wrapper.findAll('.message')).toHaveLength(1)
   expect(wrapper.get('[data-message-id="12"] .message-text').text()).toBe(editedMessage.text.trim())
   expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
-  expect(wrapper.get('time').attributes('datetime')).toBe(savedMessage.created_at)
+  expect(wrapper.get('[data-message-id="12"] .message-timestamp time').attributes('datetime')).toBe(savedMessage.created_at)
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
 })
 
@@ -535,7 +535,7 @@ test.each(['direct', 'group'] as const)('updates an incoming message on an editi
   expect(wrapper.findAll('.message')).toHaveLength(1)
   expect(wrapper.get('.message-text').text()).toBe(edited.text.trim())
   expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
-  expect(wrapper.get('time').attributes('datetime')).toBe(incoming.created_at)
+  expect(wrapper.get(`[data-message-id="${incoming.id}"] .message-timestamp time`).attributes('datetime')).toBe(incoming.created_at)
   expect(wrapper.find('.load-older-messages').exists()).toBe(true)
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
 })

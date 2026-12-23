@@ -316,8 +316,8 @@ func testAppConversationMessageEditing(t *testing.T, ctx context.Context, db *sq
 
 	// При конкурентном редактировании и удалении результатом остаётся удалённое сообщение.
 	racing := sendAppConversationMessage(t, ctx, client, baseURL+conversationPath(directID), ownerCookie, "Конкурентное изменение")
-	racingPath := messagePath(directID, tracing.ID)
-	editReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, baseURL+tracingPath, strings.NewReader(`{"text":"Исправление"}`))
+	racingPath := messagePath(directID, racing.ID)
+	editReq, err := http.NewRequestWithContext(ctx, http.MethodPatch, baseURL+racingPath, strings.NewReader(`{"text":"Исправление"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func testAppConversationMessageEditing(t *testing.T, ctx context.Context, db *sq
 		body, err := io.ReadAll(response.Body)
 		done <- editResult{status: response.StatusCode, body: body, err: err}
 	}()
-	request(http.MethodDelete, tracingPath+"?scope=all", "", ownerCookie, 204)
+	request(http.MethodDelete, racingPath+"?scope=all", "", ownerCookie, 204)
 	select {
 	case got := <-done:
 		if got.err != nil || (got.status != http.StatusOK && got.status != http.StatusNotFound) {
@@ -349,7 +349,7 @@ func testAppConversationMessageEditing(t *testing.T, ctx context.Context, db *sq
 		t.Fatal(ctx.Err())
 	}
 	for _, cookie := range []*http.Cookie{ownerCookie, memberCookie} {
-		page := readPage(conversationPath(directID)+"/messages?after_id="+strconv.FormatInt(tracing.ID-1, 10), cookie)
+		page := readPage(conversationPath(directID)+"/messages?after_id="+strconv.FormatInt(racing.ID-1, 10), cookie)
 		if len(page.Messages) != 0 {
 			t.Fatalf("concurrently deleted message must be absent: %+v", page)
 		}
