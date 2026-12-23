@@ -226,7 +226,7 @@ func TestConversationMessageStoreRetryAfterEditing(t *testing.T) {
 		}
 	}
 	assertHash(nil)
-	if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, originalText, now); err != nil {
+	if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, originalText, now, "anna"); err != nil {
 		t.Fatal(err)
 	}
 	assertHash(nil)
@@ -234,7 +234,7 @@ func TestConversationMessageStoreRetryAfterEditing(t *testing.T) {
 	hash := sha256.Sum256([]byte(originalText))
 	for i, text := range []string{firstEdit, secondEdit} {
 		editedAt := now.Add(time.Duration(i+1) * time.Minute).Truncate(time.Microsecond)
-		if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, editedAt); err != nil {
+		if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, editedAt, "anna"); err != nil {
 			t.Fatal(err)
 		}
 		assertHash(hash[:])

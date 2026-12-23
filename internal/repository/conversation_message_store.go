@@ -98,7 +98,7 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 
 // Edit изменяет текст собственного сообщения в транзакции.
 // Возвращает текущих участников после commit, если текст изменился.
-func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return nil, nil, fmt.Errorf("begin message editing transaction: %w", err)
@@ -117,6 +117,21 @@ func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID,
 
 	var userIDs []int64
 	if changed {
+		queue := NewTaskQueueRepository(tx)
+		// Сначала удаляем устаревшие задачи, в том числе уже взятые в обработку.
+		// После ожидания блокировок удаляем созданные ими уведомления.
+		if err := queue.deleteUserMentionTasks(ctx, messageID, mentionedUsernames); err != nil {
+			return nil, nil, err
+		}
+
+		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID, mentionedUsernames); err != nil {
+			return nil, nil, err
+		}
+
+		if err := queue.EnqueueUserMentions(ctx, conversationID, messageID, mentionedUsernames); err != nil {
+			return nil, nil, err
+		}
+
 		userIDs, err = conversations.listMemberIDs(ctx, conversationID)
 		if err != nil {
 			return nil, nil, err
@@ -170,11 +185,11 @@ func (store *ConversationMessageStore) Delete(ctx context.Context, conversationI
 	if scope == conversation.MessageDeletionScopeAll {
 		// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
 		// Следующий запрос увидит и уведомления, созданные этой обработкой.
-		if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID); err != nil {
+		if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID, nil); err != nil {
 			return nil, err
 		}
 
-		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID); err != nil {
+		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID, nil); err != nil {
 			return nil, err
 		}
 

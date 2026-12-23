@@ -213,3 +213,224 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 		t.Fatalf("remaining tasks and notifications = (%d, %d, %v), want empty", tasks, notifications, err)
 	}
 }
+
+func TestConversationMessageStoreEditMentions(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
+	store := repository.NewConversationMessageStore(db)
+	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	queue := repository.NewTaskQueueRepository(tx)
+	task, err := queue.LockNextUserMention(ctx, now.Add(time.Hour))
+	if err != nil || task == nil || task.RecipientUserID != ids[1] || task.ConversationMessageID != message.ID {
+		t.Fatalf("lock mention = (%+v, %v), want Anna's task", task, err)
+	}
+	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	var notificationID int64
+	if err := db.QueryRowContext(ctx, `SELECT id FROM notifications WHERE conversation_message_id = $1 AND recipient_user_id = $2`, message.ID, ids[1]).Scan(&notificationID); err != nil {
+		t.Fatal(err)
+	}
+	readAt := now.Add(time.Minute)
+	if err := repository.NewNotificationRepository(db).MarkRead(ctx, ids[1], notificationID, readAt); err != nil {
+		t.Fatal(err)
+	}
+
+	edit := func(text string, usernames ...string) {
+		t.Helper()
+		if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, now.Add(time.Hour), usernames...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCounts := func(wantTasks, wantNotifications int) {
+		t.Helper()
+		var tasks, notifications int
+		if err := db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1),
+			(SELECT count(*) FROM notifications WHERE conversation_message_id = $1)`, message.ID).
+			Scan(&tasks, &notifications); err != nil || tasks != wantTasks || notifications != wantNotifications {
+			t.Fatalf("message mentions = (%d tasks, %d notifications, %v), want (%d, %d)", tasks, notifications, err, wantTasks, wantNotifications)
+		}
+	}
+	assertNotification := func() {
+		t.Helper()
+		var id int64
+		var storedReadAt, createdAt time.Time
+		if err := db.QueryRowContext(ctx, `SELECT id, read_at, created_at FROM notifications
+			WHERE conversation_message_id = $1 AND recipient_user_id = $2`, message.ID, ids[1]).Scan(&id, &storedReadAt, &createdAt); err != nil ||
+			id != notificationID || !storedReadAt.Equal(readAt) || !createdAt.Equal(message.CreatedAt) {
+			t.Fatalf("retained notification must preserve ID, read state and date: %v", err)
+		}
+	}
+	edit("@anna @oleg @ivan @unknown", "anna", "oleg", "ivan", "unknown")
+	assertCounts(1, 1)
+	assertNotification()
+	var taskID int64
+	if err := db.QueryRowContext(ctx, `SELECT task_id FROM task_queue_user_mentions
+		WHERE conversation_message_id = $1 AND recipient_user_id = $2`, message.ID, ids[2]).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	retryAt := now.Add(2 * time.Hour)
+	if _, err := db.ExecContext(ctx, `UPDATE task_queue SET attempts = 2, available_at = $1, last_error = 'temporary failure' WHERE id = $2`, retryAt, taskID); err != nil {
+		t.Fatal(err)
+	}
+	assertPendingTask := func() {
+		t.Helper()
+		var id int64
+		var attempts int
+		var availableAt time.Time
+		var lastError string
+		if err := db.QueryRowContext(ctx, `SELECT q.id, q.attempts, q.available_at, q.last_error
+			FROM task_queue q JOIN task_queue_user_mentions m ON m.task_id = q.id
+			WHERE m.conversation_message_id = $1 AND m.recipient_user_id = $2`, message.ID, ids[2]).Scan(&id, &attempts, &availableAt, &lastError); err != nil ||
+			id != taskID || attempts != 2 || !availableAt.Equal(retryAt) || lastError != "temporary failure" {
+			t.Fatalf("retained task must preserve ID and retry state: %v", err)
+		}
+	}
+	edit("@anna @oleg, привет!", "anna", "oleg")
+	assertCounts(1, 1)
+	assertNotification()
+	assertPendingTask()
+	edit("@oleg", "oleg")
+	assertCounts(1, 0)
+	assertPendingTask()
+	if _, err := db.ExecContext(ctx, `DELETE FROM conversations_members WHERE conversation_id = $1 AND user_id = $2`, group.ID, ids[2]); err != nil {
+		t.Fatal(err)
+	}
+	edit("@oleg, сообщение изменено", "oleg")
+	assertCounts(1, 0)
+	assertPendingTask()
+	edit("Без упоминаний")
+	assertCounts(0, 0)
+	edit("@oleg @anna", "oleg", "anna")
+	assertCounts(1, 0)
+	var newRecipientID int64
+	if err := db.QueryRowContext(ctx, `SELECT recipient_user_id FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).Scan(&newRecipientID); err != nil || newRecipientID != ids[1] {
+		t.Fatalf("new mention recipient = (%d, %v), want current member Anna", newRecipientID, err)
+	}
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[1], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := repository.NewConversationPersonalStore(db).Create(ctx, ids[0], now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conversationID := range []int64{direct.ID, personal.ID} {
+		other, _, err := store.Create(ctx, conversationID, ids[0], "Привет", newTestClientMessageID(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := store.Edit(ctx, conversationID, ids[0], other.ID, "@anna", now.Add(time.Hour), "anna"); err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1`, other.ID).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("non-group edit created mention tasks = (%d, %v), want zero", count, err)
+		}
+	}
+}
+
+func TestConversationMessageStoreEditMentionsRollsBackOnFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
+	store := repository.NewConversationMessageStore(db)
+	clientID := newTestClientMessageID(t)
+	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", clientID, "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taskID int64
+	if err := db.QueryRowContext(ctx, `SELECT task_id FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).Scan(&taskID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE task_queue_user_mentions ADD CONSTRAINT reject_new_mention CHECK (recipient_user_id < 0) NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	edited, userIDs, err := store.Edit(ctx, group.ID, ids[0], message.ID, "@oleg", now.Add(time.Minute), "oleg")
+	var pgErr *pgconn.PgError
+	if edited != nil || userIDs != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_new_mention" {
+		t.Fatalf("edit = (%+v, %v, %v), want mention constraint violation", edited, userIDs, err)
+	}
+	stored, err := repository.NewConversationMessageRepository(db).FindByClientMessageID(ctx, group.ID, ids[0], clientID)
+	if err != nil || stored == nil || stored.Text != message.Text || stored.EditedAt != nil || stored.OriginalTextHash != nil {
+		t.Fatalf("message after rollback = (%+v, %v), want original", stored, err)
+	}
+	var storedTaskID, recipientID int64
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT task_id, recipient_user_id, (SELECT count(*) FROM task_queue)
+		FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).Scan(&storedTaskID, &recipientID, &count); err != nil ||
+		storedTaskID != taskID || recipientID != ids[1] || count != 1 {
+		t.Fatalf("queue after rollback = (%d, %d, %d, %v), want original task", storedTaskID, recipientID, count, err)
+	}
+}
+
+func TestConversationMessageStoreEditMentionsDuringProcessing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:2], now)
+	store := repository.NewConversationMessageStore(db)
+	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	queue := repository.NewTaskQueueRepository(tx)
+	task, err := queue.LockNextUserMention(ctx, now.Add(time.Hour))
+	if err != nil || task == nil || task.ConversationMessageID != message.ID {
+		t.Fatalf("lock mention = (%+v, %v)", task, err)
+	}
+	var pid int
+	if err := tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, "Без упоминания", now.Add(time.Minute))
+		done <- err
+	}()
+	waitForConversationLock(t, ctx, db, pid)
+	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	var tasks, notifications int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM task_queue),
+		(SELECT count(*) FROM notifications WHERE conversation_message_id = $1)`, message.ID).
+		Scan(&tasks, &notifications); err != nil || tasks != 0 || notifications != 0 {
+		t.Fatalf("removed mention = (%d tasks, %d notifications, %v), want empty", tasks, notifications, err)
+	}
+}

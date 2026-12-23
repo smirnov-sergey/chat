@@ -31,11 +31,16 @@ func NewNotificationRepository(db notificationQueryer) *NotificationRepository {
 	return &NotificationRepository{db: db}
 }
 
-func (repo *NotificationRepository) deleteUserMentionNotifications(ctx context.Context, messageID int64) error {
+func (repo *NotificationRepository) deleteUserMentionNotifications(ctx context.Context, messageID int64, retainedUsernames []string) error {
 	if _, err := repo.db.ExecContext(ctx, `
 		DELETE FROM notifications
 		WHERE conversation_message_id = $1
-		  AND kind = $2`, messageID, notification.KindUserMention); err != nil {
+		  AND kind = $2
+		  AND NOT EXISTS (
+		      SELECT 1 FROM users recipient
+		      WHERE recipient.id = notifications.recipient_user_id
+		        AND recipient.username = ANY($3::text[])
+		  )`, messageID, notification.KindUserMention, retainedUsernames); err != nil {
 		return fmt.Errorf("delete message mention notifications: %w", err)
 	}
 
