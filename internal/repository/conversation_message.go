@@ -14,7 +14,7 @@ import (
 const conversationMessagePageSize = 50
 
 const conversationMessagesQuery = `
-	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at
+	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at, m.edited_at
 	FROM conversations_messages AS m
 		JOIN users AS u ON u.id = m.sender_user_id
 	WHERE m.conversation_id = $1`
@@ -52,7 +52,7 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 		           WHERE d.conversation_message_id = m.id
 		             AND d.user_id = $2
 		       ) THEN NULL ELSE m.text END,
-		       m.created_at
+		       m.created_at, m.edited_at
 		FROM conversations_messages m
 			JOIN users u ON u.id = m.sender_user_id
 		WHERE m.conversation_id = $1
@@ -60,7 +60,7 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 		  AND m.client_message_id = $3`,
 		conversationID, senderUserID, clientMessageID).Scan(
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt,
+		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt, &message.EditedAt,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,7 +178,7 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 		var message conversation.Message
 		if err := rows.Scan(
 			&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-			&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt,
+			&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
 		}
@@ -226,6 +226,7 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 	message.ClientMessageID = clientMessageID
 	message.Kind = kind
 	message.CreatedAt = createdAt
+	message.EditedAt = nil
 
 	return nil
 }

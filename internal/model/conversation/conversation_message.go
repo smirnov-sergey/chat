@@ -28,6 +28,7 @@ type Message struct {
 	Kind            MessageKind
 	Text            string
 	CreatedAt       time.Time
+	EditedAt        *time.Time
 }
 
 type MessagePage struct {

@@ -216,6 +216,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.kind,
 			   last_message.text,
 			   last_message.created_at,
+			   last_message.edited_at,
 			   first_unread.id,
 			   peer.last_read_message_id,
 			   group_read.max_read_message_id
@@ -236,7 +237,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				  AND other_member.user_id <> m.user_id
 			) group_read ON true
 			LEFT JOIN LATERAL (
-				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at
+				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at, cm.edited_at
 				FROM conversations_messages cm
 				WHERE cm.conversation_id = c.id
 				  AND cm.deleted_at IS NULL
@@ -281,10 +282,11 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		var clientMessageID *string
 		var messageKind, messageText sql.NullString
 		var messageCreatedAt sql.NullTime
+		var messageEditedAt *time.Time
 
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
-			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt,
+			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt, &messageEditedAt,
 			&c.FirstUnreadMessageID, &c.PeerLastReadMessageID, &c.GroupMaxReadMessageID,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
@@ -300,6 +302,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				Kind:            conversation.MessageKind(messageKind.String),
 				Text:            messageText.String,
 				CreatedAt:       messageCreatedAt.Time,
+				EditedAt:        messageEditedAt,
 			}
 		}
 		conversations = append(conversations, c)
