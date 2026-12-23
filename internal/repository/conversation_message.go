@@ -231,6 +231,51 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 	return nil
 }
 
+// edit вызывается внутри транзакции с заблокированной строкой переписки.
+// Возвращает текущее сообщение и признак изменения текста.
+func (repo *ConversationMessageRepository) edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time) (*conversation.Message, bool, error) {
+	var message conversation.Message
+	query := visibleConversationMessagesQuery + `
+		AND m.id = $3
+		AND m.sender_user_id = $2
+		AND m.kind = $4
+		AND EXISTS (
+			SELECT 1 FROM conversations_members member
+			WHERE member.conversation_id = m.conversation_id
+			  AND member.user_id = $2
+		)`
+
+	err := repo.db.QueryRowContext(ctx, query, conversationID, currentUserID, messageID, conversation.MessageKindSent).Scan(
+		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
+		&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt,
+	)
+
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, conversation.ErrNotFound
+	}
+
+	if err != nil {
+		return nil, false, fmt.Errorf("get conversation message for editing: %w", err)
+	}
+
+	if message.Text == text {
+		return &message, false, nil
+	}
+
+	if err := repo.db.QueryRowContext(ctx, `
+		UPDATE conversations_messages
+		SET text = $1,
+		    edited_at = $2
+		WHERE id = $3
+		RETURNING edited_at`, text, editedAt, message.ID).Scan(&message.EditedAt); err != nil {
+		return nil, false, fmt.Errorf("edit conversation message: %w", err)
+	}
+
+	message.Text = text
+
+	return &message, true, nil
+}
+
 // deleteForSelf возвращает true, если добавлена запись персонального удаления.
 func (repo *ConversationMessageRepository) deleteForSelf(ctx context.Context, conversationID, currentUserID, messageID int64, deletedAt time.Time) (bool, error) {
 	var deletedMessageID int64

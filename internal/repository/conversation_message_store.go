@@ -88,6 +88,40 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	return message, userIDs, nil
 }
 
+// Edit изменяет текст собственного сообщения в транзакции.
+// Возвращает текущих участников после commit, если текст изменился.
+func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time) (*conversation.Message, []int64, error) {
+	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+	if err != nil {
+		return nil, nil, fmt.Errorf("begin message editing transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	conversations := NewConversationRepository(tx)
+	if err := conversations.lockByID(ctx, conversationID); err != nil {
+		return nil, nil, err
+	}
+
+	message, changed, err := NewConversationMessageRepository(tx).edit(ctx, conversationID, currentUserID, messageID, text, editedAt)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var userIDs []int64
+	if changed {
+		userIDs, err = conversations.listMemberIDs(ctx, conversationID)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, fmt.Errorf("commit message editing: %w", err)
+	}
+
+	return message, userIDs, nil
+}
+
 // Delete проверяет право на удаление и выполняет его в одной транзакции.
 // Возвращает ID пользователей для обновления истории и списка после commit.
 // При повторном удалении возвращает nil без ошибки.
