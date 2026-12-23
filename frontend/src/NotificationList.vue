@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { listNotifications, markNotificationRead, type Notification, type NotificationPage } from './api/notifications'
 
+const props = defineProps<{ revision?: number }>()
 const emit = defineEmits<{ 'session-expired': [] }>()
 const page = ref<NotificationPage | null>(null)
 const isLoading = ref(false)
 const loadFailed = ref(false)
 const readMarks = reactive(new Map<number, 'saving' | 'saved' | 'error'>())
 const controller = new AbortController()
+let loadedPages = 0
+let refreshRequested = false
+let retryRefresh = false
 
 const notificationText: Record<Notification['kind'], string> = {
   group_invitation: 'Приглашение в группу',
@@ -50,36 +54,56 @@ async function markRead(notification: Notification) {
 }
 
 async function load() {
-  const current = page.value
-  if (isLoading.value || current?.next_cursor === null) {
+  const refreshing = refreshRequested || retryRefresh
+  if (isLoading.value || (!refreshing && page.value?.next_cursor === null)) {
     return
   }
 
+  refreshRequested = false
   isLoading.value = true
   loadFailed.value = false
   try {
-    const result = await listNotifications(controller.signal, current?.next_cursor)
-    if (controller.signal.aborted) {
-      return
-    }
-    if (result === null) {
-      emit('session-expired')
-      return
-    }
+    let current: NotificationPage | null = refreshing ? null : page.value
+    let fetchedPages = 0
+    const pagesToLoad = refreshing ? Math.max(loadedPages, 1) : 1
+    do {
+      const result = await listNotifications(controller.signal, current?.next_cursor ?? undefined)
+      if (controller.signal.aborted) {
+        return
+      }
+      if (result === null) {
+        refreshRequested = false
+        emit('session-expired')
+        return
+      }
 
-    page.value = {
-      notifications: [...(current?.notifications ?? []), ...result.notifications],
-      next_cursor: result.next_cursor,
-    }
+      current = {
+        notifications: [...(current?.notifications ?? []), ...result.notifications],
+        next_cursor: result.next_cursor,
+      }
+      fetchedPages++
+    } while (fetchedPages < pagesToLoad && current.next_cursor !== null)
+
+    page.value = current
+    loadedPages = refreshing ? fetchedPages : loadedPages + fetchedPages
+    retryRefresh = false
   } catch {
     if (!controller.signal.aborted) {
+      retryRefresh = refreshing
       loadFailed.value = true
     }
   } finally {
     isLoading.value = false
+    if (refreshRequested && !controller.signal.aborted) {
+      void load()
+    }
   }
 }
 
+watch(() => props.revision, () => {
+  refreshRequested = true
+  void load()
+})
 onMounted(load)
 onUnmounted(() => controller.abort())
 </script>

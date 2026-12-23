@@ -18,6 +18,7 @@ const conversationList = useTemplateRef('conversationList')
 const inviteToken = ref(readInviteToken())
 const invitationsVersion = ref(0)
 const showNotifications = ref(false)
+const notificationsRevision = ref(0)
 const showProfile = ref(false)
 const isLoggingOut = ref(false)
 const logoutFailed = ref(false)
@@ -175,11 +176,16 @@ async function signOut() {
           </dl>
         </div>
       </section>
-      <NotificationList v-if="showNotifications" @session-expired="showLoginForm" />
+      <NotificationList
+        v-if="showNotifications"
+        :revision="notificationsRevision"
+        @session-expired="showLoginForm"
+      />
       <ConversationList
         ref="conversationList"
         :current-user-id="session.user.id"
         :current-username="session.user.username"
+        @list-invalidated="notificationsRevision++"
         @session-expired="showLoginForm"
       >
         <GroupInvitations

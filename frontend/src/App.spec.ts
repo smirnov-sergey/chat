@@ -7,6 +7,7 @@ import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
 import JoinGroupInvitation from './JoinGroupInvitation.vue'
 import { currentUser } from './test/currentUser'
+import { stubEventSource } from './test/stubEventSource'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -44,7 +45,7 @@ function stubFetch({
       return photo
     }
     if (path === '/api/conversations') {
-      return invitationAccepted ? conversationsAfterAcceptance : conversations
+      return (invitationAccepted ? conversationsAfterAcceptance : conversations).clone()
     }
     if (path === '/api/conversations/8/messages' || path === '/api/conversations/3/messages') {
       return Response.json({ messages: [], next_cursor: null })
@@ -226,6 +227,50 @@ test('loads notifications only after opening the list and returns to login on HT
   expect(fetchMock).toHaveBeenCalledWith(request)
   expect(wrapper.getComponent(AuthForm).get('button[type="submit"]').text()).toBe('Войти')
   expect(wrapper.find('#notification-list').exists()).toBe(false)
+})
+
+test('refreshes open notifications on conversation changes and stream reconnection', async () => {
+  const streams = stubEventSource()
+  const fetchMock = stubFetch({ profile: Response.json(currentUser) })
+  const fallback = fetchMock.getMockImplementation()!
+  let notifications = [{
+    id: 1,
+    conversation_id: 3,
+    conversation_message_id: 2,
+    kind: 'user_mention',
+    read_at: null,
+    created_at: '2026-12-15T10:00:00Z',
+  }]
+  fetchMock.mockImplementation(async (request) => new URL(request.url).pathname === '/api/notifications'
+    ? Response.json({ notifications, next_cursor: null })
+    : fallback(request))
+  const wrapper = mount(App)
+  await flushPromises()
+  const stream = streams[0]
+  const notificationRequests = () => fetchMock.mock.calls.filter(([request]) => new URL(request.url).pathname === '/api/notifications')
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(notificationRequests()).toHaveLength(0)
+
+  const toggle = wrapper.get('button[aria-expanded="false"]')
+  await toggle.trigger('click')
+  await flushPromises()
+  expect(wrapper.get('#notification-list').text()).toContain('Вас упомянули в сообщении')
+
+  notifications = []
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('#notification-list').text()).toContain('У вас пока нет уведомлений.')
+  expect(notificationRequests()).toHaveLength(2)
+
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(notificationRequests()).toHaveLength(3)
+
+  await toggle.trigger('click')
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(notificationRequests()).toHaveLength(3)
 })
 
 test('returns to login if the session expires while loading conversations', async () => {

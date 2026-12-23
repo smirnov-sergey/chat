@@ -20,7 +20,7 @@ type ListState =
   | { status: 'ready'; conversations: ConversationSummary[] }
 
 const props = defineProps<{ currentUserId: number; currentUsername: string }>()
-const emit = defineEmits<{ 'session-expired': [] }>()
+const emit = defineEmits<{ 'session-expired': []; 'list-invalidated': [] }>()
 const state = ref<ListState>({ status: 'loading' })
 const controller = new AbortController()
 let activeListRequest: AbortController | undefined
@@ -182,6 +182,7 @@ function requestListRefresh() {
     return
   }
 
+  emit('list-invalidated')
   if (activeListRequest) {
     refreshRequested = true
   } else {

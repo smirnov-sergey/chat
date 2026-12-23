@@ -87,6 +87,73 @@ test('shows the empty list', async () => {
   expect(wrapper.get('[role="status"]').text()).toBe('У вас пока нет уведомлений.')
 })
 
+test('refreshes loaded notification pages and removes deleted mentions', async () => {
+  const olderInvitation = { ...invitation, id: 5 }
+  const fetchMock = stubFetch(
+    Response.json({ notifications: [invitation, transfer], next_cursor: cursor }),
+    Response.json({ notifications: [mention, olderInvitation], next_cursor: null }),
+    Response.json({ notifications: [invitation, transfer], next_cursor: cursor }),
+    Response.json({ notifications: [olderInvitation], next_cursor: null }),
+  )
+  const wrapper = mount(NotificationList, { props: { revision: 0 } })
+  await flushPromises()
+  await wrapper.get('#notification-list > button').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Вас упомянули в сообщении')
+
+  await wrapper.setProps({ revision: 1 })
+  await flushPromises()
+
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('')
+  expect(new URL(fetchMock.mock.calls[3][0].url).searchParams.get('before_id')).toBe(String(cursor.id))
+  expect(wrapper.findAll('li')).toHaveLength(3)
+  expect(wrapper.text()).not.toContain('Вас упомянули в сообщении')
+  expect(wrapper.text()).toContain('Приглашение в группу')
+  expect(wrapper.text()).toContain('Вам передали владение группой')
+  expect(wrapper.find('#notification-list > button').exists()).toBe(false)
+})
+
+test('refreshes again after a notification update arrives during loading', async () => {
+  let finishLoad: ((response: Response) => void) | undefined
+  const pendingLoad = new Promise<Response>((resolve) => { finishLoad = resolve })
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockReturnValueOnce(pendingLoad)
+    .mockResolvedValueOnce(Response.json({ notifications: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(NotificationList, { props: { revision: 0 } })
+
+  await wrapper.setProps({ revision: 1 })
+  await wrapper.setProps({ revision: 2 })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  finishLoad?.(Response.json({ notifications: [mention], next_cursor: null }))
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(wrapper.findAll('li')).toHaveLength(0)
+  expect(wrapper.text()).toContain('У вас пока нет уведомлений.')
+})
+
+test('retains the loaded notifications and retries a failed refresh from the first page', async () => {
+  const fetchMock = stubFetch(
+    Response.json({ notifications: [mention], next_cursor: null }),
+    new Response(null, { status: 503 }),
+    Response.json({ notifications: [], next_cursor: null }),
+  )
+  const wrapper = mount(NotificationList, { props: { revision: 0 } })
+  await flushPromises()
+  await wrapper.setProps({ revision: 1 })
+  await flushPromises()
+
+  expect(wrapper.findAll('li')).toHaveLength(1)
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось загрузить уведомления.')
+  await wrapper.get('#notification-list > button').trigger('click')
+  await flushPromises()
+
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('')
+  expect(wrapper.findAll('li')).toHaveLength(0)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
 test('marks only the chosen notification after confirmation and preserves a newly loaded page', async () => {
   let finishMark: ((response: Response) => void) | undefined
   const pendingMark = new Promise<Response>((resolve) => {
