@@ -23,6 +23,7 @@ type ConversationMessageRepository interface {
 
 type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error)
+	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
 	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error)
 }
@@ -163,6 +164,34 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 
 	s.notifier.Notify(conversationID)
 	s.notifier.NotifyLists(userIDs)
+
+	return message, nil
+}
+
+func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string) (*conversation.Message, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if conversationID <= 0 || currentUserID <= 0 || messageID <= 0 {
+		return nil, conversation.ErrNotFound
+	}
+
+	if err := validation.ValidateConversationMessageText(text); err != nil {
+		return nil, err
+	}
+
+	mentionedUsernames := extractMentionUsernames(text)
+
+	message, userIDs, err := s.store.Edit(ctx, conversationID, currentUserID, messageID, text, time.Now().UTC(), mentionedUsernames...)
+
+	if err != nil {
+		return nil, fmt.Errorf("edit conversation message: %w", err)
+	}
+
+	if len(userIDs) > 0 {
+		s.notifier.NotifyLists(userIDs)
+	}
 
 	return message, nil
 }

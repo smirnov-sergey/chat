@@ -40,12 +40,17 @@ func (fake fakeConversationMessageRepository) Search(ctx context.Context, conver
 
 type fakeConversationMessageStore struct {
 	create            func(context.Context, int64, int64, string, string, []string) (*conversation.Message, []int64, error)
+	edit              func(context.Context, int64, int64, int64, string, time.Time, []string) (*conversation.Message, []int64, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) ([]int64, error)
 	delete            func(context.Context, int64, int64, int64, conversation.MessageDeletionScope, time.Time) ([]int64, error)
 }
 
 func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID, mentionedUsernames)
+}
+
+func (fake fakeConversationMessageStore) Edit(ctx context.Context, conversationID, userID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+	return fake.edit(ctx, conversationID, userID, messageID, text, editedAt, mentionedUsernames)
 }
 
 func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, conversationID, userID, messageID int64) ([]int64, error) {
