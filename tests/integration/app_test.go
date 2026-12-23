@@ -245,6 +245,9 @@ func TestAppRunAuthentication(t *testing.T) {
 	t.Run("message deletion", func(t *testing.T) {
 		testAppConversationMessageDeletion(t, ctx, db, client, baseURL, cookies[0], secondSessionCookies[0], otherCookies[0])
 	})
+	t.Run("message editing", func(t *testing.T) {
+		testAppConversationMessageEditing(t, ctx, db, client, baseURL, cookies[0], secondSessionCookies[0], otherCookies[0])
+	})
 	t.Run("profile photo lifecycle", func(t *testing.T) {
 		readPhoto := func(cookie *http.Cookie, wantStatus int) []byte {
 			t.Helper()
