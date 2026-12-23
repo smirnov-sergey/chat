@@ -4,6 +4,8 @@ package integration_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,11 +33,14 @@ func TestConversationMessageRepositoryEditedAt(t *testing.T) {
 	}
 
 	editedAt := now.Add(time.Minute)
+	var wantHash []byte
 	for _, want := range []*time.Time{nil, &editedAt} {
 		if want != nil {
-			if _, err := db.ExecContext(ctx, `UPDATE conversations_messages SET edited_at = $1 WHERE id = $2`, want, message.ID); err != nil {
+			if _, _, err := repository.NewConversationMessageStore(db).Edit(ctx, direct.ID, ids[0], message.ID, "Привет ещё раз", *want); err != nil {
 				t.Fatal(err)
 			}
+			hash := sha256.Sum256([]byte(message.Text))
+			wantHash = hash[:]
 		}
 		assertMessage := func(t *testing.T, got *conversation.Message) {
 			t.Helper()
@@ -44,6 +49,9 @@ func TestConversationMessageRepositoryEditedAt(t *testing.T) {
 			}
 			if (want == nil && got.EditedAt != nil) || (want != nil && (got.EditedAt == nil || !got.EditedAt.Equal(*want))) {
 				t.Fatalf("edited_at = %v, want %v", got.EditedAt, want)
+			}
+			if !slices.Equal(got.OriginalTextHash, wantHash) {
+				t.Fatalf("original text hash = %x, want %x", got.OriginalTextHash, wantHash)
 			}
 		}
 		for _, tt := range []struct {

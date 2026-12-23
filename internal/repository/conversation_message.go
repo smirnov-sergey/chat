@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 const conversationMessagePageSize = 50
 
 const conversationMessagesQuery = `
-	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at, m.edited_at
+	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at, m.edited_at, m.original_text_hash
 	FROM conversations_messages AS m
 		JOIN users AS u ON u.id = m.sender_user_id
 	WHERE m.conversation_id = $1`
@@ -52,7 +53,7 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 		           WHERE d.conversation_message_id = m.id
 		             AND d.user_id = $2
 		       ) THEN NULL ELSE m.text END,
-		       m.created_at, m.edited_at
+		       m.created_at, m.edited_at, m.original_text_hash
 		FROM conversations_messages m
 			JOIN users u ON u.id = m.sender_user_id
 		WHERE m.conversation_id = $1
@@ -60,7 +61,7 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 		  AND m.client_message_id = $3`,
 		conversationID, senderUserID, clientMessageID).Scan(
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt, &message.EditedAt,
+		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,7 +179,7 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 		var message conversation.Message
 		if err := rows.Scan(
 			&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-			&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt,
+			&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
 		); err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
 		}
@@ -227,6 +228,7 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 	message.Kind = kind
 	message.CreatedAt = createdAt
 	message.EditedAt = nil
+	message.OriginalTextHash = nil
 
 	return nil
 }
@@ -247,7 +249,7 @@ func (repo *ConversationMessageRepository) edit(ctx context.Context, conversatio
 
 	err := repo.db.QueryRowContext(ctx, query, conversationID, currentUserID, messageID, conversation.MessageKindSent).Scan(
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
-		&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt,
+		&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -262,12 +264,15 @@ func (repo *ConversationMessageRepository) edit(ctx context.Context, conversatio
 		return &message, false, nil
 	}
 
+	originalTextHash := sha256.Sum256([]byte(message.Text))
+
 	if err := repo.db.QueryRowContext(ctx, `
 		UPDATE conversations_messages
 		SET text = $1,
-		    edited_at = $2
-		WHERE id = $3
-		RETURNING edited_at`, text, editedAt, message.ID).Scan(&message.EditedAt); err != nil {
+		    edited_at = $2,
+		    original_text_hash = COALESCE(original_text_hash, $3)
+		WHERE id = $4
+		RETURNING edited_at, original_text_hash`, text, editedAt, originalTextHash[:], message.ID).Scan(&message.EditedAt, &message.OriginalTextHash); err != nil {
 		return nil, false, fmt.Errorf("edit conversation message: %w", err)
 	}
 
@@ -317,7 +322,8 @@ func (repo *ConversationMessageRepository) deleteForAll(ctx context.Context, con
 	err := repo.db.QueryRowContext(ctx, `
 		UPDATE conversations_messages m
 		SET deleted_at = $5,
-		    text = NULL
+		    text = NULL,
+		    original_text_hash = NULL
 		WHERE m.conversation_id = $1
 		  AND m.sender_user_id = $2
 		  AND m.id = $3

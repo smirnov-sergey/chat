@@ -217,6 +217,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.text,
 			   last_message.created_at,
 			   last_message.edited_at,
+			   last_message.original_text_hash,
 			   first_unread.id,
 			   peer.last_read_message_id,
 			   group_read.max_read_message_id
@@ -237,7 +238,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				  AND other_member.user_id <> m.user_id
 			) group_read ON true
 			LEFT JOIN LATERAL (
-				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at, cm.edited_at
+				SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at, cm.edited_at, cm.original_text_hash
 				FROM conversations_messages cm
 				WHERE cm.conversation_id = c.id
 				  AND cm.deleted_at IS NULL
@@ -283,10 +284,11 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		var messageKind, messageText sql.NullString
 		var messageCreatedAt sql.NullTime
 		var messageEditedAt *time.Time
+		var originalTextHash []byte
 
 		if err := rows.Scan(
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
-			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt, &messageEditedAt,
+			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt, &messageEditedAt, &originalTextHash,
 			&c.FirstUnreadMessageID, &c.PeerLastReadMessageID, &c.GroupMaxReadMessageID,
 		); err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
@@ -295,14 +297,15 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 
 		if messageID.Valid {
 			c.LastMessage = &conversation.Message{
-				ID:              messageID.Int64,
-				ConversationID:  c.ID,
-				SenderUserID:    senderUserID.Int64,
-				ClientMessageID: clientMessageID,
-				Kind:            conversation.MessageKind(messageKind.String),
-				Text:            messageText.String,
-				CreatedAt:       messageCreatedAt.Time,
-				EditedAt:        messageEditedAt,
+				ID:               messageID.Int64,
+				ConversationID:   c.ID,
+				SenderUserID:     senderUserID.Int64,
+				ClientMessageID:  clientMessageID,
+				Kind:             conversation.MessageKind(messageKind.String),
+				Text:             messageText.String,
+				CreatedAt:        messageCreatedAt.Time,
+				EditedAt:         messageEditedAt,
+				OriginalTextHash: originalTextHash,
 			}
 		}
 		conversations = append(conversations, c)

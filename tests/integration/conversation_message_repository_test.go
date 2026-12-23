@@ -66,11 +66,11 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 	}
 	for _, want := range messages {
 		got, err := repo.FindByClientMessageID(ctx, want.ConversationID, want.SenderUserID, clientID)
-		if err != nil || got == nil || got.ID != want.ID || got.ConversationID != want.ConversationID ||
+		if err != nil || got == nil || got.OriginalTextHash != nil || got.ID != want.ID || got.ConversationID != want.ConversationID ||
 			got.SenderUserID != want.SenderUserID || got.SenderUsername != want.SenderUsername ||
 			got.Kind != conversation.MessageKindSent || got.Text != want.Text || !got.CreatedAt.Equal(want.CreatedAt) ||
 			got.ClientMessageID == nil || *got.ClientMessageID != clientID {
-			t.Fatalf("find message = (%+v, %v), want %+v", got, err, want)
+			t.Fatalf("find message = (%+v, %v), want %+v and no hash", got, err, want)
 		}
 	}
 
@@ -324,7 +324,7 @@ func TestConversationMessageRepositoryCreateErrors(t *testing.T) {
 			if !errors.As(err, &pgErr) || pgErr.Code != "23503" || pgErr.ConstraintName != tt.constraint {
 				t.Fatalf("create error = %v, want foreign key violation %s", err, tt.constraint)
 			}
-			if message != before {
+			if !reflect.DeepEqual(message, before) {
 				t.Fatal("failed creation must not change the message")
 			}
 		})
@@ -338,7 +338,7 @@ func TestConversationMessageRepositoryCreateErrors(t *testing.T) {
 		if err := repo.Create(canceledCtx, &message); !errors.Is(err, context.Canceled) {
 			t.Fatalf("create error = %v, want context.Canceled", err)
 		}
-		if message != before {
+		if !reflect.DeepEqual(message, before) {
 			t.Fatal("canceled creation must not change the message")
 		}
 	})
@@ -398,7 +398,7 @@ func TestConversationMessageRepositoryCreateTransaction(t *testing.T) {
 			if err := repo.Create(ctx, &message); !errors.Is(err, sql.ErrTxDone) {
 				t.Fatalf("create error = %v, want sql.ErrTxDone", err)
 			}
-			if message != before {
+			if !reflect.DeepEqual(message, before) {
 				t.Fatal("creation in a finished transaction must not change the message")
 			}
 		})

@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"slices"
 	"testing"
@@ -95,6 +96,7 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			original := tt.message
+			wantHash := sha256.Sum256([]byte(original.Text))
 			message, userIDs, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, original.Text, editedAt)
 			if err != nil || message == nil || message.EditedAt != nil || userIDs != nil {
 				t.Fatalf("unchanged original = (%+v, %v, %v)", message, userIDs, err)
@@ -104,7 +106,7 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 				if message == nil || message.ID != original.ID || message.ConversationID != original.ConversationID ||
 					message.SenderUserID != original.SenderUserID || message.Kind != original.Kind || message.Text != text ||
 					!message.CreatedAt.Equal(original.CreatedAt) || message.ClientMessageID == nil || *message.ClientMessageID != *original.ClientMessageID ||
-					message.EditedAt == nil || !message.EditedAt.Equal(wantEditedAt) {
+					message.EditedAt == nil || !message.EditedAt.Equal(wantEditedAt) || !slices.Equal(message.OriginalTextHash, wantHash[:]) {
 					t.Fatalf("unexpected edited message: %+v", message)
 				}
 			}

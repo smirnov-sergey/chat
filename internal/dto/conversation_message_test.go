@@ -2,6 +2,7 @@ package dto_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -13,11 +14,12 @@ func TestToConversationMessageResponse(t *testing.T) {
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
 	message := conversation.Message{
 		ID: 9, ConversationID: 7, SenderUserID: 42, SenderUsername: "anna", Kind: conversation.MessageKindSent, Text: " Привет\n", ClientMessageID: &clientMessageID,
-		CreatedAt: time.Date(2026, 11, 23, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60)),
+		CreatedAt:        time.Date(2026, 11, 23, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60)),
+		OriginalTextHash: make([]byte, 32),
 	}
 	original := message
 	response := dto.ToConversationMessageResponse(&message)
-	if message != original || response.CreatedAt.Location() != time.UTC {
+	if !reflect.DeepEqual(message, original) || response.CreatedAt.Location() != time.UTC {
 		t.Fatal("conversion must use UTC without modifying the source")
 	}
 	data, err := json.Marshal(response)

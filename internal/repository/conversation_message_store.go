@@ -1,7 +1,9 @@
 package repository
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -54,7 +56,13 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	if existing != nil {
-		if existing.Text != text {
+		matches := existing.Text == text
+		if existing.OriginalTextHash != nil {
+			hash := sha256.Sum256([]byte(text))
+			matches = bytes.Equal(existing.OriginalTextHash, hash[:])
+		}
+
+		if !matches {
 			return nil, nil, conversation.ErrClientMessageIDConflict
 		}
 

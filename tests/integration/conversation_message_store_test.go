@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"slices"
@@ -199,6 +200,83 @@ func TestConversationMessageStoreCreateIdempotently(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM conversations_messages WHERE conversation_id = $1 AND kind = 'sent'`, group.ID).
 		Scan(&messages); err != nil || messages != 2 {
 		t.Fatalf("final message count = (%d, %v), want two", messages, err)
+	}
+}
+
+func TestConversationMessageStoreRetryAfterEditing(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	now := time.Now().UTC()
+	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
+	store := repository.NewConversationMessageStore(db)
+	clientID := newTestClientMessageID(t)
+	const originalText = "  @anna, Привет!\n"
+	const firstEdit = "@anna, Исправление"
+	const secondEdit = "@anna, Второе исправление"
+	message, _, err := store.Create(ctx, group.ID, ids[0], originalText, clientID, "anna")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHash := func(want []byte) {
+		t.Helper()
+		var hash []byte
+		if err := db.QueryRowContext(ctx, `SELECT original_text_hash FROM conversations_messages WHERE id = $1`, message.ID).Scan(&hash); err != nil || !slices.Equal(hash, want) {
+			t.Fatalf("original text hash = (%x, %v), want %x", hash, err, want)
+		}
+	}
+	assertHash(nil)
+	if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, originalText, now); err != nil {
+		t.Fatal(err)
+	}
+	assertHash(nil)
+
+	hash := sha256.Sum256([]byte(originalText))
+	for i, text := range []string{firstEdit, secondEdit} {
+		editedAt := now.Add(time.Duration(i+1) * time.Minute).Truncate(time.Microsecond)
+		if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, editedAt); err != nil {
+			t.Fatal(err)
+		}
+		assertHash(hash[:])
+		repeated, userIDs, err := store.Create(ctx, group.ID, ids[0], originalText, clientID, "anna")
+		if err != nil || repeated == nil || repeated.ID != message.ID || repeated.Text != text ||
+			!repeated.CreatedAt.Equal(message.CreatedAt) || repeated.EditedAt == nil || !repeated.EditedAt.Equal(editedAt) ||
+			repeated.ClientMessageID == nil || *repeated.ClientMessageID != clientID || !slices.Equal(userIDs, ids[:]) {
+			t.Fatalf("retry after edit = (%+v, %v, %v), want current edited message", repeated, userIDs, err)
+		}
+		for _, conflictingText := range []string{text, firstEdit, "@anna, Привет!"} {
+			conflict, userIDs, err := store.Create(ctx, group.ID, ids[0], conflictingText, clientID, "anna")
+			if conflict != nil || userIDs != nil || !errors.Is(err, conversation.ErrClientMessageIDConflict) {
+				t.Fatalf("conflicting retry = (%+v, %v, %v), want conflict", conflict, userIDs, err)
+			}
+		}
+	}
+	var messages, tasks int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM conversations_messages WHERE conversation_id = $1 AND kind = 'sent'),
+		(SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $2)`, group.ID, message.ID).
+		Scan(&messages, &tasks); err != nil || messages != 1 || tasks != 1 {
+		t.Fatalf("after retries = (%d messages, %d tasks, %v), want one message and one task", messages, tasks, err)
+	}
+	newMessage, _, err := store.Create(ctx, group.ID, ids[0], secondEdit, newTestClientMessageID(t), "anna")
+	if err != nil || newMessage == nil || newMessage.ID == message.ID {
+		t.Fatalf("new send = (%+v, %v), want another message", newMessage, err)
+	}
+	for _, scope := range []conversation.MessageDeletionScope{conversation.MessageDeletionScopeSelf, conversation.MessageDeletionScopeAll} {
+		if _, err := store.Delete(ctx, group.ID, ids[0], message.ID, scope, now.Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{originalText, secondEdit} {
+			repeated, userIDs, err := store.Create(ctx, group.ID, ids[0], text, clientID, "anna")
+			if repeated != nil || userIDs != nil || !errors.Is(err, conversation.ErrMessageDeleted) {
+				t.Fatalf("retry after %s deletion = (%+v, %v, %v), want deleted", scope, repeated, userIDs, err)
+			}
+		}
+		if scope == conversation.MessageDeletionScopeSelf {
+			assertHash(hash[:])
+		} else {
+			assertHash(nil)
+		}
 	}
 }
 
