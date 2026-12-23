@@ -86,6 +86,7 @@ func TestConversationEventsStream(t *testing.T) {
 		testConversationEventsStream(t, "/conversations/7/events",
 			conversationEventStep{"event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
 			conversationEventStep{"event: messages_deleted\ndata: {}\n\n", func(s *events.Subscriptions) { s.NotifyMessageDeletions(7, []int64{42}) }},
+			conversationEventStep{"event: messages_edited\ndata: {}\n\n", func(s *events.Subscriptions) { s.NotifyMessageEdits(7, []int64{42}) }},
 			conversationEventStep{"event: messages_changed\ndata: {}\n\n", func(s *events.Subscriptions) { s.Notify(7) }},
 		)
 	})
@@ -93,6 +94,7 @@ func TestConversationEventsStream(t *testing.T) {
 		testConversationEventsStream(t, "/conversations/events",
 			conversationEventStep{"event: conversations_changed\ndata: {}\n\n", func(s *events.Subscriptions) {
 				s.NotifyMessageDeletions(7, []int64{42})
+				s.NotifyMessageEdits(7, []int64{42})
 				s.NotifyLists([]int64{42})
 			}},
 		)
@@ -198,6 +200,7 @@ func TestConversationEventsRevokedDuringAccessCheck(t *testing.T) {
 	access := fakeConversationService{getByID: func(_ context.Context, conversationID, userID int64) (*conversation.Conversation, error) {
 		// Проверка участия уже состоялась, но до её возврата подписка отозвана.
 		subscriptions.NotifyMessageDeletions(conversationID, []int64{userID})
+		subscriptions.NotifyMessageEdits(conversationID, []int64{userID})
 		subscriptions.Revoke(conversationID, userID)
 		return &conversation.Conversation{ID: conversationID}, nil
 	}}

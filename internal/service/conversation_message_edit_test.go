@@ -34,7 +34,29 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 			defer unsubscribeRecipient()
 			outsiderList, unsubscribeOutsider := subscriptions.SubscribeList(44, []byte("outsider-session"))
 			defer unsubscribeOutsider()
-			lists := map[string]<-chan struct{}{"sender": senderList, "recipient": recipientList, "outsider": outsiderList}
+			senderEdits, unsubscribeSenderEdits := subscriptions.SubscribeMessageEdits(7, 42, []byte("sender-session"))
+			defer unsubscribeSenderEdits()
+			recipientEdits, unsubscribeRecipientEdits := subscriptions.SubscribeMessageEdits(7, 43, []byte("recipient-session"))
+			defer unsubscribeRecipientEdits()
+			otherSessionEdits, unsubscribeOtherSessionEdits := subscriptions.SubscribeMessageEdits(7, 43, []byte("recipient-other-session"))
+			defer unsubscribeOtherSessionEdits()
+			outsiderEdits, unsubscribeOutsiderEdits := subscriptions.SubscribeMessageEdits(7, 44, []byte("outsider-session"))
+			defer unsubscribeOutsiderEdits()
+			otherConversationEdits, unsubscribeOtherConversationEdits := subscriptions.SubscribeMessageEdits(8, 42, []byte("sender-session"))
+			defer unsubscribeOtherConversationEdits()
+			checks := map[string]struct {
+				signals  <-chan struct{}
+				affected bool
+			}{
+				"sender list":         {senderList, true},
+				"recipient list":      {recipientList, true},
+				"outsider list":       {outsiderList, false},
+				"sender edits":        {senderEdits, true},
+				"recipient edits":     {recipientEdits, true},
+				"other session edits": {otherSessionEdits, true},
+				"outsider edits":      {outsiderEdits, false},
+				"other conversation":  {otherConversationEdits, false},
+			}
 			want := &conversation.Message{ID: 50, ConversationID: 7, SenderUserID: 42, Text: text}
 			calls := 0
 			before := time.Now().UTC()
@@ -49,9 +71,9 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 				if !slices.Equal(usernames, []string{"anna", "boris"}) {
 					t.Fatalf("mentioned usernames = %v, want anna, boris", usernames)
 				}
-				for name, signals := range lists {
+				for name, check := range checks {
 					select {
-					case <-signals:
+					case <-check.signals:
 						t.Fatalf("%s received a signal before store returned", name)
 					default:
 					}
@@ -65,10 +87,10 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 			if err != nil || got != want || calls != 1 {
 				t.Fatalf("edit = (%+v, %v), calls = %d, want stored message", got, err, calls)
 			}
-			for name, signals := range lists {
-				wantSignal := len(tt.userIDs) > 0 && name != "outsider"
+			for name, check := range checks {
+				wantSignal := len(tt.userIDs) > 0 && check.affected
 				select {
-				case _, open := <-signals:
+				case _, open := <-check.signals:
 					if !wantSignal || !open {
 						t.Fatalf("unexpected signal for %s", name)
 					}
@@ -105,6 +127,8 @@ func TestConversationMessageServiceEditFailures(t *testing.T) {
 	var subscriptions events.Subscriptions
 	history, unsubscribeHistory := subscriptions.Subscribe(7, 43, []byte("recipient-session"))
 	defer unsubscribeHistory()
+	edits, unsubscribeEdits := subscriptions.SubscribeMessageEdits(7, 43, []byte("recipient-session"))
+	defer unsubscribeEdits()
 	list, unsubscribeList := subscriptions.SubscribeList(43, []byte("recipient-session"))
 	defer unsubscribeList()
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
@@ -118,6 +142,8 @@ func TestConversationMessageServiceEditFailures(t *testing.T) {
 		select {
 		case <-history:
 			t.Fatal("failed edit notified history")
+		case <-edits:
+			t.Fatal("failed edit notified message edits")
 		case <-list:
 			t.Fatal("failed edit notified list")
 		default:

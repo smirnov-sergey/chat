@@ -32,6 +32,7 @@ type ConversationMessageNotifier interface {
 	Notify(conversationID int64)
 	NotifyLists(userIDs []int64)
 	NotifyMessageDeletions(conversationID int64, userIDs []int64)
+	NotifyMessageEdits(conversationID int64, userIDs []int64)
 }
 
 type ConversationMessageService struct {
@@ -190,6 +191,7 @@ func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, c
 	}
 
 	if len(userIDs) > 0 {
+		s.notifier.NotifyMessageEdits(conversationID, userIDs)
 		s.notifier.NotifyLists(userIDs)
 	}
 

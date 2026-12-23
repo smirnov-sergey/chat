@@ -16,6 +16,7 @@ const (
 	conversation    subscriptionKind = "conversation"
 	user            subscriptionKind = "user"
 	messageDeletion subscriptionKind = "message_deletion"
+	messageEdit     subscriptionKind = "message_edit"
 )
 
 type subscriptionTopic struct {
@@ -45,6 +46,11 @@ func (s *Subscriptions) SubscribeMessageDeletions(conversationID, userID int64, 
 	return s.subscribe(subscriptionTopic{kind: messageDeletion, id: conversationID}, userID, tokenHash)
 }
 
+// SubscribeMessageEdits регистрирует подписку на редактирование сообщений в переписке.
+func (s *Subscriptions) SubscribeMessageEdits(conversationID, userID int64, tokenHash []byte) (<-chan struct{}, func()) {
+	return s.subscribe(subscriptionTopic{kind: messageEdit, id: conversationID}, userID, tokenHash)
+}
+
 // Notify отправляет сигнал подписчикам переписки без ожидания чтения.
 func (s *Subscriptions) Notify(conversationID int64) {
 	s.mu.Lock()
@@ -68,14 +74,15 @@ func (s *Subscriptions) NotifyMessageDeletions(conversationID int64, userIDs []i
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for signals, subscriber := range s.byTopic[subscriptionTopic{kind: messageDeletion, id: conversationID}] {
-		if slices.Contains(userIDs, subscriber.userID) {
-			select {
-			case signals <- struct{}{}:
-			default:
-			}
-		}
-	}
+	s.notifyUsersLocked(subscriptionTopic{kind: messageDeletion, id: conversationID}, userIDs)
+}
+
+// NotifyMessageEdits отправляет сигнал текущим участникам переписки.
+func (s *Subscriptions) NotifyMessageEdits(conversationID int64, userIDs []int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.notifyUsersLocked(subscriptionTopic{kind: messageEdit, id: conversationID}, userIDs)
 }
 
 // Revoke закрывает все подписки пользователя на указанную переписку.
@@ -83,7 +90,7 @@ func (s *Subscriptions) Revoke(conversationID, userID int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	for _, kind := range []subscriptionKind{conversation, messageDeletion} {
+	for _, kind := range []subscriptionKind{conversation, messageDeletion, messageEdit} {
 		topic := subscriptionTopic{kind: kind, id: conversationID}
 		for signals, subscriber := range s.byTopic[topic] {
 			if subscriber.userID == userID {
@@ -140,6 +147,18 @@ func (s *Subscriptions) notifyLocked(topic subscriptionTopic) {
 		case signals <- struct{}{}:
 		default:
 			// В канале уже есть ожидающий сигнал.
+		}
+	}
+}
+
+// notifyUsersLocked вызывается под блокировкой s.mu.
+func (s *Subscriptions) notifyUsersLocked(topic subscriptionTopic, userIDs []int64) {
+	for signals, subscriber := range s.byTopic[topic] {
+		if slices.Contains(userIDs, subscriber.userID) {
+			select {
+			case signals <- struct{}{}:
+			default:
+			}
 		}
 	}
 }

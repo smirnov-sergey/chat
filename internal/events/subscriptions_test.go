@@ -95,6 +95,47 @@ func TestSubscriptionsNotifyMessageDeletions(t *testing.T) {
 	}
 }
 
+func TestSubscriptionsNotifyMessageEdits(t *testing.T) {
+	var subscriptions events.Subscriptions
+	first, _ := subscriptions.SubscribeMessageEdits(7, 42, []byte("first"))
+	second, _ := subscriptions.SubscribeMessageEdits(7, 42, []byte("second"))
+	peer, _ := subscriptions.SubscribeMessageEdits(7, 43, []byte("peer"))
+	outsider, _ := subscriptions.SubscribeMessageEdits(7, 44, []byte("outsider"))
+	other, _ := subscriptions.SubscribeMessageEdits(8, 42, []byte("first"))
+	messages, _ := subscriptions.Subscribe(7, 42, []byte("first"))
+	deletions, _ := subscriptions.SubscribeMessageDeletions(7, 42, []byte("first"))
+
+	subscriptions.NotifyMessageEdits(7, []int64{42, 43})
+	subscriptions.NotifyMessageEdits(7, []int64{42, 43})
+	if len(first) != 1 || len(second) != 1 || len(peer) != 1 || len(outsider) != 0 || len(other) != 0 || len(messages) != 0 || len(deletions) != 0 {
+		t.Fatal("edit signals must be scoped to current participants and combined when pending")
+	}
+	subscriptions.Revoke(7, 42)
+	for _, signals := range []<-chan struct{}{first, second} {
+		select {
+		case _, open := <-signals:
+			if open {
+				t.Fatal("pending edit signal survived revocation")
+			}
+		default:
+			t.Fatal("revocation must close edit subscriptions")
+		}
+	}
+	subscriptions.NotifyMessageEdits(8, []int64{42})
+	if len(other) != 1 {
+		t.Fatal("revocation affected another conversation")
+	}
+	subscriptions.RevokeSession([]byte("peer"))
+	select {
+	case _, open := <-peer:
+		if open {
+			t.Fatal("pending edit signal survived session revocation")
+		}
+	default:
+		t.Fatal("session revocation must close edit subscriptions")
+	}
+}
+
 func TestSubscriptionsUnsubscribe(t *testing.T) {
 	var subscriptions events.Subscriptions
 	tokenHash := []byte("session-hash")
@@ -211,6 +252,7 @@ func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 		for range 100 {
 			subscriptions.Notify(7)
 			subscriptions.NotifyLists([]int64{42})
+			subscriptions.NotifyMessageEdits(7, []int64{42})
 		}
 	})
 	operations.Go(func() {
@@ -218,8 +260,10 @@ func TestSubscriptionsConcurrentNotifyAndRevoke(t *testing.T) {
 		for range 100 {
 			_, unsubscribe := subscriptions.Subscribe(7, 42, tokenHash)
 			_, unsubscribeList := subscriptions.SubscribeList(42, tokenHash)
+			_, unsubscribeEdits := subscriptions.SubscribeMessageEdits(7, 42, tokenHash)
 			unsubscribe()
 			unsubscribeList()
+			unsubscribeEdits()
 		}
 	})
 	operations.Go(func() {

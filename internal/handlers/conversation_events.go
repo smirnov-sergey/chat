@@ -56,7 +56,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	var signals, deletionSignals <-chan struct{}
+	var signals, deletionSignals, editSignals <-chan struct{}
 	if r.Method != http.MethodHead {
 		// Регистрируем поток до проверки сессии и участия, чтобы отзыв мог его закрыть.
 		var unsubscribe func()
@@ -64,6 +64,9 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		defer unsubscribe()
 
 		deletionSignals, unsubscribe = h.subscriptions.SubscribeMessageDeletions(conversationID, currentSession.UserID, currentSession.TokenHash)
+		defer unsubscribe()
+
+		editSignals, unsubscribe = h.subscriptions.SubscribeMessageEdits(conversationID, currentSession.UserID, currentSession.TokenHash)
 		defer unsubscribe()
 
 		if _, err := authenticateSession(r, h.sessions); err != nil {
@@ -81,7 +84,7 @@ func (h *ConversationEventsHandler) Stream(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	h.serveStream(w, r, currentSession.ExpiresAt, signals, deletionSignals, "messages_changed")
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, deletionSignals, editSignals, "messages_changed")
 }
 
 func (h *ConversationEventsHandler) StreamList(w http.ResponseWriter, r *http.Request) {
@@ -106,10 +109,10 @@ func (h *ConversationEventsHandler) StreamList(w http.ResponseWriter, r *http.Re
 		}
 	}
 
-	h.serveStream(w, r, currentSession.ExpiresAt, signals, nil, "conversations_changed")
+	h.serveStream(w, r, currentSession.ExpiresAt, signals, nil, nil, "conversations_changed")
 }
 
-func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.Request, expiresAt time.Time, signals, deletionSignals <-chan struct{}, eventName string) {
+func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.Request, expiresAt time.Time, signals, deletionSignals, editSignals <-chan struct{}, eventName string) {
 	if !time.Now().Before(expiresAt) {
 		handleError(w, session.ErrInvalid)
 		return
@@ -162,6 +165,11 @@ func (h *ConversationEventsHandler) serveStream(w http.ResponseWriter, r *http.R
 				return
 			}
 			frame = "event: messages_deleted\ndata: {}\n\n"
+		case _, open := <-editSignals:
+			if !open {
+				return
+			}
+			frame = "event: messages_edited\ndata: {}\n\n"
 		case <-heartbeat.C:
 			frame = ": heartbeat\n\n"
 		}
