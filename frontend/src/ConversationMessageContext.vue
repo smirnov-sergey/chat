@@ -1,21 +1,25 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { loadConversationMessageContext, type ConversationMessage } from './api/conversations'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { findDeletedConversationMessageIds, loadConversationMessageContext, type ConversationMessage } from './api/conversations'
 
 type ContextState =
   | { status: 'loading' }
   | { status: 'ready'; messages: ConversationMessage[] }
   | { status: 'error'; message: string }
 
-const props = defineProps<{ conversationId: number; messageId: number }>()
-const emit = defineEmits<{ back: []; 'session-expired': [] }>()
+const props = defineProps<{ conversationId: number; messageId: number; deletionRevision?: number }>()
+const emit = defineEmits<{ back: []; 'session-expired': []; 'message-unavailable': [messageId: number] }>()
 const contextBody = useTemplateRef('contextBody')
 const state = ref<ContextState>({ status: 'loading' })
 let activeRequest: AbortController | undefined
+let reconciliationRequested = false
+const reconciliationFailed = ref(false)
 const messageDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' })
 
 async function load() {
   activeRequest?.abort()
+  reconciliationRequested = false
+  reconciliationFailed.value = false
   const request = new AbortController()
   activeRequest = request
   state.value = { status: 'loading' }
@@ -30,6 +34,7 @@ async function load() {
       emit('session-expired')
     } else if (result === 'not-found') {
       state.value = { status: 'error', message: 'Сообщение недоступно.' }
+      emit('message-unavailable', props.messageId)
     } else {
       state.value = { status: 'ready', messages: result }
       await nextTick()
@@ -51,11 +56,70 @@ async function load() {
   } finally {
     if (activeRequest === request) {
       activeRequest = undefined
+      void reconcileContext()
+    }
+  }
+}
+
+function requestContextReconciliation() {
+  reconciliationRequested = true
+  void reconcileContext()
+}
+
+async function reconcileContext() {
+  if (!reconciliationRequested || activeRequest || state.value.status !== 'ready') {
+    return
+  }
+  const request = new AbortController()
+  activeRequest = request
+  reconciliationFailed.value = false
+  try {
+    while (reconciliationRequested && state.value.status === 'ready') {
+      reconciliationRequested = false
+      const current = state.value
+      const deletedIds = await findDeletedConversationMessageIds(
+        props.conversationId, current.messages.map((message) => message.id), request.signal,
+      )
+      if (request.signal.aborted) {
+        return
+      }
+      if (deletedIds === null) {
+        state.value = { status: 'error', message: 'Сессия истекла.' }
+        emit('session-expired')
+        return
+      }
+      if (deletedIds.includes(props.messageId)) {
+        state.value = { status: 'error', message: 'Сообщение недоступно.' }
+        emit('message-unavailable', props.messageId)
+        return
+      }
+      if (deletedIds.length > 0) {
+        const removedIds = new Set(deletedIds)
+        const body = contextBody.value
+        const anchor = body && Array.from(body.querySelectorAll<HTMLElement>('[data-context-message-id]')).find((element) =>
+          !removedIds.has(Number(element.dataset.contextMessageId)) &&
+          element.getBoundingClientRect().bottom > body.getBoundingClientRect().top)
+        const previousTop = anchor?.getBoundingClientRect().top
+        state.value = { status: 'ready', messages: current.messages.filter((message) => !removedIds.has(message.id)) }
+        await nextTick()
+        if (!request.signal.aborted && body && anchor && previousTop !== undefined && body.contains(anchor)) {
+          body.scrollTop += anchor.getBoundingClientRect().top - previousTop
+        }
+      }
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      reconciliationFailed.value = true
+    }
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined
     }
   }
 }
 
 onMounted(load)
+watch(() => props.deletionRevision, requestContextReconciliation)
 onUnmounted(() => activeRequest?.abort())
 </script>
 
@@ -71,6 +135,10 @@ onUnmounted(() => activeRequest?.abort())
       <button class="button message-context-retry" type="button" @click="load">Повторить</button>
     </template>
     <div v-else ref="contextBody" class="message-context-body" role="region" aria-label="Фрагмент истории" tabindex="0">
+      <div v-if="reconciliationFailed">
+        <p role="alert">Не удалось обновить фрагмент истории.</p>
+        <button class="button" type="button" @click="requestContextReconciliation">Повторить обновление</button>
+      </div>
       <ul class="message-context-list">
         <li
           v-for="message in state.messages"

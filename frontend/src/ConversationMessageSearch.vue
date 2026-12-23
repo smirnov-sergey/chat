@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
-import { searchConversationMessages, type ConversationMessagePage } from './api/conversations'
+import { findDeletedConversationMessageIds, searchConversationMessages, type ConversationMessagePage } from './api/conversations'
 
 type SearchState =
   | { status: 'idle' }
@@ -9,7 +9,7 @@ type SearchState =
   | { status: 'ready'; query: string; page: ConversationMessagePage }
   | { status: 'error'; message: string; query?: string }
 
-const props = defineProps<{ conversationId: number }>()
+const props = defineProps<{ conversationId: number; deletionRevision?: number }>()
 const emit = defineEmits<{ close: []; 'session-expired': [] }>()
 const searchField = useTemplateRef('searchField')
 const searchPanel = useTemplateRef('searchPanel')
@@ -17,6 +17,9 @@ const query = ref('')
 const state = ref<SearchState>({ status: 'idle' })
 const loadingMore = ref(false)
 const moreFailed = ref(false)
+const checkingResults = ref(false)
+const reconciliationFailed = ref(false)
+let reconciliationRequested = false
 const selectedMessageId = ref<number | null>(null)
 let resultsScrollTop = 0
 let activeRequest: AbortController | undefined
@@ -36,6 +39,10 @@ async function search(text: string) {
   }
 
   activeRequest?.abort()
+  activeRequest = undefined
+  reconciliationRequested = false
+  checkingResults.value = false
+  reconciliationFailed.value = false
   selectedMessageId.value = null
   loadingMore.value = false
   moreFailed.value = false
@@ -70,13 +77,14 @@ async function search(text: string) {
   } finally {
     if (activeRequest === request) {
       activeRequest = undefined
+      void reconcileResults()
     }
   }
 }
 
 async function loadMore() {
   const current = state.value
-  if (current.status !== 'ready' || current.page.next_cursor === null || loadingMore.value) {
+  if (current.status !== 'ready' || current.page.next_cursor === null || activeRequest) {
     return
   }
 
@@ -111,15 +119,86 @@ async function loadMore() {
     if (activeRequest === request) {
       activeRequest = undefined
       loadingMore.value = false
+      void reconcileResults()
+    }
+  }
+}
+
+async function removeUnavailableResults(messageIds: number[]) {
+  if (state.value.status !== 'ready' || messageIds.length === 0) {
+    return
+  }
+  const removedIds = new Set(messageIds)
+  const panel = searchPanel.value
+  const anchor = panel && selectedMessageId.value === null
+    ? Array.from(panel.querySelectorAll<HTMLElement>('[data-search-result-id]')).find((element) =>
+      !removedIds.has(Number(element.dataset.searchResultId)) &&
+      element.getBoundingClientRect().bottom > panel.getBoundingClientRect().top)
+    : undefined
+  const previousTop = anchor?.getBoundingClientRect().top
+  const current = state.value
+  state.value = {
+    ...current,
+    page: { ...current.page, messages: current.page.messages.filter((message) => !removedIds.has(message.id)) },
+  }
+
+  await nextTick()
+  if (panel && anchor && previousTop !== undefined && panel.contains(anchor) && selectedMessageId.value === null) {
+    panel.scrollTop += anchor.getBoundingClientRect().top - previousTop
+  }
+}
+
+function requestResultsReconciliation() {
+  reconciliationRequested = true
+  void reconcileResults()
+}
+
+async function reconcileResults() {
+  if (!reconciliationRequested || activeRequest || state.value.status !== 'ready') {
+    return
+  }
+
+  const request = new AbortController()
+  activeRequest = request
+  checkingResults.value = true
+  reconciliationFailed.value = false
+  try {
+    while (reconciliationRequested && state.value.status === 'ready') {
+      reconciliationRequested = false
+      const deletedIds = await findDeletedConversationMessageIds(
+        props.conversationId, state.value.page.messages.map((message) => message.id), request.signal,
+      )
+      if (request.signal.aborted) {
+        return
+      }
+      if (deletedIds === null) {
+        state.value = { status: 'idle' }
+        emit('session-expired')
+        return
+      }
+      await removeUnavailableResults(deletedIds)
+    }
+  } catch {
+    if (!request.signal.aborted) {
+      reconciliationFailed.value = true
+    }
+  } finally {
+    if (activeRequest === request) {
+      activeRequest = undefined
+      checkingResults.value = false
     }
   }
 }
 
 async function openContext(messageId: number) {
-  activeRequest?.abort()
-  loadingMore.value = false
+  if (loadingMore.value) {
+    activeRequest?.abort()
+    activeRequest = undefined
+    loadingMore.value = false
+  }
   resultsScrollTop = searchPanel.value?.scrollTop ?? 0
   selectedMessageId.value = messageId
+  void reconcileResults()
   await nextTick()
   if (searchPanel.value && selectedMessageId.value === messageId) {
     searchPanel.value.scrollTop = 0
@@ -133,7 +212,8 @@ async function backToResults() {
   const panel = searchPanel.value
   if (panel && selectedMessageId.value === null) {
     panel.scrollTop = resultsScrollTop
-    panel.querySelector<HTMLButtonElement>(`[data-search-result-id="${messageId}"]`)?.focus({ preventScroll: true })
+    const focusTarget = panel.querySelector<HTMLButtonElement>(`[data-search-result-id="${messageId}"]`) ?? searchField.value
+    focusTarget?.focus({ preventScroll: true })
   }
 }
 
@@ -144,6 +224,7 @@ function retry() {
 }
 
 onMounted(() => searchField.value?.focus())
+watch(() => props.deletionRevision, requestResultsReconciliation)
 onUnmounted(() => activeRequest?.abort())
 </script>
 
@@ -193,11 +274,15 @@ onUnmounted(() => activeRequest?.abort())
           </li>
         </ul>
         <p v-if="moreFailed" role="alert">Не удалось загрузить следующие результаты.</p>
+        <div v-if="reconciliationFailed">
+          <p role="alert">Не удалось обновить результаты поиска.</p>
+          <button class="button" type="button" @click="requestResultsReconciliation">Повторить обновление</button>
+        </div>
         <button
           v-if="state.page.next_cursor !== null"
           class="button message-search-more"
           type="button"
-          :disabled="loadingMore"
+          :disabled="loadingMore || checkingResults"
           @click="loadMore"
         >{{ loadingMore ? 'Загружаем…' : moreFailed ? 'Повторить' : 'Загрузить ещё' }}</button>
       </div>
@@ -206,7 +291,9 @@ onUnmounted(() => activeRequest?.abort())
         :key="selectedMessageId"
         :conversation-id="conversationId"
         :message-id="selectedMessageId"
+        :deletion-revision="deletionRevision"
         @back="backToResults"
+        @message-unavailable="removeUnavailableResults([$event])"
         @session-expired="emit('session-expired')"
       />
     </template>

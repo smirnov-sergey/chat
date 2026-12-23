@@ -56,6 +56,7 @@ const readMarker = computed(() => props.conversationType === 'group'
 const historyBody = useTemplateRef('historyBody')
 const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
+const deletionRevision = ref(0)
 let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
@@ -246,6 +247,7 @@ async function confirmMessageDeletion(scope: MessageDeletionScope) {
     switch (result) {
       case 'deleted': {
         await removeDeletedMessages([messageId])
+        deletionRevision.value++
         break
       }
       case 'session-expired':
@@ -815,8 +817,14 @@ async function handleStreamError() {
 function handleStreamOpen() {
   streamStopped.value = false
   // The stream does not replay deletions from before it opened.
+  deletionRevision.value++
   reconcileAfterOpen = true
   void loadNewMessages()
+}
+
+function handleMessagesDeleted() {
+  deletionRevision.value++
+  void reconcileLoadedHistory()
 }
 
 function connectToEvents() {
@@ -828,7 +836,7 @@ function connectToEvents() {
   events = openConversationEvents(props.conversationId)
   events?.addEventListener('open', handleStreamOpen)
   events?.addEventListener('messages_changed', loadNewMessages)
-  events?.addEventListener('messages_deleted', reconcileLoadedHistory)
+  events?.addEventListener('messages_deleted', handleMessagesDeleted)
   events?.addEventListener('error', handleStreamError)
 }
 
@@ -870,6 +878,7 @@ onUnmounted(() => {
     <ConversationMessageSearch
       v-if="searchOpen"
       :conversation-id="conversationId"
+      :deletion-revision="deletionRevision"
       @close="closeSearch"
       @session-expired="emit('session-expired')"
     />

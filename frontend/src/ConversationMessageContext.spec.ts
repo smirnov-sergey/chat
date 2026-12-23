@@ -76,3 +76,24 @@ test('propagates session expiration while loading context', async () => {
   await flushPromises()
   expect(wrapper.emitted('session-expired')).toEqual([[]])
 })
+
+test('removes deleted neighbours and reports when the selected message is deleted', async () => {
+  const older = { ...message, id: 11 }
+  const newer = { ...message, id: 13 }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [older], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message, newer], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message, newer], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [newer], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openContext()
+  await flushPromises()
+  await wrapper.setProps({ deletionRevision: 1 })
+  await flushPromises()
+  expect(wrapper.findAll('[data-context-message-id]').map((item) => item.attributes('data-context-message-id'))).toEqual(['12', '13'])
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=10')
+  await wrapper.setProps({ deletionRevision: 2 })
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Сообщение недоступно.')
+  expect(wrapper.emitted('message-unavailable')).toEqual([[12]])
+})

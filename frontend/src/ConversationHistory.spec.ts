@@ -168,6 +168,29 @@ test('returns to the latest history when it was being followed before search', a
   expect(wrapper.find('.new-message-count').exists()).toBe(false)
 })
 
+test('updates search results on a deletion signal even outside the loaded main history', async () => {
+  const streams = stubEventSource()
+  const found = { ...savedMessage, id: 8, text: 'Найденное сообщение' }
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [savedMessage], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue('Черновик')
+  await wrapper.get('.conversation-search-toggle').trigger('click')
+  await wrapper.get('.message-search input').setValue('Найденное')
+  await wrapper.get('.message-search-form').trigger('submit')
+  await flushPromises()
+  streams[0].dispatchEvent(new Event('messages_deleted'))
+  await flushPromises()
+  expect(fetchMock.mock.calls.slice(2).map(([request]) => new URL(request.url).search).sort()).toEqual([
+    '?after_id=11', '?after_id=7',
+  ])
+  expect(wrapper.find('[data-search-result-id="8"]').exists()).toBe(false)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(true)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
 test('restores the visible message position when older history finishes loading during search', async () => {
   let finishOlder!: (response: Response) => void
   const fetchMock = stubFetch([savedMessage, { ...savedMessage, id: 11 }], 11)
