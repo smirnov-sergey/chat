@@ -1,0 +1,12 @@
+services:
+  app:
+    ports: !override
+      - target: 8080
+        host_ip: 127.0.0.1
+    environment:
+      SESSION_COOKIE_SECURE: "false"
+
+  postgres:
+    ports: !override
+      - target: 5432
+        host_ip: 127.0.0.1
