@@ -122,7 +122,7 @@ func TestConversationMessageStoreDeleteMentions(t *testing.T) {
 	if err != nil || task == nil || task.ConversationMessageID != message.ID {
 		t.Fatalf("lock mention = (%+v, %v)", task, err)
 	}
-	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -192,7 +192,7 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 		done <- result{userIDs, err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)
-	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -235,7 +235,7 @@ func TestConversationMessageStoreEditMentions(t *testing.T) {
 	if err != nil || task == nil || task.RecipientUserID != ids[1] || task.ConversationMessageID != message.ID {
 		t.Fatalf("lock mention = (%+v, %v), want Anna's task", task, err)
 	}
-	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -413,7 +413,7 @@ func TestConversationMessageStoreEditMentionsDuringProcessing(t *testing.T) {
 		done <- err
 	}()
 	waitForConversationLock(t, ctx, db, pid)
-	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

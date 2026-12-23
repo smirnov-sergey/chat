@@ -164,7 +164,7 @@ func TestConversationMessageStoreCreateIdempotently(t *testing.T) {
 	if err != nil || task == nil || task.ConversationMessageID != first.ID {
 		t.Fatalf("lock task = (%+v, %v), want mention for message %d", task, err, first.ID)
 	}
-	if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
+	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

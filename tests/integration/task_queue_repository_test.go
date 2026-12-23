@@ -146,8 +146,9 @@ func TestTaskQueueRepositoryCompleteUserMention(t *testing.T) {
 			if err != nil || task == nil {
 				t.Fatalf("lock mention task = (%+v, %v)", task, err)
 			}
-			if err := queue.CompleteUserMention(ctx, task.ID); err != nil {
-				t.Fatal(err)
+			created, err := queue.CompleteUserMention(ctx, task.ID)
+			if err != nil || created == tt.alreadyRead {
+				t.Fatalf("complete mention = (%v, %v), want created = %v", created, err, !tt.alreadyRead)
 			}
 			if tt.rollback {
 				if err := tx.Rollback(); err != nil {

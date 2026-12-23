@@ -14,13 +14,18 @@ import (
 
 const userMentionPollInterval = time.Second
 
-type UserMentionWorker struct {
-	db     *sql.DB
-	logger *slog.Logger
+type UserMentionNotifier interface {
+	NotifyLists(userIDs []int64)
 }
 
-func NewUserMentionWorker(db *sql.DB, logger *slog.Logger) *UserMentionWorker {
-	return &UserMentionWorker{db: db, logger: logger}
+type UserMentionWorker struct {
+	db       *sql.DB
+	logger   *slog.Logger
+	notifier UserMentionNotifier
+}
+
+func NewUserMentionWorker(db *sql.DB, logger *slog.Logger, notifier UserMentionNotifier) *UserMentionWorker {
+	return &UserMentionWorker{db: db, logger: logger, notifier: notifier}
 }
 
 // Run обрабатывает готовые задачи до отмены контекста.
@@ -64,7 +69,7 @@ func (worker *UserMentionWorker) ProcessNext(ctx context.Context) (bool, error) 
 		return false, fmt.Errorf("create mention task savepoint: %w", err)
 	}
 
-	completionErr := queue.CompleteUserMention(ctx, task.ID)
+	created, completionErr := queue.CompleteUserMention(ctx, task.ID)
 	if completionErr != nil {
 		if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT complete_user_mention"); err != nil {
 			return false, errors.Join(completionErr, fmt.Errorf("rollback mention task completion: %w", err))
@@ -87,6 +92,10 @@ func (worker *UserMentionWorker) ProcessNext(ctx context.Context) (bool, error) 
 	if completionErr != nil {
 		taskLogger.WarnContext(ctx, "user mention task failed", "error", completionErr)
 	} else {
+		if created {
+			worker.notifier.NotifyLists([]int64{task.RecipientUserID})
+		}
+
 		taskLogger.InfoContext(ctx, "user mention task completed")
 	}
 

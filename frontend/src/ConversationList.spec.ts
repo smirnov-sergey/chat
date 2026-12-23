@@ -244,6 +244,46 @@ test('shows accessible edit indicators for ordinary edited previews', async () =
   }
 })
 
+test('updates edited previews on list signals and reconnection while preserving read statuses', async () => {
+  const streams = stubEventSource()
+  const editedAt = '2026-12-15T10:05:00Z'
+  const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог'), peer_last_read_message_id: 12 }
+  const group = { ...groupConversation, last_message: { ...message(13, 9, 'Группа'), sender_user_id: 2 }, has_unread: true }
+  const personal = { ...favoritesConversation, last_message: message(14, 6, 'Заметка') }
+  const edited = [direct, group, personal].map((conversation) => ({
+    ...conversation,
+    last_message: { ...conversation.last_message, text: `${conversation.last_message.text} изменено`, edited_at: editedAt },
+  }))
+  const newest = { ...direct, last_message: { ...message(15, 8, 'Новое сообщение'), sender_user_id: 2 } }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([direct, group, personal]))
+    .mockResolvedValueOnce(Response.json(edited))
+    .mockResolvedValueOnce(Response.json([newest, { ...edited[1], last_message: { ...edited[1].last_message, text: 'Изменено после разрыва' } }, edited[2]]))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.find('.message-edited-indicator').exists()).toBe(false)
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.findAll('.conversation-preview').map((item) => item.text())).toEqual(edited.map((item) => item.last_message.text))
+  expect(wrapper.findAll('.message-edited-indicator')).toHaveLength(3)
+  expect(wrapper.get('#conversation-receipt-8').attributes('aria-label')).toBe('Прочитано')
+  expect(wrapper.get('#conversation-unread-9').text()).toBe('Непрочитано')
+  expect(wrapper.findAll('.conversation-list button').map((row) => row.attributes('aria-describedby'))).toEqual([
+    'conversation-edited-8 conversation-receipt-8', 'conversation-unread-9 conversation-edited-9', 'conversation-edited-6',
+  ])
+
+  streams[0].dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.findAll('.conversation-preview').map((item) => item.text())).toEqual(['Новое сообщение', 'Изменено после разрыва', 'Заметка изменено'])
+  expect(wrapper.find('#conversation-edited-8').exists()).toBe(false)
+  expect(wrapper.find('#conversation-receipt-8').exists()).toBe(false)
+  expect(wrapper.findAll('.message-edited-indicator')).toHaveLength(2)
+  expect(wrapper.get('#conversation-unread-9').text()).toBe('Непрочитано')
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
 test('shows read receipts only for outgoing ordinary previews in direct and group conversations', async () => {
   const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог'), has_unread: true, peer_last_read_message_id: 11 }
   const group = { ...groupConversation, last_message: message(13, 9, 'Группа'), group_max_read_message_id: 13 }

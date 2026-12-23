@@ -52,9 +52,9 @@ func (repo *TaskQueueRepository) LockNextUserMention(ctx context.Context, now ti
 	return &task, nil
 }
 
-// CompleteUserMention записывает уведомление и удаляет заблокированную задачу в той же транзакции.
-func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID int64) error {
-	if _, err := repo.tx.ExecContext(ctx, `
+// CompleteUserMention удаляет заблокированную задачу и сообщает, создано ли уведомление.
+func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID int64) (bool, error) {
+	result, err := repo.tx.ExecContext(ctx, `
 		INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
 		SELECT conversations_messages.conversation_id, task_queue_user_mentions.recipient_user_id,
 		       $3::text, conversations_messages.id, conversations_messages.created_at
@@ -65,8 +65,15 @@ func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID
 		  AND task_queue.kind = $2
 		  AND conversations_messages.deleted_at IS NULL
 		ON CONFLICT (conversation_message_id, recipient_user_id)
-		WHERE kind = 'user_mention' DO NOTHING`, taskID, taskKindNotifyUserMention, notification.KindUserMention); err != nil {
-		return fmt.Errorf("create queued mention notification: %w", err)
+		WHERE kind = 'user_mention' DO NOTHING`, taskID, taskKindNotifyUserMention, notification.KindUserMention)
+
+	if err != nil {
+		return false, fmt.Errorf("create queued mention notification: %w", err)
+	}
+
+	created, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("count created mention notifications: %w", err)
 	}
 
 	if _, err := repo.tx.ExecContext(ctx, `
@@ -75,10 +82,10 @@ func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID
 		WHERE task_queue.id = $1
 		  AND task_queue.kind = $2
 		  AND task_queue_user_mentions.task_id = task_queue.id`, taskID, taskKindNotifyUserMention); err != nil {
-		return fmt.Errorf("delete completed mention task: %w", err)
+		return false, fmt.Errorf("delete completed mention task: %w", err)
 	}
 
-	return nil
+	return created > 0, nil
 }
 
 func (repo *TaskQueueRepository) deleteUserMentionTasks(ctx context.Context, messageID int64, retainedUsernames []string) error {

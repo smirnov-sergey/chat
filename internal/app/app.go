@@ -161,7 +161,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	l.Info("PostgreSQL connected")
 	l.Info("HTTP server listening", "addr", listener.Addr().String())
 
-	mentionWorker := worker.NewUserMentionWorker(db, l.With("component", "user_mention_worker"))
+	mentionWorker := worker.NewUserMentionWorker(db, l.With("component", "user_mention_worker"), &subscriptions)
 	workerCtx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 

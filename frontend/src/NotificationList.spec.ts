@@ -113,6 +113,35 @@ test('refreshes loaded notification pages and removes deleted mentions', async (
   expect(wrapper.find('#notification-list > button').exists()).toBe(false)
 })
 
+test('reloads notification pagination after an edit creates and removes mentions', async () => {
+  const olderInvitation = { ...invitation, id: 5 }
+  const readTransfer = { ...transfer, read_at: transfer.created_at }
+  const newMention = { ...mention, id: 9, conversation_message_id: 10, created_at: '2026-12-15T11:00:00Z' }
+  const fetchMock = stubFetch(
+    Response.json({ notifications: [invitation, readTransfer], next_cursor: cursor }),
+    Response.json({ notifications: [mention, olderInvitation], next_cursor: null }),
+    Response.json({ notifications: [newMention, invitation], next_cursor: { id: invitation.id, created_at: invitation.created_at } }),
+    Response.json({ notifications: [readTransfer, olderInvitation], next_cursor: null }),
+  )
+  const wrapper = mount(NotificationList, { props: { revision: 0 } })
+  await flushPromises()
+  await wrapper.get('#notification-list > button').trigger('click')
+  await flushPromises()
+  await wrapper.setProps({ revision: 1 })
+  await flushPromises()
+  const query = new URL(fetchMock.mock.calls[3][0].url).searchParams
+  expect(query.get('before_id')).toBe(String(invitation.id))
+  expect(query.get('before_created_at')).toBe(invitation.created_at)
+  const items = wrapper.findAll('li')
+  expect(items).toHaveLength(4)
+  expect(items[0].get('.notification-title').text()).toBe('Вас упомянули в сообщении')
+  expect(items[0].get('time').attributes('datetime')).toBe(newMention.created_at)
+  expect(items[0].get('.notification-state').text()).toBe('Непрочитано')
+  expect(items[2].get('.notification-state').text()).toBe('Прочитано')
+  expect(items.filter((item) => item.get('.notification-title').text() === 'Вас упомянули в сообщении')).toHaveLength(1)
+  expect(wrapper.find('#notification-list > button').exists()).toBe(false)
+})
+
 test('refreshes again after a notification update arrives during loading', async () => {
   let finishLoad: ((response: Response) => void) | undefined
   const pendingLoad = new Promise<Response>((resolve) => { finishLoad = resolve })

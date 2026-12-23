@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"chat/internal/events"
 	"chat/internal/logger"
 	"chat/internal/model/conversation"
 	"chat/internal/model/notification"
@@ -24,7 +25,8 @@ func TestUserMentionWorkerRun(t *testing.T) {
 	defer cancel()
 	db, message, recipientID := enqueueMentionForWorker(t, ctx)
 
-	mentionWorker := worker.NewUserMentionWorker(db, slog.New(slog.DiscardHandler))
+	var subscriptions events.Subscriptions
+	mentionWorker := worker.NewUserMentionWorker(db, slog.New(slog.DiscardHandler), &subscriptions)
 	runCtx, stop := context.WithCancel(ctx)
 	finished := make(chan struct{})
 	go func() {
@@ -64,6 +66,88 @@ func TestUserMentionWorkerRun(t *testing.T) {
 	}
 }
 
+type mentionNotifierFunc func([]int64)
+
+func (notify mentionNotifierFunc) NotifyLists(userIDs []int64) {
+	notify(userIDs)
+}
+
+func TestUserMentionWorkerNotifiesAfterEdit(t *testing.T) {
+	for _, tt := range []struct {
+		name          string
+		alreadyExists bool
+	}{
+		{name: "new mention"},
+		{name: "existing notification", alreadyExists: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			db, userIDs := conversationTestDB(t, ctx)
+			ownerID, recipientID := userIDs[0], userIDs[1]
+			group := createGroupWithMembers(t, ctx, db, "Семья", ownerID, userIDs[1:2], time.Now().UTC())
+			store := repository.NewConversationMessageStore(db)
+			message, _, err := store.Create(ctx, group.ID, ownerID, "Без упоминания", newTestClientMessageID(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := store.Edit(ctx, group.ID, ownerID, message.ID, "@anna", time.Now().UTC(), "anna"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.ExecContext(ctx, "UPDATE task_queue SET available_at = $1", time.Now().UTC().Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if tt.alreadyExists {
+				if _, err := db.ExecContext(ctx, `
+					INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
+					VALUES ($1, $2, $3, $4, $5)`, group.ID, recipientID, notification.KindUserMention, message.ID, message.CreatedAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var subscriptions events.Subscriptions
+			first, unsubscribeFirst := subscriptions.SubscribeList(recipientID, []byte("recipient-session"))
+			defer unsubscribeFirst()
+			second, unsubscribeSecond := subscriptions.SubscribeList(recipientID, []byte("recipient-other-session"))
+			defer unsubscribeSecond()
+			owner, unsubscribeOwner := subscriptions.SubscribeList(ownerID, []byte("owner-session"))
+			defer unsubscribeOwner()
+			notifier := mentionNotifierFunc(func(userIDs []int64) {
+				items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), recipientID)
+				if len(items) != 1 || items[0].ConversationMessageID == nil || *items[0].ConversationMessageID != message.ID {
+					t.Fatalf("notifications at signal = %+v, want the committed notification for message %d", items, message.ID)
+				}
+				subscriptions.NotifyLists(userIDs)
+			})
+			mentionWorker := worker.NewUserMentionWorker(db, slog.New(slog.DiscardHandler), notifier)
+			if processed, err := mentionWorker.ProcessNext(ctx); err != nil || !processed {
+				t.Fatalf("process edited mention = (%v, %v), want success", processed, err)
+			}
+			for _, signals := range []<-chan struct{}{first, second} {
+				select {
+				case <-signals:
+					if tt.alreadyExists {
+						t.Error("received signal for an existing notification")
+					}
+				default:
+					if !tt.alreadyExists {
+						t.Error("recipient did not receive notification signal")
+					}
+				}
+			}
+			select {
+			case <-owner:
+				t.Error("owner received another user's notification signal")
+			default:
+			}
+			items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), recipientID)
+			if len(items) != 1 || items[0].ConversationMessageID == nil || *items[0].ConversationMessageID != message.ID {
+				t.Fatalf("notifications after editing = %+v, want the notification for message %d", items, message.ID)
+			}
+		})
+	}
+}
+
 func TestUserMentionWorkerRetries(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
@@ -92,7 +176,10 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 			}
 
 			var output bytes.Buffer
-			mentionWorker := worker.NewUserMentionWorker(db, logger.New(&output))
+			var subscriptions events.Subscriptions
+			signals, unsubscribe := subscriptions.SubscribeList(recipientID, []byte("recipient-session"))
+			defer unsubscribe()
+			mentionWorker := worker.NewUserMentionWorker(db, logger.New(&output), &subscriptions)
 			assertLog := func(level slog.Level, logMessage string, attempt int) {
 				t.Helper()
 				var entry struct {
@@ -129,6 +216,11 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 					t.Fatalf("process attempt %d = (%v, %v), want a saved failure", attempt, processed, err)
 				}
 				assertLog(slog.LevelWarn, "user mention task failed", attempt)
+				select {
+				case <-signals:
+					t.Fatal("received notification signal for a rolled back completion")
+				default:
+				}
 
 				var attempts, notifications int
 				var lastError string
@@ -165,6 +257,11 @@ func TestUserMentionWorkerRetries(t *testing.T) {
 					t.Fatalf("process recovered task = (%v, %v), want success", processed, err)
 				}
 				assertLog(slog.LevelInfo, "user mention task completed", tt.failures+1)
+				select {
+				case <-signals:
+				default:
+					t.Fatal("recipient did not receive a signal after recovery")
+				}
 				items := listTestNotifications(t, ctx, repository.NewNotificationRepository(db), recipientID)
 				if len(items) != 1 || items[0].ConversationMessageID == nil ||
 					*items[0].ConversationMessageID != message.ID || !items[0].CreatedAt.Equal(message.CreatedAt) {

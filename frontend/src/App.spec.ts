@@ -6,6 +6,8 @@ import ConversationHistory from './ConversationHistory.vue'
 import ConversationList from './ConversationList.vue'
 import GroupInvitations from './GroupInvitations.vue'
 import JoinGroupInvitation from './JoinGroupInvitation.vue'
+import type { ConversationMessage } from './api/conversations'
+import type { Notification } from './api/notifications'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
 
@@ -271,6 +273,73 @@ test('refreshes open notifications on conversation changes and stream reconnecti
   stream.dispatchEvent(new Event('conversations_changed'))
   await flushPromises()
   expect(notificationRequests()).toHaveLength(3)
+})
+
+test('refreshes group previews and mention notifications on edit and worker signals and after reconnecting', async () => {
+  const streams = stubEventSource()
+  const original = {
+    id: 2, conversation_id: group.id, sender_user_id: 2, kind: 'sent',
+    text: 'Сообщение без упоминания', created_at: '2026-12-15T10:00:00Z',
+  } satisfies ConversationMessage
+  let preview: ConversationMessage = original
+  const invitation = {
+    id: 1, conversation_id: group.id, conversation_message_id: null, kind: 'group_invitation',
+    read_at: original.created_at, created_at: original.created_at,
+  } satisfies Notification
+  const mention = { ...invitation, id: 2, conversation_message_id: original.id, kind: 'user_mention', read_at: null } satisfies Notification
+  let notifications: Notification[] = [invitation]
+  const fetchMock = stubFetch({ profile: Response.json(currentUser) })
+  const fallback = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (request) => {
+    switch (new URL(request.url).pathname) {
+      case '/api/conversations':
+        return Response.json([{ ...group, last_message: preview }])
+      case '/api/notifications':
+        return Response.json({ notifications, next_cursor: null })
+      default:
+        return fallback(request)
+    }
+  })
+  const wrapper = mount(App)
+  await flushPromises()
+  const toggle = wrapper.get('button[aria-expanded="false"]')
+  await toggle.trigger('click')
+  await flushPromises()
+  const stream = streams[0]
+  const panel = wrapper.get('#notification-list')
+  const mentionTitle = 'Вас упомянули в сообщении'
+  expect(panel.text()).not.toContain(mentionTitle)
+  expect(wrapper.get('.conversation-preview').text()).toBe(original.text)
+
+  preview = { ...original, text: `@${currentUser.username} Привет`, edited_at: '2026-12-15T10:05:00Z' }
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe(preview.text)
+  expect(wrapper.get('.conversation-preview-line .message-edited-indicator').text()).toBe('изменено')
+  expect(panel.text()).not.toContain(mentionTitle)
+
+  // The queued mention is committed after the edit and invalidates the recipient's list again.
+  notifications = [mention, invitation]
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(panel.get('li.notification-unread').text()).toContain(mentionTitle)
+
+  preview = { ...preview, text: 'Упоминание удалено', edited_at: '2026-12-15T10:06:00Z' }
+  notifications = [invitation]
+  stream.dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe(preview.text)
+  expect(panel.text()).not.toContain(mentionTitle)
+  expect(panel.get('.notification-state').text()).toBe('Прочитано')
+
+  preview = { ...preview, text: `@${currentUser.username} снова`, edited_at: '2026-12-15T10:07:00Z' }
+  notifications = [{ ...mention, id: 3 }, invitation]
+  stream.dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe(preview.text)
+  expect(wrapper.get('.conversation-preview-line .message-edited-indicator').text()).toBe('изменено')
+  expect(panel.get('li.notification-unread').text()).toContain(mentionTitle)
+  expect(fetchMock.mock.calls.filter(([request]) => new URL(request.url).pathname === '/api/notifications')).toHaveLength(5)
 })
 
 test('returns to login if the session expires while loading conversations', async () => {
