@@ -15,6 +15,9 @@ type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
   | { status: 'session-expired' | 'invalid-message' | 'unavailable' | 'conflict' | 'deleted' }
+type EditMessageResult =
+  | { status: 'edited'; message: ConversationMessage }
+  | { status: 'session-expired' | 'invalid-message' | 'forbidden' | 'not-found' }
 
 export async function listConversations(signal: AbortSignal): Promise<ConversationSummary[] | null> {
   const { data, response } = await apiClient.GET('/conversations', { signal })
@@ -565,6 +568,41 @@ export async function sendConversationMessage(
   }
 
   return { status: 'sent', message: data }
+}
+
+export async function editConversationMessage(
+  conversationId: number,
+  messageId: number,
+  text: string,
+  signal: AbortSignal,
+): Promise<EditMessageResult> {
+  const { data, response } = await apiClient.PATCH('/conversations/{id}/messages/{message_id}', {
+    params: { path: { id: conversationId, message_id: messageId } },
+    body: { text },
+    signal,
+  })
+
+  switch (response.status) {
+    case 400:
+    case 413:
+      return { status: 'invalid-message' }
+    case 401:
+      return { status: 'session-expired' }
+    case 403:
+      return { status: 'forbidden' }
+    case 404:
+      return { status: 'not-found' }
+  }
+  if (response.status !== 200 || data?.kind !== 'sent' || data.id !== messageId ||
+    data.conversation_id !== conversationId || data.text !== text ||
+    !Number.isInteger(data.sender_user_id) || data.sender_user_id <= 0 ||
+    typeof data.client_message_id !== 'string' || data.client_message_id.length === 0 ||
+    typeof data.created_at !== 'string' || Number.isNaN(Date.parse(data.created_at)) ||
+    (data.edited_at !== undefined && (typeof data.edited_at !== 'string' || Number.isNaN(Date.parse(data.edited_at))))) {
+    throw new Error(`Unexpected message editing response (HTTP ${response.status})`)
+  }
+
+  return { status: 'edited', message: data }
 }
 
 export async function deleteConversationMessage(

@@ -1,6 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import {
   deleteConversationMessage,
+  editConversationMessage,
   findDeletedConversationMessageIds,
   listGroupMessageReaders,
   loadConversationMessageContext,
@@ -17,6 +18,94 @@ test('returns deleted when a message send is rejected with HTTP 410', async () =
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ error: 'message deleted' }, { status: 410 })))
   await expect(sendConversationMessage(7, 'Привет', '0c9346c6-bc87-4a2d-b813-22c4110d3a14', new AbortController().signal))
     .resolves.toEqual({ status: 'deleted' })
+})
+
+const uneditedMessage: ConversationMessage = {
+  id: 50,
+  conversation_id: 7,
+  sender_user_id: 8,
+  sender_username: 'anna',
+  kind: 'sent',
+  client_message_id: '0c9346c6-bc87-4a2d-b813-22c4110d3a14',
+  text: '  Исправление 👋\n',
+  created_at: '2026-12-23T12:00:00Z',
+}
+const editedMessage: ConversationMessage = {
+  ...uneditedMessage,
+  edited_at: '2026-12-23T12:05:00Z',
+}
+
+test.each([
+  { name: 'edited message', message: editedMessage },
+  { name: 'unchanged message', message: uneditedMessage },
+])('returns the $name from the editing endpoint', async ({ message }) => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(message))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(editConversationMessage(7, 50, message.text, new AbortController().signal))
+    .resolves.toEqual({ status: 'edited', message })
+  expect(fetchMock).toHaveBeenCalledOnce()
+  const request = fetchMock.mock.calls[0][0]
+  const url = new URL(request.url)
+  expect(request.method).toBe('PATCH')
+  expect(url.pathname).toBe('/api/conversations/7/messages/50')
+  expect(url.search).toBe('')
+  expect(request.headers.get('Content-Type')).toContain('application/json')
+  expect(await request.json()).toEqual({ text: message.text })
+})
+
+test.each([
+  { status: 400, result: 'invalid-message' },
+  { status: 413, result: 'invalid-message' },
+  { status: 401, result: 'session-expired' },
+  { status: 403, result: 'forbidden' },
+  { status: 404, result: 'not-found' },
+])('returns $result for message editing HTTP $status', async ({ status, result }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(null, { status })))
+  await expect(editConversationMessage(7, 50, editedMessage.text, new AbortController().signal))
+    .resolves.toEqual({ status: result })
+})
+
+test.each([201, 415, 500])('rejects unexpected message editing HTTP %i', async (status) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(editedMessage, { status })))
+  await expect(editConversationMessage(7, 50, editedMessage.text, new AbortController().signal))
+    .rejects.toThrow(`Unexpected message editing response (HTTP ${status})`)
+})
+
+test.each([
+  { name: 'null response', body: null },
+  { name: 'wrong message', body: { ...editedMessage, id: 51 } },
+  { name: 'wrong conversation', body: { ...editedMessage, conversation_id: 9 } },
+  { name: 'system message', body: { ...editedMessage, kind: 'joined_by_link' } },
+  { name: 'different text', body: { ...editedMessage, text: 'Другой текст' } },
+  { name: 'invalid sender', body: { ...editedMessage, sender_user_id: 0 } },
+  { name: 'missing client message ID', body: { ...editedMessage, client_message_id: undefined } },
+  { name: 'invalid creation date', body: { ...editedMessage, created_at: 'invalid' } },
+  { name: 'invalid edit date', body: { ...editedMessage, edited_at: 'invalid' } },
+  { name: 'null edit date', body: { ...editedMessage, edited_at: null } },
+])('rejects message editing response with $name', async ({ body }) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(body)))
+  await expect(editConversationMessage(7, 50, editedMessage.text, new AbortController().signal))
+    .rejects.toThrow('Unexpected message editing response (HTTP 200)')
+})
+
+test('forwards cancellation to the message editing request', async () => {
+  const controller = new AbortController()
+  const fetchMock = vi.fn((request: Request) => new Promise<Response>((_, reject) => {
+    if (request.signal.aborted) {
+      reject(request.signal.reason)
+      return
+    }
+    request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true })
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const pending = editConversationMessage(7, 50, editedMessage.text, controller.signal)
+  const rejection = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  controller.abort()
+  await rejection
+  expect(fetchMock.mock.calls[0][0].signal.aborted).toBe(true)
 })
 
 test.each(['self', 'all'] as const)('deletes a message with scope %s', async (scope) => {
