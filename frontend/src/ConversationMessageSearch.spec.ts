@@ -39,6 +39,21 @@ test('searches only after submitting the trimmed query and displays the result',
   expect(wrapper.get('.search-result-text mark').text()).toBe('Привет')
 })
 
+test('shows the edit indicator and original time for edited search results', async () => {
+  const edited = { ...message, id: 13, text: 'Привет ещё раз!', edited_at: '2026-12-15T10:05:00Z' }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ messages: [edited, message], next_cursor: null })))
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  const result = wrapper.get('[data-search-result-id="13"]')
+  expect(result.get('.message-timestamp .message-edited-indicator').text()).toBe('изменено')
+  expect(result.get('time').attributes('datetime')).toBe(edited.created_at)
+  expect(result.get('mark').text()).toBe('Привет')
+  expect(wrapper.get('[data-search-result-id="12"]').find('.message-edited-indicator').exists()).toBe(false)
+})
+
 test.each(['', '  да  ', 'я'.repeat(101), 'abc\0'])('rejects invalid search input %s without a request', async (query) => {
   const fetchMock = vi.fn()
   vi.stubGlobal('fetch', fetchMock)

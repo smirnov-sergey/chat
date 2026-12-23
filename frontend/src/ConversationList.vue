@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
 import GroupSettings from './GroupSettings.vue'
+import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import UserAutocomplete from './UserAutocomplete.vue'
 import UserMultiSelect from './UserMultiSelect.vue'
@@ -75,6 +76,10 @@ function hasPreviewReadReceipt(conversation: ConversationSummary) {
     conversation.last_message.sender_user_id === props.currentUserId
 }
 
+function hasPreviewEditedIndicator(conversation: ConversationSummary) {
+  return conversation.last_message?.kind === 'sent' && Boolean(conversation.last_message.edited_at)
+}
+
 function isPreviewRead(conversation: ConversationSummary) {
   const marker = conversation.type === 'group'
     ? conversation.group_max_read_message_id
@@ -86,6 +91,9 @@ function conversationDescription(conversation: ConversationSummary) {
   const ids = []
   if (conversation.has_unread) {
     ids.push(`conversation-unread-${conversation.id}`)
+  }
+  if (hasPreviewEditedIndicator(conversation)) {
+    ids.push(`conversation-edited-${conversation.id}`)
   }
   if (hasPreviewReadReceipt(conversation)) {
     ids.push(`conversation-receipt-${conversation.id}`)
@@ -357,6 +365,10 @@ defineExpose({ refresh: load, openAfterRefresh })
                 </span>
                 <span v-if="conversation.last_message" class="conversation-preview-line">
                   <span class="conversation-preview">{{ conversation.last_message.text }}</span>
+                  <MessageEditedIndicator
+                    v-if="hasPreviewEditedIndicator(conversation)"
+                    :id="`conversation-edited-${conversation.id}`"
+                  />
                   <MessageReadReceipt
                     v-if="hasPreviewReadReceipt(conversation)"
                     :id="`conversation-receipt-${conversation.id}`"

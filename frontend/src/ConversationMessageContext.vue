@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import { findDeletedConversationMessageIds, loadConversationMessageContext, type ConversationMessage } from './api/conversations'
 
 type ContextState =
@@ -150,7 +151,10 @@ onUnmounted(() => activeRequest?.abort())
         >
           <div v-if="message.kind === 'sent'" class="context-message-meta">
             <span>{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
-            <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+            <span class="message-timestamp">
+              <MessageEditedIndicator v-if="message.edited_at" />
+              <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+            </span>
           </div>
           <p>{{ message.text }}</p>
         </li>

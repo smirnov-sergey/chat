@@ -4,6 +4,7 @@ import { getCurrentUser } from './api/auth'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
+import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
@@ -950,7 +951,10 @@ onUnmounted(() => {
                 </p>
                 <p class="message-text">{{ message.text }}</p>
                 <div v-if="message.kind === 'sent'" class="message-meta">
-                  <time :datetime="message.created_at">{{ messageTime.format(date) }}</time>
+                  <span class="message-timestamp">
+                    <MessageEditedIndicator v-if="message.edited_at" />
+                    <time :datetime="message.created_at">{{ messageTime.format(date) }}</time>
+                  </span>
                   <button
                     v-if="conversationType === 'group' && message.sender_user_id === currentUserId"
                     class="button message-readers-button"

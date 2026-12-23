@@ -269,6 +269,28 @@ test('shows direct read receipts only on outgoing ordinary messages', async () =
   expect(newerReceipt.attributes('aria-label')).toBe('Прочитано')
 })
 
+test.each(['direct', 'group', 'personal'] as const)('shows edit indicators next to the original time in %s history', async (conversationType) => {
+  const editedAt = '2026-12-15T10:05:00Z'
+  const edited = { ...savedMessage, id: 14, edited_at: editedAt }
+  const incoming = { ...savedMessage, id: 13, sender_user_id: 2, edited_at: editedAt }
+  const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
+  const messages = conversationType === 'personal' ? [edited, savedMessage] : [edited, incoming, savedMessage, system]
+  stubFetch(messages)
+  const wrapper = await openHistory(true, conversationType)
+
+  const editedMessages = conversationType === 'personal' ? [edited] : [edited, incoming]
+  for (const message of editedMessages) {
+    const timestamp = wrapper.get(`[data-message-id="${message.id}"] .message-timestamp`)
+    expect(timestamp.get('.message-edited-indicator').text()).toBe('изменено')
+    expect(timestamp.get('time').attributes('datetime')).toBe(message.created_at)
+  }
+  expect(wrapper.findAll('.message-edited-indicator')).toHaveLength(editedMessages.length)
+  expect(wrapper.get('[data-message-id="12"]').find('.message-edited-indicator').exists()).toBe(false)
+  if (conversationType !== 'personal') {
+    expect(wrapper.get('[data-message-id="11"]').find('.message-edited-indicator').exists()).toBe(false)
+  }
+})
+
 test('shows group read receipts and allows their status to regress when membership changes', async () => {
   const newer = { ...savedMessage, id: 14 }
   const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }

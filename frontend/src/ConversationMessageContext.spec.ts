@@ -19,9 +19,10 @@ function openContext() {
 test('focuses and positions the selected message among ordinary and system records', async () => {
   const earlier = { ...message, id: 11, kind: 'joined_by_link', text: 'Вступление в группу' }
   const later = { ...message, id: 13, text: 'Следующее' }
+  const edited = { ...message, edited_at: '2026-12-15T10:05:00Z' }
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ messages: [earlier], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ messages: [message, later], next_cursor: null })))
+    .mockResolvedValueOnce(Response.json({ messages: [edited, later], next_cursor: null })))
   const focus = vi.spyOn(HTMLElement.prototype, 'focus')
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(100)
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(40)
@@ -37,6 +38,9 @@ test('focuses and positions the selected message among ordinary and system recor
   expect(rows[0].find('time').exists()).toBe(false)
   expect(rows[1].classes()).toContain('context-message-selected')
   expect(rows[1].get('time').attributes('datetime')).toBe(message.created_at)
+  expect(rows[1].get('.message-timestamp .message-edited-indicator').text()).toBe('изменено')
+  expect(rows[0].find('.message-edited-indicator').exists()).toBe(false)
+  expect(rows[2].find('.message-edited-indicator').exists()).toBe(false)
   expect(focus).toHaveBeenCalledWith({ preventScroll: true })
   expect(wrapper.get('.message-context-body').element.scrollTop).toBe(120)
 })

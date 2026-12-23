@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
+import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import { findDeletedConversationMessageIds, searchConversationMessages, type ConversationMessagePage } from './api/conversations'
 
 type SearchState =
@@ -262,7 +263,10 @@ onUnmounted(() => activeRequest?.abort())
             >
               <span class="search-result-meta">
                 <span class="search-result-author">{{ message.sender_username || `Пользователь ${message.sender_user_id}` }}</span>
-                <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+                <span class="message-timestamp">
+                  <MessageEditedIndicator v-if="message.kind === 'sent' && message.edited_at" />
+                  <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
+                </span>
               </span>
               <span class="search-result-text">
                 <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">

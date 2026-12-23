@@ -220,6 +220,30 @@ test('shows a message preview and keeps the conversation forms collapsed by defa
   ])
 })
 
+test('shows accessible edit indicators for ordinary edited previews', async () => {
+  const editedAt = '2026-12-15T10:05:00Z'
+  const direct = { ...aliceConversation, last_message: { ...message(12, 8, 'Диалог'), edited_at: editedAt } }
+  const group = { ...groupConversation, last_message: { ...message(13, 9, 'Группа'), sender_user_id: 2, edited_at: editedAt } }
+  const personal = { ...favoritesConversation, last_message: { ...message(14, 6, 'Заметка'), edited_at: editedAt } }
+  const unedited = { ...aliceConversation, id: 20, last_message: message(15, 20, 'Без изменений') }
+  const system = { ...groupConversation, id: 21, last_message: { ...message(16, 21, 'Системное'), kind: 'joined_by_link' } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, personal, unedited, system])))
+
+  const wrapper = mountList()
+  await flushPromises()
+  const rows = wrapper.findAll('.conversation-list button')
+  for (const [index, conversation] of [direct, group, personal].entries()) {
+    const indicatorId = `conversation-edited-${conversation.id}`
+    expect(rows[index].get(`#${indicatorId}`).text()).toBe('изменено')
+    expect(rows[index].attributes('aria-describedby')?.split(' ')).toContain(indicatorId)
+    expect(rows[index].get('.conversation-preview').text()).toBe(conversation.last_message.text)
+  }
+  expect(rows[0].attributes('aria-describedby')).toBe('conversation-edited-8 conversation-receipt-8')
+  for (const row of rows.slice(3)) {
+    expect(row.find('.message-edited-indicator').exists()).toBe(false)
+  }
+})
+
 test('shows read receipts only for outgoing ordinary previews in direct and group conversations', async () => {
   const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог'), has_unread: true, peer_last_read_message_id: 11 }
   const group = { ...groupConversation, last_message: message(13, 9, 'Группа'), group_max_read_message_id: 13 }
