@@ -12,14 +12,16 @@ import (
 
 func TestToConversationMessageResponse(t *testing.T) {
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
+	editedAt := time.Date(2026, 11, 23, 16, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60))
 	message := conversation.Message{
 		ID: 9, ConversationID: 7, SenderUserID: 42, SenderUsername: "anna", Kind: conversation.MessageKindSent, Text: " Привет\n", ClientMessageID: &clientMessageID,
 		CreatedAt:        time.Date(2026, 11, 23, 15, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60)),
+		EditedAt:         &editedAt,
 		OriginalTextHash: make([]byte, 32),
 	}
 	original := message
 	response := dto.ToConversationMessageResponse(&message)
-	if !reflect.DeepEqual(message, original) || response.CreatedAt.Location() != time.UTC {
+	if !reflect.DeepEqual(message, original) || response.CreatedAt.Location() != time.UTC || response.EditedAt == nil || response.EditedAt.Location() != time.UTC {
 		t.Fatal("conversion must use UTC without modifying the source")
 	}
 	data, err := json.Marshal(response)
@@ -34,6 +36,7 @@ func TestToConversationMessageResponse(t *testing.T) {
 		"id": "9", "conversation_id": "7", "sender_user_id": "42", "sender_username": `"anna"`, "kind": `"sent"`,
 		"client_message_id": `"0c9346c6-bc87-4a2d-b813-22c4110d3a14"`,
 		"text":              `" Привет\n"`, "created_at": `"2026-11-23T12:00:00.123456Z"`,
+		"edited_at": `"2026-11-23T13:00:00.123456Z"`,
 	}
 	if len(fields) != len(want) {
 		t.Fatalf("unexpected fields: %s", data)
@@ -41,6 +44,23 @@ func TestToConversationMessageResponse(t *testing.T) {
 	for name, value := range want {
 		if string(fields[name]) != value {
 			t.Errorf("field %s = %s, want %s", name, fields[name], value)
+		}
+	}
+}
+
+func TestToConversationMessageResponseOmitsAbsentEditedAt(t *testing.T) {
+	for _, kind := range []conversation.MessageKind{conversation.MessageKindSent, conversation.MessageKindJoinedByLink} {
+		message := conversation.Message{Kind: kind}
+		data, err := json.Marshal(dto.ToConversationMessageResponse(&message))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := fields["edited_at"]; ok {
+			t.Fatalf("unedited message contains edit timestamp: %s", data)
 		}
 	}
 }

@@ -600,7 +600,23 @@ export interface paths {
         delete: operations["deleteConversationMessage"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Редактирование сообщения
+         * @description Изменяет текст собственного обычного сообщения в прямом диалоге,
+         *     группе или «Избранном». Автор определяется по cookie chat_session.
+         *     Системные записи, чужие сообщения, сообщения недоступных переписок
+         *     и сообщения, удалённые у автора или у всех, дают одинаковый 404.
+         *     Сессия проверяется до разбора ID и тела запроса.
+         *     Текст проверяется по правилам отправки и сохраняется без нормализации.
+         *     При изменении текста обновляется edited_at, а ID, UUID клиента,
+         *     дата создания и отметки чтения сохраняются. Упоминания, задачи и
+         *     уведомления согласуются с новым текстом в одной транзакции.
+         *     После фиксации изменения текущие участники получают messages_edited
+         *     и conversations_changed. Повтор с текущим текстом возвращает 200
+         *     без изменения edited_at и новых SSE-сигналов.
+         *     Сессия не продлевается, Set-Cookie не выдаётся.
+         */
+        patch: operations["editConversationMessage"];
         trace?: never;
     };
     "/conversations/{id}/messages/{message_id}/readers": {
@@ -699,8 +715,9 @@ export interface paths {
          *     сохраняются в одной транзакции. Уведомления появляются после фоновой обработки.
          *     Ответ 201 означает сохранение в БД, но не доставку или прочтение собеседником.
          *     UUID v4 задаётся клиентом перед первой отправкой и повторно используется для той же попытки.
-         *     Повтор с тем же UUID, автором, перепиской и текстом возвращает активное сообщение с 201.
-         *     Тот же UUID с другим текстом даёт 409 для активного сообщения.
+         *     Повтор с тем же UUID, автором, перепиской и первоначальным текстом возвращает
+         *     актуальное активное сообщение с 201, в том числе после редактирования.
+         *     Тот же UUID с текстом, отличным от первоначального, даёт 409 для активного сообщения.
          *     Повтор отправки удалённого для автора сообщения даёт 410. Новый UUID создаёт отдельное сообщение.
          *     Межсайтовые запросы браузера запрещены; UI и API должны иметь один origin.
          *     CLI без Origin и Sec-Fetch-Site допустим.
@@ -732,6 +749,7 @@ export interface paths {
          *     получают открытые потоки списка всех текущих участников переписки.
          *     При удалении сообщения у себя сигнал получают все сессии автора,
          *     при удалении у всех — сессии текущих участников переписки.
+         *     При изменении текста сообщения сигнал получают сессии текущих участников переписки.
          *     Несколько изменений могут дать один сигнал. Комментарий `: heartbeat`
          *     поддерживает активность соединения.
          *
@@ -765,14 +783,17 @@ export interface paths {
          *     Событие `messages_deleted` с данными `{}` сообщает об изменении видимости
          *     истории из-за удаления. Оно отправляется сессиям автора при self и
          *     сессиям текущих участников при all.
+         *     Событие `messages_edited` с данными `{}` сообщает об изменении текста
+         *     и отправляется сессиям текущих участников переписки.
          *     Несколько сообщений могут дать один сигнал. Комментарий `: heartbeat`
          *     поддерживает активность соединения.
          *     При открытии или переподключении сначала устанавливается поток, затем
          *     клиент дочитывает историю через `after_id` от последнего полученного ID.
          *     После каждого `messages_changed` клиент повторяет чтение с новым курсором.
-         *     После `messages_deleted` и при переподключении для обнаружения пропущенных
-         *     удалений клиент должен перечитывать ранее загруженные диапазоны истории.
-         *     Отдельного курсора удалений и воспроизведения событий сервер не предоставляет.
+         *     После `messages_deleted`, `messages_edited` и при переподключении клиент
+         *     должен перечитывать ранее загруженные диапазоны истории, чтобы обнаружить
+         *     удаления и изменения текста. Отдельного курсора изменений и воспроизведения
+         *     событий сервер не предоставляет.
          *     Поток закрывается при истечении сессии или выходе из неё через
          *     `POST /auth/logout`. Повторное подключение с такой сессией возвращает 401.
          *     При выходе из группы или исключении из неё открытые подписки пользователя
@@ -1030,6 +1051,14 @@ export interface components {
              */
             text: string;
         };
+        ConversationMessageEditRequest: {
+            /**
+             * @description Новый текст сообщения. Действуют те же правила, что при отправке.
+             * @example Привет!
+             *     Как настроение?
+             */
+            text: string;
+        };
         ConversationMessageResponse: {
             /**
              * Format: int64
@@ -1048,7 +1077,7 @@ export interface components {
              */
             sender_user_id: number;
             /**
-             * @description Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории и при повторной отправке сохранённого сообщения.
+             * @description Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории, поиске, редактировании и повторной отправке сохранённого сообщения.
              * @example anna
              */
             sender_username?: string;
@@ -1075,6 +1104,12 @@ export interface components {
              * @example 2026-11-23T12:00:00.123456Z
              */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description Дата последнего изменения текста в UTC. Отсутствует у сообщений без редактирования и системных записей.
+             * @example 2026-11-23T12:05:00.123456Z
+             */
+            edited_at?: string;
         };
         ConversationDirectRequest: {
             /**
@@ -3068,6 +3103,102 @@ export interface operations {
             500: components["responses"]["ConversationInternalError"];
         };
     };
+    editConversationMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        /** @description Один JSON-объект в корректном UTF-8, не более 65536 байт; неизвестные поля запрещены. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConversationMessageEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Актуальное сообщение после редактирования или повторного запроса с текущим текстом. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationMessageResponse"];
+                };
+            };
+            /** @description Некорректный ID, JSON, UTF-8, неизвестное поле или недопустимый текст. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["ConversationUnauthorized"];
+            /** @description Запрос пришёл с чужого сайта. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "cross-origin request blocked"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Сообщение отсутствует или недоступно для редактирования текущему пользователю. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "conversation not found"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Тело запроса превышает 65536 байт. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "request body too large"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Отсутствует или некорректен Content-Type application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "Content-Type must be application/json"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["ConversationInternalError"];
+        };
+    };
     listGroupMessageReaders: {
         parameters: {
             query?: never;
@@ -3289,7 +3420,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Этот UUID уже использован для сообщения с другим текстом в пределах переписки и отправителя. */
+            /** @description Этот UUID уже использован для первоначальной отправки с другим текстом в пределах переписки и отправителя. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3404,6 +3535,9 @@ export interface operations {
                      *     data: {}
                      *
                      *     event: messages_deleted
+                     *     data: {}
+                     *
+                     *     event: messages_edited
                      *     data: {}
                      */
                     "text/event-stream": string;

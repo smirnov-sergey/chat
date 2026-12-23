@@ -1566,6 +1566,116 @@ paths:
           $ref: '#/components/responses/ConversationInternalError'
 
   /conversations/{id}/messages/{message_id}:
+    patch:
+      summary: Редактирование сообщения
+      operationId: editConversationMessage
+      description: |
+        Изменяет текст собственного обычного сообщения в прямом диалоге,
+        группе или «Избранном». Автор определяется по cookie chat_session.
+        Системные записи, чужие сообщения, сообщения недоступных переписок
+        и сообщения, удалённые у автора или у всех, дают одинаковый 404.
+        Сессия проверяется до разбора ID и тела запроса.
+        Текст проверяется по правилам отправки и сохраняется без нормализации.
+        При изменении текста обновляется edited_at, а ID, UUID клиента,
+        дата создания и отметки чтения сохраняются. Упоминания, задачи и
+        уведомления согласуются с новым текстом в одной транзакции.
+        После фиксации изменения текущие участники получают messages_edited
+        и conversations_changed. Повтор с текущим текстом возвращает 200
+        без изменения edited_at и новых SSE-сигналов.
+        Сессия не продлевается, Set-Cookie не выдаётся.
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+        - name: message_id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+            maximum: 9223372036854775807
+      requestBody:
+        required: true
+        description: Один JSON-объект в корректном UTF-8, не более 65536 байт; неизвестные поля запрещены.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConversationMessageEditRequest'
+      responses:
+        '200':
+          description: Актуальное сообщение после редактирования или повторного запроса с текущим текстом.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConversationMessageResponse'
+        '400':
+          description: Некорректный ID, JSON, UTF-8, неизвестное поле или недопустимый текст.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidConversationID:
+                  value:
+                    error: invalid conversation ID
+                invalidMessageID:
+                  value:
+                    error: invalid message ID
+                invalidBody:
+                  value:
+                    error: invalid request body
+                invalidText:
+                  value:
+                    error: message text must contain 1 to 4000 Unicode code points, must not be whitespace-only or contain U+0000
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '403':
+          description: Запрос пришёл с чужого сайта.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: cross-origin request blocked
+        '404':
+          description: Сообщение отсутствует или недоступно для редактирования текущему пользователю.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: conversation not found
+        '413':
+          description: Тело запроса превышает 65536 байт.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: request body too large
+        '415':
+          description: Отсутствует или некорректен Content-Type application/json.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: Content-Type must be application/json
+        '500':
+          $ref: '#/components/responses/ConversationInternalError'
     delete:
       summary: Удаление сообщения
       operationId: deleteConversationMessage
@@ -1911,8 +2021,9 @@ paths:
         сохраняются в одной транзакции. Уведомления появляются после фоновой обработки.
         Ответ 201 означает сохранение в БД, но не доставку или прочтение собеседником.
         UUID v4 задаётся клиентом перед первой отправкой и повторно используется для той же попытки.
-        Повтор с тем же UUID, автором, перепиской и текстом возвращает активное сообщение с 201.
-        Тот же UUID с другим текстом даёт 409 для активного сообщения.
+        Повтор с тем же UUID, автором, перепиской и первоначальным текстом возвращает
+        актуальное активное сообщение с 201, в том числе после редактирования.
+        Тот же UUID с текстом, отличным от первоначального, даёт 409 для активного сообщения.
         Повтор отправки удалённого для автора сообщения даёт 410. Новый UUID создаёт отдельное сообщение.
         Межсайтовые запросы браузера запрещены; UI и API должны иметь один origin.
         CLI без Origin и Sec-Fetch-Site допустим.
@@ -1985,7 +2096,7 @@ paths:
               example:
                 error: conversation not found
         '409':
-          description: Этот UUID уже использован для сообщения с другим текстом в пределах переписки и отправителя.
+          description: Этот UUID уже использован для первоначальной отправки с другим текстом в пределах переписки и отправителя.
           content:
             application/json:
               schema:
@@ -2034,6 +2145,7 @@ paths:
         получают открытые потоки списка всех текущих участников переписки.
         При удалении сообщения у себя сигнал получают все сессии автора,
         при удалении у всех — сессии текущих участников переписки.
+        При изменении текста сообщения сигнал получают сессии текущих участников переписки.
         Несколько изменений могут дать один сигнал. Комментарий `: heartbeat`
         поддерживает активность соединения.
 
@@ -2077,14 +2189,17 @@ paths:
         Событие `messages_deleted` с данными `{}` сообщает об изменении видимости
         истории из-за удаления. Оно отправляется сессиям автора при self и
         сессиям текущих участников при all.
+        Событие `messages_edited` с данными `{}` сообщает об изменении текста
+        и отправляется сессиям текущих участников переписки.
         Несколько сообщений могут дать один сигнал. Комментарий `: heartbeat`
         поддерживает активность соединения.
         При открытии или переподключении сначала устанавливается поток, затем
         клиент дочитывает историю через `after_id` от последнего полученного ID.
         После каждого `messages_changed` клиент повторяет чтение с новым курсором.
-        После `messages_deleted` и при переподключении для обнаружения пропущенных
-        удалений клиент должен перечитывать ранее загруженные диапазоны истории.
-        Отдельного курсора удалений и воспроизведения событий сервер не предоставляет.
+        После `messages_deleted`, `messages_edited` и при переподключении клиент
+        должен перечитывать ранее загруженные диапазоны истории, чтобы обнаружить
+        удаления и изменения текста. Отдельного курсора изменений и воспроизведения
+        событий сервер не предоставляет.
         Поток закрывается при истечении сессии или выходе из неё через
         `POST /auth/logout`. Повторное подключение с такой сессией возвращает 401.
         При выходе из группы или исключении из неё открытые подписки пользователя
@@ -2116,7 +2231,7 @@ paths:
             text/event-stream:
               schema:
                 type: string
-              example: ": connected\n\nevent: messages_changed\ndata: {}\n\nevent: messages_deleted\ndata: {}\n\n"
+              example: ": connected\n\nevent: messages_changed\ndata: {}\n\nevent: messages_deleted\ndata: {}\n\nevent: messages_edited\ndata: {}\n\n"
         '400':
           description: Некорректный ID переписки.
           content:
@@ -2730,6 +2845,18 @@ components:
             Лимит считается в Unicode-кодовых точках (rune), включая пробелы
             и переносы строк. Текст не обрезается и не нормализуется.
           example: "Привет!\nКак дела?"
+    ConversationMessageEditRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - text
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Новый текст сообщения. Действуют те же правила, что при отправке.
+          example: "Привет!\nКак настроение?"
     ConversationMessageResponse:
       type: object
       additionalProperties: false
@@ -2759,7 +2886,7 @@ components:
           example: 42
         sender_username:
           type: string
-          description: Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории и при повторной отправке сохранённого сообщения.
+          description: Текущее имя пользователя (username) автора сообщения или инициатора системной записи. Возвращается при чтении истории, поиске, редактировании и повторной отправке сохранённого сообщения.
           minLength: 3
           maxLength: 32
           example: anna
@@ -2781,6 +2908,11 @@ components:
           format: date-time
           description: Дата создания сообщения в UTC, с точностью хранения PostgreSQL.
           example: '2026-11-23T12:00:00.123456Z'
+        edited_at:
+          type: string
+          format: date-time
+          description: Дата последнего изменения текста в UTC. Отсутствует у сообщений без редактирования и системных записей.
+          example: '2026-11-23T12:05:00.123456Z'
     ConversationDirectRequest:
       type: object
       additionalProperties: false

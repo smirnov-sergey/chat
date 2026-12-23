@@ -11,6 +11,10 @@ type ConversationMessageRequest struct {
 	ClientMessageID string `json:"client_message_id"`
 }
 
+type ConversationMessageEditRequest struct {
+	Text string `json:"text"`
+}
+
 type ConversationReadMarkerRequest struct {
 	MessageID int64 `json:"message_id"`
 }
@@ -37,6 +41,7 @@ type ConversationMessageResponse struct {
 	Kind            conversation.MessageKind `json:"kind"`
 	Text            string                   `json:"text"`
 	CreatedAt       time.Time                `json:"created_at"`
+	EditedAt        *time.Time               `json:"edited_at,omitempty"`
 }
 
 func ToConversationMessageResponse(message *conversation.Message) ConversationMessageResponse {
@@ -52,6 +57,11 @@ func ToConversationMessageResponse(message *conversation.Message) ConversationMe
 
 	if message.ClientMessageID != nil {
 		response.ClientMessageID = *message.ClientMessageID
+	}
+
+	if message.EditedAt != nil {
+		editedAt := message.EditedAt.UTC()
+		response.EditedAt = &editedAt
 	}
 
 	return response

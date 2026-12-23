@@ -30,6 +30,10 @@ func (fakeConversationMessageService) Delete(context.Context, int64, int64, int6
 	panic("unexpected Delete call")
 }
 
+func (fakeConversationMessageService) Edit(context.Context, int64, int64, int64, string) (*conversation.Message, error) {
+	panic("unexpected Edit call")
+}
+
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }

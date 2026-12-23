@@ -16,11 +16,16 @@ import (
 
 type fakeConversationMessageService struct {
 	create                  func(context.Context, int64, int64, string, string) (*conversation.Message, error)
+	edit                    func(context.Context, int64, int64, int64, string) (*conversation.Message, error)
 	list                    func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
 	search                  func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker       func(context.Context, int64, int64, int64) error
 	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
 	delete                  func(context.Context, int64, int64, int64, conversation.MessageDeletionScope) error
+}
+
+func (fake fakeConversationMessageService) Edit(ctx context.Context, conversationID, userID, messageID int64, text string) (*conversation.Message, error) {
+	return fake.edit(ctx, conversationID, userID, messageID, text)
 }
 
 func (fake fakeConversationMessageService) Delete(ctx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope) error {

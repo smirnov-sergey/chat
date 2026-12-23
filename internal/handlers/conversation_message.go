@@ -17,6 +17,7 @@ const maxConversationReadMarkerBodyBytes = 4 << 10
 
 type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string) (*conversation.Message, error)
+	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
 	Search(ctx context.Context, conversationID, currentUserID int64, query string, beforeID *int64) (*conversation.MessagePage, error)
@@ -70,6 +71,52 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 	}
 
 	writeJSON(w, http.StatusCreated, dto.ToConversationMessageResponse(message))
+}
+
+func (h *ConversationMessageHandler) Edit(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+
+	ctx := r.Context()
+	currentUserID, ok := userIDFromContext(ctx)
+	if !ok {
+		handleError(w, session.ErrInvalid)
+		return
+	}
+
+	conversationID, ok := parsePositiveID(r.PathValue("id"))
+	if !ok {
+		handleError(w, errInvalidConversationID)
+		return
+	}
+
+	messageID, ok := parsePositiveID(r.PathValue("message_id"))
+	if !ok {
+		handleError(w, errInvalidMessageID)
+		return
+	}
+
+	var request *dto.ConversationMessageEditRequest
+	if err := decodeJSONRequest(w, r, maxConversationMessageBodyBytes, &request); err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if request == nil {
+		handleError(w, errInvalidRequestBody)
+		return
+	}
+
+	message, err := h.conversationMessageService.Edit(ctx, conversationID, currentUserID, messageID, request.Text)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+
+	if writer, ok := w.(*statusResponseWriter); ok {
+		writer.conversationMessageID = message.ID
+	}
+
+	writeJSON(w, http.StatusOK, dto.ToConversationMessageResponse(message))
 }
 
 func (h *ConversationMessageHandler) Delete(w http.ResponseWriter, r *http.Request) {
