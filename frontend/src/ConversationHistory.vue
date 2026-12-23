@@ -5,10 +5,12 @@ import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
+import MessageEditingDialog from './MessageEditingDialog.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
   deleteConversationMessage,
+  editConversationMessage,
   findDeletedConversationMessageIds,
   listConversationMessages,
   openConversationEvents,
@@ -63,6 +65,11 @@ const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
 const deletionPending = ref(false)
 const deletionError = ref('')
+const editingMessage = ref<{ id: number; text: string } | null>(null)
+const editingPending = ref(false)
+const editingError = ref('')
+let editingRequest: AbortController | undefined
+const editedMessageRevisions = new Map<number, number>()
 const deletedMessageIds = new Set<number>()
 const composer = useTemplateRef('composer')
 const state = ref<HistoryState>({ status: 'loading' })
@@ -145,6 +152,9 @@ watch(() => props.isVisible, (visible) => {
     readersMessageId.value = null
     deletionMessageId.value = null
     deletionError.value = ''
+    if (editingMessage.value !== null) {
+      void closeMessageEditing()
+    }
     searchOpen.value = false
     searchScrollPosition = undefined
   }
@@ -212,11 +222,94 @@ async function closeMessageReaders() {
 }
 
 function openMessageDeletion(message: ConversationMessage) {
-  if (message.kind !== 'sent' || message.sender_user_id !== props.currentUserId || deletionPending.value) {
+  if (message.kind !== 'sent' || message.sender_user_id !== props.currentUserId || deletionPending.value || editingMessage.value !== null) {
     return
   }
   deletionMessageId.value = message.id
   deletionError.value = ''
+}
+
+function openMessageEditing(message: ConversationMessage) {
+  if (!props.isVisible || message.kind !== 'sent' || message.sender_user_id !== props.currentUserId ||
+    editingMessage.value !== null || deletionMessageId.value !== null || deletionPending.value) {
+    return
+  }
+  editingMessage.value = { id: message.id, text: message.text }
+  editingError.value = ''
+}
+
+async function closeMessageEditing() {
+  const messageId = editingMessage.value?.id
+  editingRequest?.abort()
+  editingRequest = undefined
+  editingMessage.value = null
+  editingPending.value = false
+  editingError.value = ''
+  await nextTick()
+  if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
+    const history = historyBody.value
+    const button = history?.querySelector<HTMLButtonElement>(`[data-edit-message-id="${messageId}"]`)
+    const focusTarget = button ?? history
+    focusTarget?.focus({ preventScroll: true })
+  }
+}
+
+async function confirmMessageEditing(text: string) {
+  const message = editingMessage.value
+  if (message === null || editingPending.value) {
+    return
+  }
+  const request = new AbortController()
+  editingRequest = request
+  editingPending.value = true
+  editingError.value = ''
+  try {
+    const result = await editConversationMessage(props.conversationId, message.id, text, request.signal)
+    if (request.signal.aborted || controller.signal.aborted) {
+      return
+    }
+    switch (result.status) {
+      case 'edited': {
+        const history = state.value
+        if (history.status === 'ready') {
+          const scroller = historyBody.value
+          const anchor = scroller && !followLatest.value
+            ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
+              element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+            : undefined
+          const anchorTop = anchor?.getBoundingClientRect().top
+          editedMessageRevisions.set(message.id, ++reconciliationRevision)
+          state.value = { ...history, messages: history.messages.map((item) => item.id === message.id ? result.message : item) }
+          editingRequest = undefined
+          await closeMessageEditing()
+          if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
+            props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
+            scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
+          }
+        }
+        break
+      }
+      case 'session-expired':
+        emit('session-expired')
+        break
+      case 'invalid-message':
+        editingError.value = 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.'
+        break
+      case 'not-found':
+      case 'forbidden':
+        editingError.value = 'Сообщение недоступно для редактирования.'
+        break
+    }
+  } catch {
+    if (!request.signal.aborted && !controller.signal.aborted) {
+      editingError.value = 'Не удалось подтвердить редактирование. Попробуйте ещё раз.'
+    }
+  } finally {
+    if (editingRequest === request) {
+      editingRequest = undefined
+      editingPending.value = false
+    }
+  }
 }
 
 async function closeMessageDeletion() {
@@ -279,6 +372,7 @@ async function removeDeletedMessages(messageIds: number[]) {
   // A history request started before deletion may still return a deleted message.
   for (const id of removedIds) {
     deletedMessageIds.add(id)
+    editedMessageRevisions.delete(id)
   }
   const history = state.value
   if (history.status !== 'ready') {
@@ -327,6 +421,8 @@ async function removeDeletedMessages(messageIds: number[]) {
   state.value = { ...history, messages: remaining }
   if (deletionMessageId.value !== null && removedIds.has(deletionMessageId.value)) {
     await closeMessageDeletion()
+  } else if (editingMessage.value !== null && removedIds.has(editingMessage.value.id)) {
+    await closeMessageEditing()
   } else {
     await nextTick()
   }
@@ -477,7 +573,7 @@ async function load() {
   }
 }
 
-function mergeMessages(messages: ConversationMessage[]) {
+function mergeMessages(messages: ConversationMessage[], revision: number) {
   const history = state.value
   if (history.status !== 'ready' || messages.length === 0) {
     return
@@ -487,6 +583,10 @@ function mergeMessages(messages: ConversationMessage[]) {
   let pendingNewMessages = newMessages.value
   for (const message of messages) {
     if (deletedMessageIds.has(message.id)) {
+      continue
+    }
+    // A request started before a confirmed edit may still contain the original text.
+    if (revision < (editedMessageRevisions.get(message.id) ?? 0)) {
       continue
     }
     if (!followLatest.value && message.id > latestIdAtOpen && message.kind === 'sent' &&
@@ -524,7 +624,7 @@ async function loadNewMessages() {
         throw new Error('Message history cursor did not advance')
       }
       lastHistoryId.value = page.next_cursor ?? page.messages.at(-1)?.id ?? lastHistoryId.value
-      mergeMessages(page.messages)
+      mergeMessages(page.messages, revision)
       if (page.messages.length > 0 && revision !== reconciliationRevision) {
         void reconcileLoadedHistory()
       }
@@ -773,7 +873,7 @@ async function send() {
     }
     if (result.status === 'sent') {
       followLatest.value = true
-      mergeMessages([result.message])
+      mergeMessages([result.message], revision)
       draft.value = ''
       if (revision !== reconciliationRevision) {
         void reconcileLoadedHistory()
@@ -858,6 +958,7 @@ onUnmounted(() => {
     window.cancelAnimationFrame(readFrame)
   }
   events?.close()
+  editingRequest?.abort()
   controller.abort()
 })
 </script>
@@ -974,12 +1075,22 @@ onUnmounted(() => {
                   />
                   <button
                     v-if="message.sender_user_id === currentUserId"
+                    class="button message-edit-button"
+                    type="button"
+                    :data-edit-message-id="message.id"
+                    aria-label="Редактировать сообщение"
+                    aria-haspopup="dialog"
+                    :disabled="deletionPending || editingPending"
+                    @click="openMessageEditing(message)"
+                  >Редактировать</button>
+                  <button
+                    v-if="message.sender_user_id === currentUserId"
                     class="button message-delete-button"
                     type="button"
                     :data-delete-message-id="message.id"
                     aria-label="Удалить сообщение"
                     aria-haspopup="dialog"
-                    :disabled="deletionPending"
+                    :disabled="deletionPending || editingPending"
                     @click="openMessageDeletion(message)"
                   >Удалить</button>
                 </div>
@@ -1045,6 +1156,14 @@ onUnmounted(() => {
       :error="deletionError"
       @confirm="confirmMessageDeletion"
       @cancel="closeMessageDeletion"
+    />
+    <MessageEditingDialog
+      v-if="editingMessage !== null"
+      :initial-text="editingMessage.text"
+      :pending="editingPending"
+      :error="editingError"
+      @confirm="confirmMessageEditing"
+      @cancel="closeMessageEditing"
     />
   </section>
 </template>
@@ -1206,13 +1325,17 @@ onUnmounted(() => {
   gap: 0.25rem;
 }
 
+.message-edit-button,
 .message-delete-button {
   min-block-size: 1.5rem;
   padding: 0.125rem 0.25rem;
   border-color: transparent;
   background: transparent;
-  color: var(--color-danger);
   font-size: 0.75rem;
+}
+
+.message-delete-button {
+  color: var(--color-danger);
 }
 
 .message-readers-button {
@@ -1354,6 +1477,7 @@ form .button--primary {
   }
 
   .message-readers-button,
+  .message-edit-button,
   .message-delete-button {
     min-inline-size: 2.75rem;
     min-block-size: 2.75rem;
