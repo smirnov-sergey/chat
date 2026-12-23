@@ -2,7 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
-import { findDeletedConversationMessageIds, searchConversationMessages, type ConversationMessagePage } from './api/conversations'
+import { reconcileConversationMessages, searchConversationMessages, type ConversationMessagePage } from './api/conversations'
 
 type SearchState =
   | { status: 'idle' }
@@ -166,18 +166,18 @@ async function reconcileResults() {
   try {
     while (reconciliationRequested && state.value.status === 'ready') {
       reconciliationRequested = false
-      const deletedIds = await findDeletedConversationMessageIds(
+      const result = await reconcileConversationMessages(
         props.conversationId, state.value.page.messages.map((message) => message.id), request.signal,
       )
       if (request.signal.aborted) {
         return
       }
-      if (deletedIds === null) {
+      if (result === null) {
         state.value = { status: 'idle' }
         emit('session-expired')
         return
       }
-      await removeUnavailableResults(deletedIds)
+      await removeUnavailableResults(result.deletedIds)
     }
   } catch {
     if (!request.signal.aborted) {

@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import {
   deleteConversationMessage,
   editConversationMessage,
-  findDeletedConversationMessageIds,
+  reconcileConversationMessages,
   listGroupMessageReaders,
   loadConversationMessageContext,
   searchConversationMessages,
@@ -293,14 +293,15 @@ function contextMessage(id: number): ConversationMessage {
   }
 }
 
-test('finds deleted cached messages and skips unloaded ID ranges', async () => {
+test('returns current cached messages and deleted IDs while skipping unloaded ID ranges', async () => {
+  const edited = { ...contextMessage(10), text: 'Исправлено', edited_at: '2026-12-21T12:05:00Z' }
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json({ messages: [4, 8, 10, 20].map(contextMessage), next_cursor: 20 }))
-    .mockResolvedValueOnce(Response.json({ messages: [5001].map(contextMessage), next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(4), contextMessage(8), edited, contextMessage(20)], next_cursor: 20 }))
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(5001)], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  await expect(findDeletedConversationMessageIds(7, [4, 9, 10, 5000], new AbortController().signal))
-    .resolves.toEqual([9, 5000])
+  await expect(reconcileConversationMessages(7, [5000, 10, 4, 9, 10], new AbortController().signal))
+    .resolves.toEqual({ messages: [contextMessage(4), edited], deletedIds: [9, 5000] })
   expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
     '?after_id=3', '?after_id=4999',
   ])
@@ -311,8 +312,8 @@ test('stops comparing history once the last cached message is covered', async ()
     .mockResolvedValueOnce(Response.json({ messages: [12, 14, 15, 16].map(contextMessage), next_cursor: 16 }))
   vi.stubGlobal('fetch', fetchMock)
 
-  await expect(findDeletedConversationMessageIds(7, [12, 13, 14], new AbortController().signal))
-    .resolves.toEqual([13])
+  await expect(reconcileConversationMessages(7, [12, 13, 14], new AbortController().signal))
+    .resolves.toEqual({ messages: [contextMessage(12), contextMessage(14)], deletedIds: [13] })
   expect(fetchMock).toHaveBeenCalledOnce()
 })
 
@@ -321,9 +322,10 @@ test('finds all missing cached IDs when the history ends', async () => {
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
-  await expect(findDeletedConversationMessageIds(7, [50, 51, 52], new AbortController().signal))
-    .resolves.toEqual([50, 51, 52])
-  await expect(findDeletedConversationMessageIds(7, [], new AbortController().signal)).resolves.toEqual([])
+  await expect(reconcileConversationMessages(7, [50, 51, 52], new AbortController().signal))
+    .resolves.toEqual({ messages: [], deletedIds: [50, 51, 52] })
+  await expect(reconcileConversationMessages(7, [], new AbortController().signal))
+    .resolves.toEqual({ messages: [], deletedIds: [] })
   expect(fetchMock).toHaveBeenCalledOnce()
 })
 
@@ -331,7 +333,7 @@ test('returns session expiration instead of a partial reconciliation result', as
   vi.stubGlobal('fetch', vi.fn()
     .mockResolvedValueOnce(Response.json({ messages: [contextMessage(51)], next_cursor: 51 }))
     .mockResolvedValueOnce(new Response(null, { status: 401 })))
-  await expect(findDeletedConversationMessageIds(7, [50, 60], new AbortController().signal)).resolves.toBeNull()
+  await expect(reconcileConversationMessages(7, [50, 51, 60], new AbortController().signal)).resolves.toBeNull()
 })
 
 test.each([
@@ -340,7 +342,20 @@ test.each([
   { messages: [contextMessage(52), contextMessage(51)], next_cursor: null, error: 'Unexpected message history order' },
 ])('rejects invalid pagination during reconciliation', async ({ messages, next_cursor, error }) => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ messages, next_cursor })))
-  await expect(findDeletedConversationMessageIds(7, [50, 60], new AbortController().signal)).rejects.toThrow(error)
+  await expect(reconcileConversationMessages(7, [50, 60], new AbortController().signal)).rejects.toThrow(error)
+})
+
+test('collects current messages from multiple pages for one cached range', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(50), contextMessage(52)], next_cursor: 52 }))
+    .mockResolvedValueOnce(Response.json({ messages: [contextMessage(53), contextMessage(54)], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(reconcileConversationMessages(7, [50, 51, 53], new AbortController().signal))
+    .resolves.toEqual({ messages: [contextMessage(50), contextMessage(53)], deletedIds: [51] })
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual([
+    '?after_id=49', '?after_id=52',
+  ])
 })
 
 test.each([

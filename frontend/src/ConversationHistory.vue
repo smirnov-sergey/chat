@@ -11,7 +11,7 @@ import {
   advanceConversationReadMarker,
   deleteConversationMessage,
   editConversationMessage,
-  findDeletedConversationMessageIds,
+  reconcileConversationMessages,
   listConversationMessages,
   openConversationEvents,
   sendConversationMessage,
@@ -672,15 +672,15 @@ async function runHistoryReconciliation() {
       }
       reconciliationRevision++
       const checkedIds = new Set(history.messages.map((message) => message.id))
-      const deletedIds = await findDeletedConversationMessageIds(props.conversationId, [...checkedIds], controller.signal)
+      const result = await reconcileConversationMessages(props.conversationId, [...checkedIds], controller.signal)
       if (controller.signal.aborted) {
         return
       }
-      if (deletedIds === null) {
+      if (result === null) {
         emit('session-expired')
         return
       }
-      await removeDeletedMessages(deletedIds)
+      await removeDeletedMessages(result.deletedIds)
       const current = state.value
       if (current.status === 'ready' && current.messages.some((message) => !checkedIds.has(message.id))) {
         reconciliationRequested = true

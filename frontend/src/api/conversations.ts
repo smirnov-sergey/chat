@@ -383,12 +383,13 @@ export async function listConversationMessages(
   return data
 }
 
-export async function findDeletedConversationMessageIds(
+export async function reconcileConversationMessages(
   conversationId: number,
   messageIds: readonly number[],
   signal: AbortSignal,
-): Promise<number[] | null> {
+): Promise<{ messages: ConversationMessage[]; deletedIds: number[] } | null> {
   const ids = [...new Set(messageIds)].sort((first, second) => first - second)
+  const messages: ConversationMessage[] = []
   const deletedIds: number[] = []
   let index = 0
 
@@ -399,13 +400,13 @@ export async function findDeletedConversationMessageIds(
       return null
     }
 
-    const visibleIds = new Set<number>()
+    const visibleMessages = new Map<number, ConversationMessage>()
     let lastId = afterId
     for (const message of page.messages) {
       if (message.conversation_id !== conversationId || !Number.isInteger(message.id) || message.id <= lastId) {
         throw new Error('Unexpected message history order')
       }
-      visibleIds.add(message.id)
+      visibleMessages.set(message.id, message)
       lastId = message.id
     }
     if (page.next_cursor !== null && (lastId === afterId || page.next_cursor !== lastId)) {
@@ -414,14 +415,17 @@ export async function findDeletedConversationMessageIds(
 
     // Check only cached IDs covered by this page. Jump over unloaded ranges.
     while (index < ids.length && (page.next_cursor === null || ids[index] <= lastId)) {
-      if (!visibleIds.has(ids[index])) {
+      const message = visibleMessages.get(ids[index])
+      if (message) {
+        messages.push(message)
+      } else {
         deletedIds.push(ids[index])
       }
       index++
     }
   }
 
-  return deletedIds
+  return { messages, deletedIds }
 }
 
 export async function loadConversationMessageContext(

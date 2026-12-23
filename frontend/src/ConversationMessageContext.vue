@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
-import { findDeletedConversationMessageIds, loadConversationMessageContext, type ConversationMessage } from './api/conversations'
+import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from './api/conversations'
 
 type ContextState =
   | { status: 'loading' }
@@ -78,17 +78,18 @@ async function reconcileContext() {
     while (reconciliationRequested && state.value.status === 'ready') {
       reconciliationRequested = false
       const messages: ConversationMessage[] = state.value.messages
-      const deletedIds = await findDeletedConversationMessageIds(
+      const result = await reconcileConversationMessages(
         props.conversationId, messages.map((message) => message.id), request.signal,
       )
       if (request.signal.aborted) {
         return
       }
-      if (deletedIds === null) {
+      if (result === null) {
         state.value = { status: 'error', message: 'Сессия истекла.' }
         emit('session-expired')
         return
       }
+      const { deletedIds } = result
       if (deletedIds.includes(props.messageId)) {
         state.value = { status: 'error', message: 'Сообщение недоступно.' }
         emit('message-unavailable', props.messageId)
