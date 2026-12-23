@@ -207,7 +207,11 @@ test.each(['messages_edited', 'open'])('refreshes an open context outside the ma
     .mockResolvedValueOnce(Response.json({ messages: [earlier], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
     .mockImplementation(async (request) => {
-      switch (new URL(request.url).search) {
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/messages/search')) {
+        return Response.json({ messages: [], next_cursor: null })
+      }
+      switch (url.search) {
         case '?after_id=6':
           return Response.json({ messages: [earlier, edited], next_cursor: null })
         case '?after_id=7':
@@ -236,6 +240,10 @@ test.each(['messages_edited', 'open'])('refreshes an open context outside the ma
   expect(wrapper.get('.context-message-selected p').text()).toBe(edited.text)
   expect(wrapper.get('.context-message-selected .message-edited-indicator').text()).toBe('изменено')
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
+  expect(fetchMock.mock.calls.slice(4).filter(([request]) => new URL(request.url).pathname.endsWith('/messages/search'))).toHaveLength(1)
+  await wrapper.get('.message-context-heading button').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('[data-search-result-id="8"]').exists()).toBe(false)
 })
 
 test('restores the visible message position when older history finishes loading during search', async () => {

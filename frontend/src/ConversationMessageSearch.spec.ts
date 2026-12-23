@@ -5,6 +5,7 @@ import type { ConversationMessage } from './api/conversations'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
+afterEach(() => vi.restoreAllMocks())
 
 const message = {
   id: 12, conversation_id: 8, sender_user_id: 2, kind: 'sent',
@@ -370,4 +371,176 @@ test('removes a result when opening its context reveals the message is unavailab
   expect(wrapper.get('.message-context [role="alert"]').text()).toBe('Сообщение недоступно.')
   await wrapper.get('.message-context-heading button').trigger('click')
   expect(wrapper.find('.message-search-results').exists()).toBe(false)
+})
+
+test('refreshes loaded search pages with new matches, highlighting and cursors', async () => {
+  const removed = { ...message, id: 10 }
+  const older = { ...message, id: 8 }
+  const oldest = { ...message, id: 6 }
+  const editedAt = '2026-12-15T10:05:00Z'
+  const newMatch = { ...message, id: 14, text: 'Новый привет', edited_at: editedAt }
+  const edited = { ...message, text: 'ПРИВЕТ и привет', edited_at: editedAt }
+  const newOlder = { ...message, id: 7, text: 'Привет снова', edited_at: editedAt }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message, removed], next_cursor: 10 }))
+    .mockResolvedValueOnce(Response.json({ messages: [older, oldest], next_cursor: 6 }))
+    .mockResolvedValueOnce(Response.json({ messages: [newMatch, edited], next_cursor: 12 }))
+    .mockResolvedValueOnce(Response.json({ messages: [older, newOlder], next_cursor: 7 }))
+    .mockResolvedValueOnce(Response.json({ messages: [oldest], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationMessageSearch, { attachTo: document.body, props: { conversationId: 8 } })
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.message-search-more').trigger('click')
+  await flushPromises()
+  await wrapper.get('input').setValue('Другой черновик')
+  const focused = wrapper.get<HTMLButtonElement>('[data-search-result-id="12"]').element
+  focused.focus()
+  const panel = wrapper.get('.message-search').element
+  panel.scrollTop = 100
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === focused) {
+      const offset = panel.querySelector('[data-search-result-id="14"]') ? 50 : 0
+      return new DOMRect(0, 120 + offset - panel.scrollTop, 100, 50)
+    }
+    return new DOMRect(0, 0, 100, 100)
+  })
+  await wrapper.setProps({ deletionRevision: 1, editingRevision: 1 })
+  await flushPromises()
+  const resultIds = () => wrapper.findAll('[data-search-result-id]').map((item) => item.attributes('data-search-result-id'))
+  expect(resultIds()).toEqual(['14', '12', '8', '7'])
+  expect(fetchMock.mock.calls[2][0].url).toBe(fetchMock.mock.calls[0][0].url)
+  expect(new URL(fetchMock.mock.calls[3][0].url).searchParams.get('before_id')).toBe('12')
+  expect(wrapper.get('[data-search-result-id="12"] .search-result-text').element.textContent).toBe(edited.text)
+  expect(wrapper.get('[data-search-result-id="12"]').findAll('mark').map((item) => item.text())).toEqual(['ПРИВЕТ', 'привет'])
+  expect(wrapper.get('[data-search-result-id="12"] .message-edited-indicator').text()).toBe('изменено')
+  expect(document.activeElement).toBe(focused)
+  expect(panel.scrollTop).toBe(150)
+  expect(wrapper.get('input').element.value).toBe('Другой черновик')
+  await wrapper.get('.message-search-more').trigger('click')
+  await flushPromises()
+  expect(new URL(fetchMock.mock.calls[4][0].url).searchParams.get('before_id')).toBe('7')
+  expect(fetchMock.mock.calls.every(([request]) => new URL(request.url).searchParams.get('q') === 'Привет')).toBe(true)
+  expect(resultIds()).toEqual(['14', '12', '8', '7', '6'])
+  expect(wrapper.find('.message-search-more').exists()).toBe(false)
+})
+
+test('refreshes an empty search and removes its only match after a later edit', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationMessageSearch, { attachTo: document.body, props: { conversationId: 8 } })
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
+  await wrapper.setProps({ editingRevision: 1 })
+  await flushPromises()
+  wrapper.get<HTMLButtonElement>('[data-search-result-id="12"]').element.focus()
+  await wrapper.setProps({ editingRevision: 2 })
+  await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
+  expect(document.activeElement).toBe(wrapper.get('input').element)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test('keeps the previous search results if refreshing a later page fails and retries from the first page', async () => {
+  const older = { ...message, id: 9 }
+  const newer = { ...message, id: 13 }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: 12 }))
+    .mockResolvedValueOnce(Response.json({ messages: [older], next_cursor: 9 }))
+    .mockResolvedValueOnce(Response.json({ messages: [newer], next_cursor: 13 }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ messages: [newer], next_cursor: 13 }))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.message-search-more').trigger('click')
+  await flushPromises()
+  await wrapper.setProps({ editingRevision: 1 })
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось обновить результаты поиска.')
+  expect(wrapper.findAll('[data-search-result-id]').map((item) => item.attributes('data-search-result-id'))).toEqual(['12', '9'])
+  expect(wrapper.get('.message-search-more').attributes('disabled')).toBeDefined()
+  await wrapper.get('[role="alert"] + button').trigger('click')
+  await flushPromises()
+  expect(fetchMock.mock.calls.slice(2).map(([request]) => new URL(request.url).searchParams.get('before_id'))).toEqual([null, '13', null, '13'])
+  expect(wrapper.findAll('[data-search-result-id]').map((item) => item.attributes('data-search-result-id'))).toEqual(['13', '12'])
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.find('.message-search-more').exists()).toBe(false)
+})
+
+test('refreshes the first and newly loaded page when an edit arrives during pagination', async () => {
+  const older = { ...message, id: 9 }
+  let finishPage!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: 12 }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishPage = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: 12 }))
+    .mockResolvedValueOnce(Response.json({ messages: [{ ...older, text: 'Привет после редактирования' }], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.message-search-more').trigger('click')
+  await wrapper.setProps({ editingRevision: 1 })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  finishPage(Response.json({ messages: [older], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(wrapper.get('[data-search-result-id="9"] .search-result-text').text()).toBe('Привет после редактирования')
+})
+
+test('coalesces editing signals during search and refresh', async () => {
+  let finishSearch!: (response: Response) => void
+  let finishRefresh!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockReturnValueOnce(new Promise((resolve) => { finishSearch = resolve }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await wrapper.setProps({ editingRevision: 1 })
+  expect(fetchMock).toHaveBeenCalledOnce()
+  finishSearch(Response.json({ messages: [message], next_cursor: null }))
+  await flushPromises()
+  await wrapper.setProps({ editingRevision: 2 })
+  await wrapper.setProps({ editingRevision: 3 })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  finishRefresh(Response.json({ messages: [message], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
+})
+
+test('aborts an editing refresh when the user submits a new query', async () => {
+  let finishRefresh!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishRefresh = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.setProps({ editingRevision: 1 })
+  await wrapper.get('input').setValue('Новый запрос')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(fetchMock.mock.calls[1][0].signal.aborted).toBe(true)
+  finishRefresh(Response.json({ messages: [message], next_cursor: null }))
+  await flushPromises()
+  expect(wrapper.get('.search-result-query').text()).toContain('Новый запрос')
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
 })

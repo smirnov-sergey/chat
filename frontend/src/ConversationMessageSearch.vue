@@ -2,13 +2,14 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
-import { reconcileConversationMessages, searchConversationMessages, type ConversationMessagePage } from './api/conversations'
+import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from './api/conversations'
 
 type SearchState =
   | { status: 'idle' }
   | { status: 'loading'; query: string }
   | { status: 'ready'; query: string; page: ConversationMessagePage }
   | { status: 'error'; message: string; query?: string }
+type ResultsReconciliation = 'deletion' | 'refresh'
 
 const props = defineProps<{ conversationId: number; deletionRevision?: number; editingRevision?: number }>()
 const emit = defineEmits<{ close: []; 'session-expired': [] }>()
@@ -20,9 +21,11 @@ const loadingMore = ref(false)
 const moreFailed = ref(false)
 const checkingResults = ref(false)
 const reconciliationFailed = ref(false)
-let reconciliationRequested = false
+let reconciliationRequested: ResultsReconciliation | undefined
+let loadedPages = 0
+const unavailableIds = new Set<number>()
 const selectedMessageId = ref<number | null>(null)
-let resultsScrollTop = 0
+let resultsScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 let activeRequest: AbortController | undefined
 
 const invalidQuery = 'Введите от 3 до 100 символов для поиска.'
@@ -41,10 +44,13 @@ async function search(text: string) {
 
   activeRequest?.abort()
   activeRequest = undefined
-  reconciliationRequested = false
+  reconciliationRequested = undefined
+  loadedPages = 0
+  unavailableIds.clear()
   checkingResults.value = false
   reconciliationFailed.value = false
   selectedMessageId.value = null
+  resultsScrollPosition = undefined
   loadingMore.value = false
   moreFailed.value = false
   const length = Array.from(normalized).length
@@ -69,6 +75,7 @@ async function search(text: string) {
     } else if (result === 'not-found') {
       state.value = { status: 'error', message: 'Переписка недоступна.', query: normalized }
     } else {
+      loadedPages = 1
       state.value = { status: 'ready', query: normalized, page: result }
     }
   } catch {
@@ -107,9 +114,13 @@ async function loadMore() {
     } else if (result === 'invalid-query' || (result.next_cursor !== null && result.next_cursor >= cursor)) {
       moreFailed.value = true
     } else {
+      loadedPages++
       state.value = {
         ...current,
-        page: { messages: [...current.page.messages, ...result.messages], next_cursor: result.next_cursor },
+        page: {
+          messages: [...current.page.messages, ...result.messages].filter((message) => !unavailableIds.has(message.id)),
+          next_cursor: result.next_cursor,
+        },
       }
     }
   } catch {
@@ -129,29 +140,82 @@ async function removeUnavailableResults(messageIds: number[]) {
   if (state.value.status !== 'ready' || messageIds.length === 0) {
     return
   }
-  const removedIds = new Set(messageIds)
+  for (const id of messageIds) {
+    unavailableIds.add(id)
+  }
+  const page = state.value.page
+  await replaceResults({ ...page, messages: page.messages.filter((message) => !unavailableIds.has(message.id)) })
+}
+
+async function replaceResults(page: ConversationMessagePage) {
+  const current = state.value
+  if (current.status !== 'ready') {
+    return
+  }
+  const retainedIds = new Set(page.messages.map((message) => message.id))
   const panel = searchPanel.value
   const anchor = panel && selectedMessageId.value === null
     ? Array.from(panel.querySelectorAll<HTMLElement>('[data-search-result-id]')).find((element) =>
-      !removedIds.has(Number(element.dataset.searchResultId)) &&
+      retainedIds.has(Number(element.dataset.searchResultId)) &&
       element.getBoundingClientRect().bottom > panel.getBoundingClientRect().top)
     : undefined
   const previousTop = anchor?.getBoundingClientRect().top
-  const current = state.value
-  state.value = {
-    ...current,
-    page: { ...current.page, messages: current.page.messages.filter((message) => !removedIds.has(message.id)) },
-  }
+  const focused = document.activeElement?.closest<HTMLElement>('[data-search-result-id]')
+  const restoreFocus = selectedMessageId.value === null && focused && panel?.contains(focused) &&
+    !retainedIds.has(Number(focused.dataset.searchResultId))
+  state.value = { ...current, page }
 
   await nextTick()
   if (panel && anchor && previousTop !== undefined && panel.contains(anchor) && selectedMessageId.value === null) {
     panel.scrollTop += anchor.getBoundingClientRect().top - previousTop
   }
+  if (restoreFocus && selectedMessageId.value === null && document.activeElement === document.body) {
+    searchField.value?.focus({ preventScroll: true })
+  }
 }
 
-function requestResultsReconciliation() {
-  reconciliationRequested = true
+function requestResultsReconciliation(mode: ResultsReconciliation) {
+  if (mode === 'refresh' || !reconciliationRequested) {
+    reconciliationRequested = mode
+  }
   void reconcileResults()
+}
+
+async function refreshResults(searchQuery: string, signal: AbortSignal) {
+  const messages: ConversationMessage[] = []
+  let cursor: number | undefined
+  let nextCursor: number | null = null
+  for (let index = 0; index < loadedPages; index++) {
+    const result = await searchConversationMessages(props.conversationId, searchQuery, signal, cursor)
+    if (signal.aborted) {
+      return
+    }
+    if (result === 'session-expired') {
+      state.value = { status: 'idle' }
+      emit('session-expired')
+      return
+    }
+    if (result === 'not-found') {
+      state.value = { status: 'error', message: 'Переписка недоступна.', query: searchQuery }
+      return
+    }
+    if (result === 'invalid-query' || (cursor !== undefined && result.next_cursor !== null && result.next_cursor >= cursor)) {
+      throw new Error('Unexpected search refresh response')
+    }
+    if (reconciliationRequested === 'refresh') {
+      return
+    }
+    messages.push(...result.messages)
+    nextCursor = result.next_cursor
+    if (nextCursor === null) {
+      break
+    }
+    cursor = nextCursor
+  }
+  await replaceResults({ messages: messages.filter((message) => !unavailableIds.has(message.id)), next_cursor: nextCursor })
+  if (!signal.aborted) {
+    moreFailed.value = false
+  }
 }
 
 async function reconcileResults() {
@@ -163,9 +227,18 @@ async function reconcileResults() {
   activeRequest = request
   checkingResults.value = true
   reconciliationFailed.value = false
+  let attempted: ResultsReconciliation | undefined
   try {
-    while (reconciliationRequested && state.value.status === 'ready') {
-      reconciliationRequested = false
+    while (!request.signal.aborted && reconciliationRequested && state.value.status === 'ready') {
+      attempted = reconciliationRequested
+      reconciliationRequested = undefined
+      if (attempted === 'refresh') {
+        await refreshResults(state.value.query, request.signal)
+        if (request.signal.aborted) {
+          return
+        }
+        continue
+      }
       const result = await reconcileConversationMessages(
         props.conversationId, state.value.page.messages.map((message) => message.id), request.signal,
       )
@@ -181,6 +254,9 @@ async function reconcileResults() {
     }
   } catch {
     if (!request.signal.aborted) {
+      if (attempted === 'refresh' || !reconciliationRequested) {
+        reconciliationRequested = attempted
+      }
       reconciliationFailed.value = true
     }
   } finally {
@@ -197,7 +273,19 @@ async function openContext(messageId: number) {
     activeRequest = undefined
     loadingMore.value = false
   }
-  resultsScrollTop = searchPanel.value?.scrollTop ?? 0
+  const panel = searchPanel.value
+  if (panel) {
+    const bounds = panel.getBoundingClientRect()
+    const anchor = Array.from(panel.querySelectorAll<HTMLElement>('[data-search-result-id]')).find((element) => {
+      const rect = element.getBoundingClientRect()
+      return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom
+    })
+    resultsScrollPosition = {
+      top: panel.scrollTop,
+      anchorId: anchor?.dataset.searchResultId,
+      anchorOffset: anchor ? anchor.getBoundingClientRect().top - bounds.top : undefined,
+    }
+  }
   selectedMessageId.value = messageId
   void reconcileResults()
   await nextTick()
@@ -212,7 +300,16 @@ async function backToResults() {
   await nextTick()
   const panel = searchPanel.value
   if (panel && selectedMessageId.value === null) {
-    panel.scrollTop = resultsScrollTop
+    const position = resultsScrollPosition
+    if (position) {
+      panel.scrollTop = position.top
+      if (position.anchorId !== undefined && position.anchorOffset !== undefined) {
+        const anchor = panel.querySelector(`[data-search-result-id="${position.anchorId}"]`)
+        if (anchor) {
+          panel.scrollTop += anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - position.anchorOffset
+        }
+      }
+    }
     const focusTarget = panel.querySelector<HTMLButtonElement>(`[data-search-result-id="${messageId}"]`) ?? searchField.value
     focusTarget?.focus({ preventScroll: true })
   }
@@ -225,7 +322,9 @@ function retry() {
 }
 
 onMounted(() => searchField.value?.focus())
-watch(() => props.deletionRevision, requestResultsReconciliation)
+watch([() => props.deletionRevision, () => props.editingRevision], ([, editing], [, previousEditing]) => {
+  requestResultsReconciliation(editing !== previousEditing ? 'refresh' : 'deletion')
+})
 onUnmounted(() => activeRequest?.abort())
 </script>
 
@@ -280,13 +379,13 @@ onUnmounted(() => activeRequest?.abort())
         <p v-if="moreFailed" role="alert">Не удалось загрузить следующие результаты.</p>
         <div v-if="reconciliationFailed">
           <p role="alert">Не удалось обновить результаты поиска.</p>
-          <button class="button" type="button" @click="requestResultsReconciliation">Повторить обновление</button>
+          <button class="button" type="button" @click="reconcileResults">Повторить обновление</button>
         </div>
         <button
           v-if="state.page.next_cursor !== null"
           class="button message-search-more"
           type="button"
-          :disabled="loadingMore || checkingResults"
+          :disabled="loadingMore || checkingResults || (reconciliationFailed && reconciliationRequested === 'refresh')"
           @click="loadMore"
         >{{ loadingMore ? 'Загружаем…' : moreFailed ? 'Повторить' : 'Загрузить ещё' }}</button>
       </div>
