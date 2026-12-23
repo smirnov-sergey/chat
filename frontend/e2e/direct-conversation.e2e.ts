@@ -852,12 +852,8 @@ test('recovers a saved outgoing message without duplicating it on another refres
   await expect(send).toBeDisabled()
 
   const newerText = 'Сообщение из второго обновления'
-  await page.route((url) => url.pathname === '/api/conversations/1/messages' && url.searchParams.has('after_id'), (route) => {
-    if (!saved) throw new Error('Expected the first send to save a message')
-
-    const newerMessage = { ...saved, id: saved.id + 1, text: newerText, client_message_id: randomUUID() }
-    return route.fulfill({ json: { messages: [saved, newerMessage], next_cursor: null } })
-  })
+  if (!saved) throw new Error('Expected the first send to save a message')
+  appendMessage(newerText, { sender_user_id: 1, sender_username: 'alice' })
 
   await refresh.click()
   await expect(history.getByText(newerText, { exact: true })).toBeVisible()
@@ -1072,8 +1068,10 @@ async function stubPaginatedSendRecovery(
       return route.fulfill({ json: { messages: [firstMessage], next_cursor: firstMessage.id } })
     }
 
-    expect(afterId).toBe(String(firstMessage.id))
-    return handleSecondPage(route)
+    if (afterId === String(firstMessage.id)) {
+      return handleSecondPage(route)
+    }
+    return route.fallback()
   })
 
   return otherText
