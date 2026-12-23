@@ -35,6 +35,27 @@ const editedMessage: ConversationMessage = {
   edited_at: '2026-12-23T12:05:00Z',
 }
 
+test('accepts the current edited message when repeating the original send', async () => {
+  const originalText = 'Первоначальный текст'
+  const clientMessageId = editedMessage.client_message_id!
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(editedMessage, { status: 201 }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await expect(sendConversationMessage(7, originalText, clientMessageId, new AbortController().signal))
+    .resolves.toEqual({ status: 'sent', message: editedMessage })
+  expect(await fetchMock.mock.calls[0][0].json()).toEqual({ text: originalText, client_message_id: clientMessageId })
+})
+
+test.each([
+  uneditedMessage,
+  { ...editedMessage, edited_at: 'invalid' },
+])('rejects a send response with a different text without a valid edit timestamp', async (message) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(message, { status: 201 })))
+  await expect(sendConversationMessage(7, 'Первоначальный текст', editedMessage.client_message_id!, new AbortController().signal))
+    .rejects.toThrow('Unexpected message response')
+})
+
 test.each([
   { name: 'edited message', message: editedMessage },
   { name: 'unchanged message', message: uneditedMessage },

@@ -24,6 +24,7 @@ import {
 type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
+type SendAttempt = { text: string; clientMessageId: string }
 
 const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -122,7 +123,7 @@ const reconciliationFailed = ref(false)
 const streamStopped = ref(false)
 const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
-let unconfirmedSend: { text: string; clientMessageId: string } | null = null
+let unconfirmedSend: SendAttempt | null = null
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
@@ -747,6 +748,9 @@ async function runHistoryReconciliation() {
 }
 
 async function refreshHistory() {
+  if (pendingAction.value === 'sending') {
+    return
+  }
   const attempt = unconfirmedSend
   const refreshed = await loadNewMessages()
   if (!refreshed || !(await (reconciliationTask ?? reconcileLoadedHistory()))) {
@@ -756,15 +760,24 @@ async function refreshHistory() {
   if (!attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
     return
   }
-  if (!history.messages.some((message) => message.kind === 'sent' &&
+  const message = history.messages.find((message) => message.kind === 'sent' &&
     message.conversation_id === props.conversationId && message.sender_user_id === props.currentUserId &&
-    message.client_message_id === attempt.clientMessageId && message.text === attempt.text)) {
+    message.client_message_id === attempt.clientMessageId)
+  if (!message) {
     return
   }
+  if (message.edited_at) {
+    // The server can verify the original text of an edited message.
+    await submitMessage(attempt, message.id)
+  } else if (message.text === attempt.text) {
+    confirmSendAttempt(attempt, true)
+  }
+}
 
+function confirmSendAttempt(attempt: SendAttempt, recovered: boolean) {
   unconfirmedSend = null
   sendError.value = null
-  sendRecovered.value = true
+  sendRecovered.value = recovered
   if (draft.value === attempt.text) {
     draft.value = ''
   }
@@ -906,6 +919,13 @@ async function send() {
   const attempt = unconfirmedSend?.text === draft.value
     ? unconfirmedSend
     : { text: draft.value, clientMessageId: crypto.randomUUID() }
+  await submitMessage(attempt)
+}
+
+async function submitMessage(attempt: SendAttempt, recoveredMessageId?: number) {
+  if (pendingAction.value !== null) {
+    return
+  }
   pendingAction.value = 'sending'
   sendError.value = null
   sendRecovered.value = false
@@ -921,15 +941,31 @@ async function send() {
       return
     }
     if (result.status === 'sent') {
-      followLatest.value = true
-      const needsReconciliation = revision !== reconciliationRevision
-      mergeMessages([result.message], revision)
-      draft.value = ''
+      if (result.message.sender_user_id !== props.currentUserId ||
+        (recoveredMessageId !== undefined && result.message.id !== recoveredMessageId)) {
+        throw new Error('Unexpected message sender or ID')
+      }
+      let needsReconciliation = revision !== reconciliationRevision
+      if (recoveredMessageId === undefined) {
+        followLatest.value = true
+        mergeMessages([result.message], revision)
+      } else {
+        const stale = await applyMessageEdits([result.message], revision)
+        needsReconciliation = needsReconciliation || stale
+        if (controller.signal.aborted) {
+          return
+        }
+      }
+      confirmSendAttempt(attempt, recoveredMessageId !== undefined)
       if (needsReconciliation) {
         void reconcileLoadedHistory()
       }
     } else {
       sendError.value = result.status
+      if (result.status === 'deleted' && recoveredMessageId !== undefined) {
+        await removeDeletedMessages([recoveredMessageId])
+        deletionRevision.value++
+      }
     }
   } catch {
     if (!controller.signal.aborted) {
@@ -1200,7 +1236,7 @@ onUnmounted(() => {
           v-if="sendError === 'unconfirmed' || sendRecovered || newLoadFailed || reconciliationFailed"
           class="button refresh-history-button"
           type="button"
-          :disabled="isLoadingNew || isReconcilingHistory"
+          :disabled="isLoadingNew || isReconcilingHistory || pendingAction === 'sending'"
           @click="refreshHistory"
         >
           Обновить историю

@@ -1588,6 +1588,127 @@ test.each([
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
+function stubUnconfirmedEditedSend(text = editedMessage.text) {
+  let clientMessageId: string
+  const stored = () => ({ ...editedMessage, text, client_message_id: clientMessageId })
+  const fetchMock = stubFetch()
+    .mockImplementationOnce(async (request) => {
+      clientMessageId = (await request.clone().json()).client_message_id
+      throw new TypeError('Network request failed')
+    })
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+  return { fetchMock, stored }
+}
+
+test.each([
+  { text: editedMessage.text, newDraft: undefined, expected: '' },
+  { text: editedMessage.text, newDraft: 'Новый черновик', expected: 'Новый черновик' },
+  { text: draft, newDraft: undefined, expected: '' },
+])('verifies an edited send with its original text and UUID, preserving draft $expected', async ({ text, newDraft, expected }) => {
+  const { fetchMock, stored } = stubUnconfirmedEditedSend(text)
+  let finishVerification!: (response: Response) => void
+  fetchMock.mockReturnValueOnce(new Promise((resolve) => { finishVerification = resolve }))
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  await field.setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  if (newDraft !== undefined) await field.setValue(newDraft)
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET', 'GET', 'POST'])
+  const original = await fetchMock.mock.calls[1][0].json()
+  expect(await fetchMock.mock.calls[4][0].json()).toEqual(original)
+  expect(original.text).toBe(draft)
+  expect(field.element.value).toBe(newDraft ?? draft)
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('.message-text').text()).toBe(text.trim())
+
+  const current = { ...stored(), text: 'Следующая редакция', edited_at: '2026-12-15T10:06:00Z' }
+  finishVerification(Response.json(current, { status: 201 }))
+  await flushPromises()
+  expect(wrapper.findAll('.message')).toHaveLength(1)
+  expect(wrapper.get('.message-text').text()).toBe(current.text)
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
+  expect(field.element.value).toBe(expected)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('retains the original attempt after a failed verification of an edited message', async () => {
+  const { fetchMock, stored } = stubUnconfirmedEditedSend()
+  fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json(stored(), { status: 201 }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+  const requests = fetchMock.mock.calls.map(([request]) => request).filter((request) => request.method === 'POST')
+  const bodies = await Promise.all(requests.map((request) => request.json()))
+  expect(bodies).toHaveLength(3)
+  expect(bodies[1]).toEqual(bodies[0])
+  expect(bodies[2]).toEqual(bodies[0])
+  expect(wrapper.get('textarea').element.value).toBe('')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test.each([
+  { status: 409, error: 'Идентификатор отправки уже использован для другого сообщения.' },
+  { status: 410, error: 'Сообщение уже было отправлено и удалено.' },
+])('keeps the draft when the server rejects verification of an edited message with HTTP $status', async ({ status, error }) => {
+  const { fetchMock } = stubUnconfirmedEditedSend()
+  fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+    .mockImplementationOnce(async (request) => {
+      const body = await request.clone().json()
+      return Response.json({ ...savedMessage, id: 13, text: body.text, client_message_id: body.client_message_id }, { status: 201 })
+    })
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain(error)
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+  expect(wrapper.find('[data-message-id="12"]').exists()).toBe(status === 409)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const original = await fetchMock.mock.calls[1][0].json()
+  const next = await fetchMock.mock.calls[5][0].json()
+  expect(next.text).toBe(draft)
+  expect(next.client_message_id).not.toBe(original.client_message_id)
+  expect(wrapper.get('textarea').element.value).toBe('')
+})
+
+test('accepts an edited message returned by a manual retry of the original send', async () => {
+  const fetchMock = stubFetch()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockImplementationOnce(async (request) => Response.json({
+      ...editedMessage, client_message_id: (await request.clone().json()).client_message_id,
+    }, { status: 201 }))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(await fetchMock.mock.calls[2][0].json()).toEqual(await fetchMock.mock.calls[1][0].json())
+  expect(wrapper.get('textarea').element.value).toBe('')
+  expect(wrapper.get('.message-text').text()).toBe(editedMessage.text.trim())
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
+})
+
 test.each([
   { scenario: 'legacy message without client ID', message: { ...savedMessage }, matchingClientID: false },
   { scenario: 'outgoing message with another client ID', message: { ...savedMessage, client_message_id: '98b70985-cc56-4df5-b39f-b951a9976712' }, matchingClientID: false },

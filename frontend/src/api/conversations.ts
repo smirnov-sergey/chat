@@ -567,7 +567,9 @@ export async function sendConversationMessage(
     return { status: 'deleted' }
   }
   if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId ||
-    data.client_message_id !== clientMessageId) {
+    data.client_message_id !== clientMessageId || typeof data.text !== 'string' ||
+    (data.edited_at === undefined && data.text !== text) ||
+    (data.edited_at !== undefined && (typeof data.edited_at !== 'string' || Number.isNaN(Date.parse(data.edited_at))))) {
     throw new Error(`Unexpected message response (HTTP ${response.status})`)
   }
 
