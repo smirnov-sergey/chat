@@ -260,6 +260,7 @@ async function confirmMessageEditing(text: string) {
     return
   }
   const request = new AbortController()
+  const revision = reconciliationRevision
   editingRequest = request
   editingPending.value = true
   editingError.value = ''
@@ -270,22 +271,13 @@ async function confirmMessageEditing(text: string) {
     }
     switch (result.status) {
       case 'edited': {
-        const history = state.value
-        if (history.status === 'ready') {
-          const scroller = historyBody.value
-          const anchor = scroller && !followLatest.value
-            ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
-              element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
-            : undefined
-          const anchorTop = anchor?.getBoundingClientRect().top
-          editedMessageRevisions.set(message.id, ++reconciliationRevision)
-          state.value = { ...history, messages: history.messages.map((item) => item.id === message.id ? result.message : item) }
+        const stale = await applyMessageEdits([result.message], revision)
+        if (!request.signal.aborted && !controller.signal.aborted) {
           editingRequest = undefined
           await closeMessageEditing()
-          if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
-            props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
-            scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
-          }
+        }
+        if (stale) {
+          void reconcileLoadedHistory()
         }
         break
       }
@@ -310,6 +302,50 @@ async function confirmMessageEditing(text: string) {
       editingPending.value = false
     }
   }
+}
+
+function messageContentChanged(current: ConversationMessage, updated: ConversationMessage) {
+  return current.text !== updated.text || current.edited_at !== updated.edited_at
+}
+
+async function applyMessageEdits(messages: ConversationMessage[], revision: number) {
+  const history = state.value
+  if (history.status !== 'ready') {
+    return false
+  }
+  const updates = new Map(messages.map((message) => [message.id, message]))
+  let changed = false
+  let stale = false
+  const updatedMessages = history.messages.map((message) => {
+    const updated = updates.get(message.id)
+    if (!updated || !messageContentChanged(message, updated)) {
+      return message
+    }
+    if (revision < (editedMessageRevisions.get(message.id) ?? 0)) {
+      stale = true
+      return message
+    }
+    changed = true
+    editedMessageRevisions.set(message.id, ++reconciliationRevision)
+    return updated
+  })
+  if (!changed) {
+    return stale
+  }
+
+  const scroller = historyBody.value
+  const anchor = scroller && props.isVisible && !searchOpen.value && !followLatest.value
+    ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
+      element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
+    : undefined
+  const anchorTop = anchor?.getBoundingClientRect().top
+  state.value = { ...history, messages: updatedMessages }
+  await nextTick()
+  if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
+    props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
+    scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
+  }
+  return stale
 }
 
 async function closeMessageDeletion() {
@@ -589,6 +625,10 @@ function mergeMessages(messages: ConversationMessage[], revision: number) {
     if (revision < (editedMessageRevisions.get(message.id) ?? 0)) {
       continue
     }
+    const current = byId.get(message.id)
+    if (current && messageContentChanged(current, message)) {
+      editedMessageRevisions.set(message.id, ++reconciliationRevision)
+    }
     if (!followLatest.value && message.id > latestIdAtOpen && message.kind === 'sent' &&
       message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
       pendingNewMessages = {
@@ -624,8 +664,9 @@ async function loadNewMessages() {
         throw new Error('Message history cursor did not advance')
       }
       lastHistoryId.value = page.next_cursor ?? page.messages.at(-1)?.id ?? lastHistoryId.value
+      const needsReconciliation = page.messages.length > 0 && revision !== reconciliationRevision
       mergeMessages(page.messages, revision)
-      if (page.messages.length > 0 && revision !== reconciliationRevision) {
+      if (needsReconciliation) {
         void reconcileLoadedHistory()
       }
 
@@ -670,7 +711,7 @@ async function runHistoryReconciliation() {
       if (history.status !== 'ready') {
         return
       }
-      reconciliationRevision++
+      const revision = ++reconciliationRevision
       const checkedIds = new Set(history.messages.map((message) => message.id))
       const result = await reconcileConversationMessages(props.conversationId, [...checkedIds], controller.signal)
       if (controller.signal.aborted) {
@@ -681,6 +722,12 @@ async function runHistoryReconciliation() {
         return
       }
       await removeDeletedMessages(result.deletedIds)
+      if (controller.signal.aborted) {
+        return
+      }
+      if (await applyMessageEdits(result.messages, revision)) {
+        reconciliationRequested = true
+      }
       const current = state.value
       if (current.status === 'ready' && current.messages.some((message) => !checkedIds.has(message.id))) {
         reconciliationRequested = true
@@ -873,9 +920,10 @@ async function send() {
     }
     if (result.status === 'sent') {
       followLatest.value = true
+      const needsReconciliation = revision !== reconciliationRevision
       mergeMessages([result.message], revision)
       draft.value = ''
-      if (revision !== reconciliationRevision) {
+      if (needsReconciliation) {
         void reconcileLoadedHistory()
       }
     } else {
@@ -917,7 +965,7 @@ async function handleStreamError() {
 
 function handleStreamOpen() {
   streamStopped.value = false
-  // The stream does not replay deletions from before it opened.
+  // The stream does not replay changes from before it opened.
   deletionRevision.value++
   reconcileAfterOpen = true
   void loadNewMessages()
@@ -938,6 +986,7 @@ function connectToEvents() {
   events?.addEventListener('open', handleStreamOpen)
   events?.addEventListener('messages_changed', loadNewMessages)
   events?.addEventListener('messages_deleted', handleMessagesDeleted)
+  events?.addEventListener('messages_edited', reconcileLoadedHistory)
   events?.addEventListener('error', handleStreamError)
 }
 

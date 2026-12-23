@@ -471,6 +471,112 @@ test('preserves a confirmed edit when an older history response arrives', async 
   expect(wrapper.findAll('.message')).toHaveLength(2)
 })
 
+test.each(['direct', 'group'] as const)('updates an incoming message on an editing signal in %s history', async (type) => {
+  const streams = stubEventSource()
+  const incoming = { ...savedMessage, sender_user_id: 2 }
+  const edited = { ...incoming, text: editedMessage.text, edited_at: editedMessage.edited_at }
+  const unrelated = { ...savedMessage, id: 13 }
+  const fetchMock = stubFetch([incoming], incoming.id)
+    .mockResolvedValueOnce(Response.json({ messages: [edited, unrelated], next_cursor: null }))
+  const wrapper = await openHistory(true, type)
+  await wrapper.get('textarea').setValue('Черновик')
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  await flushPromises()
+  expect(fetchMock.mock.calls.map(([request]) => new URL(request.url).search)).toEqual(['', '?after_id=11'])
+  expect(wrapper.findAll('.message')).toHaveLength(1)
+  expect(wrapper.get('.message-text').text()).toBe(edited.text.trim())
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
+  expect(wrapper.get('time').attributes('datetime')).toBe(incoming.created_at)
+  expect(wrapper.find('.load-older-messages').exists()).toBe(true)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
+test('preserves the visible scroll anchor when an earlier message grows after editing', async () => {
+  const streams = stubEventSource()
+  const later = { ...savedMessage, id: 13, text: 'Следующее сообщение' }
+  stubFetch([later, savedMessage])
+    .mockResolvedValueOnce(Response.json({ messages: [editedMessage, later], next_cursor: null }))
+  const wrapper = await openHistory()
+  const history = wrapper.get('.history-body').element
+  Object.defineProperty(history, 'scrollHeight', { value: 800 })
+  Object.defineProperty(history, 'clientHeight', { value: 200 })
+  history.scrollTop = 300
+  await wrapper.get('.history-body').trigger('scroll')
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.messageId === '12') {
+      return new DOMRect(0, -200, 100, 100)
+    }
+    if (this.dataset.messageId === '13') {
+      const offset = wrapper.find('.message-edited-indicator').exists() ? 60 : 0
+      return new DOMRect(0, 320 + offset - history.scrollTop, 100, 100)
+    }
+    return new DOMRect(0, 0, 100, 200)
+  })
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  await flushPromises()
+  expect(history.scrollTop).toBe(360)
+})
+
+test('rechecks when editing signals arrive during reconciliation', async () => {
+  const streams = stubEventSource()
+  const latest = { ...editedMessage, text: 'Следующая редакция', edited_at: '2026-12-15T10:06:00Z' }
+  let finishReconciliation!: (response: Response) => void
+  const fetchMock = stubFetch([savedMessage])
+    .mockReturnValueOnce(new Promise((resolve) => { finishReconciliation = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+  const wrapper = await openHistory()
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  finishReconciliation(Response.json({ messages: [editedMessage], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(wrapper.get('.message-text').text()).toBe(latest.text)
+})
+
+test('does not replace a confirmed local edit with an earlier reconciliation response', async () => {
+  const streams = stubEventSource()
+  let finishReconciliation!: (response: Response) => void
+  const fetchMock = stubFetch([savedMessage])
+    .mockReturnValueOnce(new Promise((resolve) => { finishReconciliation = resolve }))
+    .mockResolvedValueOnce(Response.json(editedMessage))
+    .mockResolvedValueOnce(Response.json({ messages: [editedMessage], next_cursor: null }))
+  const wrapper = await openHistory()
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  await wrapper.get('.message-edit-button').trigger('click')
+  await wrapper.get('dialog textarea').setValue(editedMessage.text)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('.message-text').text()).toBe(editedMessage.text.trim())
+  finishReconciliation(Response.json({ messages: [savedMessage], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'GET', 'PATCH', 'GET'])
+  expect(wrapper.get('.message-text').text()).toBe(editedMessage.text.trim())
+})
+
+test('does not replace a newer reconciled edit with an earlier PATCH response', async () => {
+  const streams = stubEventSource()
+  let finishEdit!: (response: Response) => void
+  const latest = { ...editedMessage, text: 'Следующая редакция', edited_at: '2026-12-15T10:06:00Z' }
+  const fetchMock = stubFetch([savedMessage])
+    .mockReturnValueOnce(new Promise((resolve) => { finishEdit = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+  const wrapper = await openHistory()
+  await wrapper.get('.message-edit-button').trigger('click')
+  await wrapper.get('dialog textarea').setValue(editedMessage.text)
+  await wrapper.get('dialog form').trigger('submit')
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  await flushPromises()
+  expect(wrapper.get('.message-text').text()).toBe(latest.text)
+  expect(wrapper.get<HTMLTextAreaElement>('dialog textarea').element.value).toBe(editedMessage.text)
+  finishEdit(Response.json(editedMessage))
+  await flushPromises()
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'PATCH', 'GET', 'GET'])
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.get('.message-text').text()).toBe(latest.text)
+})
+
 test.each(['direct', 'group', 'personal'] as const)('offers deletion only for own ordinary messages in %s history', async (conversationType) => {
   const incoming = { ...savedMessage, id: 13, sender_user_id: 2 }
   const system = { ...savedMessage, id: 11, kind: 'joined_by_link' } satisfies ConversationMessage
@@ -639,13 +745,15 @@ test('does not apply partial reconciliation when a subsequent page fails', async
   const streams = stubEventSource()
   const middle = { ...savedMessage, id: 13 }
   const latest = { ...savedMessage, id: 15 }
+  const editedMiddle = { ...middle, text: 'Изменение', edited_at: editedMessage.edited_at }
+  const editedLatest = { ...latest, text: 'Обновлённое сообщение', edited_at: editedMessage.edited_at }
   const fetchMock = stubFetch([latest, middle, savedMessage])
     .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ messages: [middle], next_cursor: 13 }))
+    .mockResolvedValueOnce(Response.json({ messages: [editedMiddle], next_cursor: 13 }))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [editedLatest], next_cursor: null }))
   const wrapper = await openHistory()
   streams[0].dispatchEvent(new Event('messages_changed'))
   await flushPromises()
@@ -654,11 +762,15 @@ test('does not apply partial reconciliation when a subsequent page fails', async
   await flushPromises()
   expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось обновить историю. Попробуйте ещё раз.')
   expect(wrapper.findAll('.message').map((item) => item.attributes('data-message-id'))).toEqual(['12', '13', '15'])
+  expect(wrapper.get('[data-message-id="13"] .message-text').text()).toBe(middle.text.trim())
+  expect(wrapper.find('.message-edited-indicator').exists()).toBe(false)
   expect(new URL(fetchMock.mock.calls[4][0].url).search).toBe('?after_id=14')
 
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
   expect(wrapper.findAll('.message').map((item) => item.attributes('data-message-id'))).toEqual(['15'])
+  expect(wrapper.get('.message-text').text()).toBe(editedLatest.text)
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
@@ -991,6 +1103,25 @@ test('reconciles deletions signalled while the initial history is loading', asyn
   expect(wrapper.get('.history-empty').text()).toBe('В этой переписке пока нет сообщений.')
 })
 
+test('reconciles edits signalled while the initial history is loading', async () => {
+  const streams = stubEventSource()
+  let finishInitial!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockReturnValueOnce(new Promise((resolve) => { finishInitial = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [editedMessage], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationHistory, {
+    props: { ...historyProps, conversationType: 'direct', isVisible: true },
+  })
+  streams[0].dispatchEvent(new Event('messages_edited'))
+  expect(fetchMock).toHaveBeenCalledOnce()
+  finishInitial(Response.json({ messages: [savedMessage], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('.message-text').text()).toBe(editedMessage.text.trim())
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
+})
+
 test('combines deletion signals during reconciliation and preserves the catch-up cursor after all cached messages are removed', async () => {
   const streams = stubEventSource()
   const newest = { ...savedMessage, id: 13 }
@@ -1182,10 +1313,11 @@ test('marks and counts distinct incoming messages while reading older history', 
   expect(wrapper.find('.new-messages-divider').exists()).toBe(false)
 })
 
-test('reads new messages and removes deleted messages missed during a reconnect', async () => {
+test('reads new messages and applies edits and deletions missed during a reconnect', async () => {
   const streams = stubEventSource()
   const beforeReconnect = { ...savedMessage, id: 13, text: 'До разрыва' }
   const afterReconnect = { ...savedMessage, id: 14, text: 'Во время разрыва' }
+  const edited = { ...beforeReconnect, text: 'Изменено во время разрыва', edited_at: editedMessage.edited_at }
   const fetchMock = stubFetch([savedMessage])
     .mockResolvedValueOnce(Response.json({
       messages: [beforeReconnect],
@@ -1197,7 +1329,7 @@ test('reads new messages and removes deleted messages missed during a reconnect'
       messages: [afterReconnect],
       next_cursor: null,
     }))
-    .mockResolvedValueOnce(Response.json({ messages: [beforeReconnect, afterReconnect], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [edited, afterReconnect], next_cursor: null }))
   const wrapper = await openHistory()
   const [stream] = streams
   stream.dispatchEvent(new Event('open'))
@@ -1214,8 +1346,9 @@ test('reads new messages and removes deleted messages missed during a reconnect'
   expect(streams).toHaveLength(1)
   expect(wrapper.emitted('session-expired')).toBeUndefined()
   expect(wrapper.findAll('.message-text').map((item) => item.text())).toEqual([
-    'До разрыва', 'Во время разрыва',
+    'Изменено во время разрыва', 'Во время разрыва',
   ])
+  expect(wrapper.get('[data-message-id="13"] .message-edited-indicator').text()).toBe('изменено')
 })
 
 test('checks the session once for concurrent stream errors and closes the stream on HTTP 401', async () => {
