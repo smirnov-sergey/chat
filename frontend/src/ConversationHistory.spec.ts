@@ -197,6 +197,47 @@ test('updates search results on a deletion signal even outside the loaded main h
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
 })
 
+test.each(['messages_edited', 'open'])('refreshes an open context outside the main history on %s', async (event) => {
+  const streams = stubEventSource()
+  const found = { ...savedMessage, id: 8, text: 'Найденное сообщение' }
+  const earlier = { ...found, id: 7, text: 'Предыдущее' }
+  const edited = { ...found, text: 'Изменённое сообщение', edited_at: editedMessage.edited_at }
+  const fetchMock = stubFetch([savedMessage])
+    .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [earlier], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [found], next_cursor: null }))
+    .mockImplementation(async (request) => {
+      switch (new URL(request.url).search) {
+        case '?after_id=6':
+          return Response.json({ messages: [earlier, edited], next_cursor: null })
+        case '?after_id=7':
+          return Response.json({ messages: [edited], next_cursor: null })
+        case '?after_id=11':
+          return Response.json({ messages: [savedMessage], next_cursor: null })
+        case '?after_id=12':
+          return Response.json({ messages: [], next_cursor: null })
+        default:
+          throw new Error(`Unexpected request: ${request.url}`)
+      }
+    })
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue('Черновик')
+  await wrapper.get('.conversation-search-toggle').trigger('click')
+  await wrapper.get('.message-search input').setValue('Найденное')
+  await wrapper.get('.message-search-form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('[data-search-result-id="8"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('.context-message-selected p').text()).toBe(found.text)
+  streams[0].dispatchEvent(new Event(event))
+  await flushPromises()
+  const requests = fetchMock.mock.calls.slice(4).map(([request]) => new URL(request.url).search)
+  expect(requests.filter((query) => query === '?after_id=6')).toHaveLength(1)
+  expect(wrapper.get('.context-message-selected p').text()).toBe(edited.text)
+  expect(wrapper.get('.context-message-selected .message-edited-indicator').text()).toBe('изменено')
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
 test('restores the visible message position when older history finishes loading during search', async () => {
   let finishOlder!: (response: Response) => void
   const fetchMock = stubFetch([savedMessage, { ...savedMessage, id: 11 }], 11)

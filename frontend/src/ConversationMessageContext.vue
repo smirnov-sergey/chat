@@ -8,7 +8,7 @@ type ContextState =
   | { status: 'ready'; messages: ConversationMessage[] }
   | { status: 'error'; message: string }
 
-const props = defineProps<{ conversationId: number; messageId: number; deletionRevision?: number }>()
+const props = defineProps<{ conversationId: number; messageId: number; deletionRevision?: number; editingRevision?: number }>()
 const emit = defineEmits<{ back: []; 'session-expired': []; 'message-unavailable': [messageId: number] }>()
 const contextBody = useTemplateRef('contextBody')
 const state = ref<ContextState>({ status: 'loading' })
@@ -95,14 +95,19 @@ async function reconcileContext() {
         emit('message-unavailable', props.messageId)
         return
       }
-      if (deletedIds.length > 0) {
+      const byId = new Map(messages.map((message) => [message.id, message]))
+      const hasEdits = result.messages.some((message) => {
+        const previous = byId.get(message.id)
+        return previous?.text !== message.text || previous?.edited_at !== message.edited_at
+      })
+      if (deletedIds.length > 0 || hasEdits) {
         const removedIds = new Set(deletedIds)
         const body = contextBody.value
         const anchor = body && Array.from(body.querySelectorAll<HTMLElement>('[data-context-message-id]')).find((element) =>
           !removedIds.has(Number(element.dataset.contextMessageId)) &&
           element.getBoundingClientRect().bottom > body.getBoundingClientRect().top)
         const previousTop = anchor?.getBoundingClientRect().top
-        state.value = { status: 'ready', messages: messages.filter((message) => !removedIds.has(message.id)) }
+        state.value = { status: 'ready', messages: result.messages }
         await nextTick()
         if (!request.signal.aborted && body && anchor && previousTop !== undefined && body.contains(anchor)) {
           body.scrollTop += anchor.getBoundingClientRect().top - previousTop
@@ -121,7 +126,7 @@ async function reconcileContext() {
 }
 
 onMounted(load)
-watch(() => props.deletionRevision, requestContextReconciliation)
+watch([() => props.deletionRevision, () => props.editingRevision], requestContextReconciliation)
 onUnmounted(() => activeRequest?.abort())
 </script>
 

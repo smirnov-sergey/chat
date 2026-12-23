@@ -60,6 +60,7 @@ const historyBody = useTemplateRef('historyBody')
 const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
 const deletionRevision = ref(0)
+const editingRevision = ref(0)
 let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
@@ -271,6 +272,7 @@ async function confirmMessageEditing(text: string) {
     }
     switch (result.status) {
       case 'edited': {
+        editingRevision.value++
         const stale = await applyMessageEdits([result.message], revision)
         if (!request.signal.aborted && !controller.signal.aborted) {
           editingRequest = undefined
@@ -967,12 +969,18 @@ function handleStreamOpen() {
   streamStopped.value = false
   // The stream does not replay changes from before it opened.
   deletionRevision.value++
+  editingRevision.value++
   reconcileAfterOpen = true
   void loadNewMessages()
 }
 
 function handleMessagesDeleted() {
   deletionRevision.value++
+  void reconcileLoadedHistory()
+}
+
+function handleMessagesEdited() {
+  editingRevision.value++
   void reconcileLoadedHistory()
 }
 
@@ -986,7 +994,7 @@ function connectToEvents() {
   events?.addEventListener('open', handleStreamOpen)
   events?.addEventListener('messages_changed', loadNewMessages)
   events?.addEventListener('messages_deleted', handleMessagesDeleted)
-  events?.addEventListener('messages_edited', reconcileLoadedHistory)
+  events?.addEventListener('messages_edited', handleMessagesEdited)
   events?.addEventListener('error', handleStreamError)
 }
 
@@ -1030,6 +1038,7 @@ onUnmounted(() => {
       v-if="searchOpen"
       :conversation-id="conversationId"
       :deletion-revision="deletionRevision"
+      :editing-revision="editingRevision"
       @close="closeSearch"
       @session-expired="emit('session-expired')"
     />

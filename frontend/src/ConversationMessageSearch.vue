@@ -10,7 +10,7 @@ type SearchState =
   | { status: 'ready'; query: string; page: ConversationMessagePage }
   | { status: 'error'; message: string; query?: string }
 
-const props = defineProps<{ conversationId: number; deletionRevision?: number }>()
+const props = defineProps<{ conversationId: number; deletionRevision?: number; editingRevision?: number }>()
 const emit = defineEmits<{ close: []; 'session-expired': [] }>()
 const searchField = useTemplateRef('searchField')
 const searchPanel = useTemplateRef('searchPanel')
@@ -296,6 +296,7 @@ onUnmounted(() => activeRequest?.abort())
         :conversation-id="conversationId"
         :message-id="selectedMessageId"
         :deletion-revision="deletionRevision"
+        :editing-revision="editingRevision"
         @back="backToResults"
         @message-unavailable="removeUnavailableResults([$event])"
         @session-expired="emit('session-expired')"

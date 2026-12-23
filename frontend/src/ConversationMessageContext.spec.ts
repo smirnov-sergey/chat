@@ -101,3 +101,111 @@ test('removes deleted neighbours and reports when the selected message is delete
   expect(wrapper.get('[role="alert"]').text()).toBe('Сообщение недоступно.')
   expect(wrapper.emitted('message-unavailable')).toEqual([[12]])
 })
+
+test('refreshes edited context messages by ID and preserves selection, focus and scroll', async () => {
+  const older = { ...message, id: 11, text: 'Предыдущее' }
+  const newer = { ...message, id: 13, text: 'Следующее' }
+  const edited = { ...message, text: 'Изменённый текст', edited_at: '2026-12-15T10:05:00Z' }
+  const editedOlder = { ...older, text: 'Изменённое предыдущее', edited_at: edited.edited_at }
+  const unrelated = { ...message, id: 14 }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [older], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message, newer], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [editedOlder, edited, unrelated], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mount(ConversationMessageContext, {
+    attachTo: document.body,
+    props: { conversationId: 8, messageId: 12 },
+  })
+  await flushPromises()
+  const selected = wrapper.get('.context-message-selected').element
+  const body = wrapper.get('.message-context-body').element
+  body.scrollTop = 100
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.dataset.contextMessageId === '11') {
+      return new DOMRect(0, -100, 100, 50)
+    }
+    if (this === selected) {
+      const offset = this.querySelector('.message-edited-indicator') ? 40 : 0
+      return new DOMRect(0, 120 + offset - body.scrollTop, 100, 50)
+    }
+    return new DOMRect(0, 0, 100, 100)
+  })
+  expect(document.activeElement).toBe(selected)
+  // Both revisions can change together when reconnecting.
+  await wrapper.setProps({ deletionRevision: 1, editingRevision: 1 })
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  expect(new URL(fetchMock.mock.calls[2][0].url).search).toBe('?after_id=10')
+  expect(wrapper.findAll('[data-context-message-id]').map((item) => item.attributes('data-context-message-id'))).toEqual(['11', '12'])
+  expect(wrapper.get('[data-context-message-id="11"] p').text()).toBe(editedOlder.text)
+  expect(wrapper.get('.context-message-selected p').text()).toBe(edited.text)
+  expect(wrapper.get('.context-message-selected time').attributes('datetime')).toBe(message.created_at)
+  expect(wrapper.findAll('.message-edited-indicator')).toHaveLength(2)
+  expect(wrapper.get('.context-message-selected').element).toBe(selected)
+  expect(document.activeElement).toBe(selected)
+  expect(body.scrollTop).toBe(140)
+  expect(wrapper.emitted('message-unavailable')).toBeUndefined()
+})
+
+test('queues editing revisions during loading and an in-flight reconciliation', async () => {
+  const edited = { ...message, text: 'Первая редакция', edited_at: '2026-12-15T10:05:00Z' }
+  const latest = { ...edited, text: 'Вторая редакция', edited_at: '2026-12-15T10:06:00Z' }
+  let finishLoad!: (response: Response) => void
+  let finishReconciliation!: (response: Response) => void
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishLoad = resolve }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishReconciliation = resolve }))
+    .mockResolvedValueOnce(Response.json({ messages: [latest], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openContext()
+  await wrapper.setProps({ editingRevision: 1 })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  finishLoad(Response.json({ messages: [message], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  await wrapper.setProps({ editingRevision: 2 })
+  await wrapper.setProps({ editingRevision: 3 })
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+  finishReconciliation(Response.json({ messages: [edited], next_cursor: null }))
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(wrapper.get('.context-message-selected p').text()).toBe(latest.text)
+})
+
+test('retains the context after a failed edit reconciliation and allows retrying', async () => {
+  const edited = { ...message, text: 'Изменённый текст', edited_at: '2026-12-15T10:05:00Z' }
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ messages: [edited], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openContext()
+  await flushPromises()
+  await wrapper.setProps({ editingRevision: 1 })
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toBe('Не удалось обновить фрагмент истории.')
+  expect(wrapper.get('.context-message-selected p').text()).toBe(message.text)
+  await wrapper.get('.message-context-body button').trigger('click')
+  await flushPromises()
+  expect(fetchMock).toHaveBeenCalledTimes(4)
+  expect(wrapper.get('.context-message-selected p').text()).toBe(edited.text)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('aborts edit reconciliation when the context is closed', async () => {
+  const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
+    .mockReturnValueOnce(new Promise(() => {}))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openContext()
+  await flushPromises()
+  await wrapper.setProps({ editingRevision: 1 })
+  const request = fetchMock.mock.calls[2][0]
+  expect(request.signal.aborted).toBe(false)
+  wrapper.unmount()
+  expect(request.signal.aborted).toBe(true)
+})
