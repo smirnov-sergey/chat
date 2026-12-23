@@ -76,9 +76,9 @@ async function reconcileContext() {
   try {
     while (reconciliationRequested && state.value.status === 'ready') {
       reconciliationRequested = false
-      const current = state.value
+      const messages: ConversationMessage[] = state.value.messages
       const deletedIds = await findDeletedConversationMessageIds(
-        props.conversationId, current.messages.map((message) => message.id), request.signal,
+        props.conversationId, messages.map((message) => message.id), request.signal,
       )
       if (request.signal.aborted) {
         return
@@ -100,7 +100,7 @@ async function reconcileContext() {
           !removedIds.has(Number(element.dataset.contextMessageId)) &&
           element.getBoundingClientRect().bottom > body.getBoundingClientRect().top)
         const previousTop = anchor?.getBoundingClientRect().top
-        state.value = { status: 'ready', messages: current.messages.filter((message) => !removedIds.has(message.id)) }
+        state.value = { status: 'ready', messages: messages.filter((message) => !removedIds.has(message.id)) }
         await nextTick()
         if (!request.signal.aborted && body && anchor && previousTop !== undefined && body.contains(anchor)) {
           body.scrollTop += anchor.getBoundingClientRect().top - previousTop

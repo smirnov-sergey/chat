@@ -315,7 +315,7 @@ test('removes deleted search results and preserves the submitted query and pagin
   await flushPromises()
   expect(new URL(fetchMock.mock.calls[1][0].url).search).toBe('?after_id=8')
   expect(wrapper.find('[data-search-result-id="9"]').exists()).toBe(false)
-  expect(wrapper.get('[data-search-result-id="12"]').exists()).toBe(true)
+  expect(wrapper.find('[data-search-result-id="12"]').exists()).toBe(true)
   expect(wrapper.get('input').element.value).toBe('Новый черновик запроса')
   await wrapper.get('.message-search-more').trigger('click')
   await flushPromises()
