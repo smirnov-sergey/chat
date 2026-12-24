@@ -43,9 +43,8 @@ test('deletes direct messages for self and for everyone, including live search a
     const boris = await borisContext.newPage()
     await registerUser(alice, `alice_${suffix}`, 'Алиса')
     await registerUser(boris, borisUsername, 'Борис')
-    await alice.getByText('Новый диалог', { exact: true }).click()
-    await alice.getByLabel('Имя пользователя собеседника').fill(borisUsername)
-    await alice.getByRole('button', { name: 'Начать диалог', exact: true }).click()
+    const created = await alice.request.post('/api/conversations/direct', { data: { recipient_username: borisUsername } })
+    expect(created.status()).toBe(200)
 
     const aliceRow = alice.getByRole('region', { name: 'Переписки', exact: true })
       .getByRole('button', { name: 'Борис', exact: true })

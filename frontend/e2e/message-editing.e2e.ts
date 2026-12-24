@@ -129,10 +129,10 @@ test('synchronizes edits in a direct conversation, search, preview and after rec
     await expect(borisComposer).toHaveValue('Черновик получателя')
     await expect(aliceComposer).toHaveValue('Черновик автора')
     await expect(receipt).toHaveAttribute('aria-label', 'Прочитано')
-    await expect.poll(() => scrollAnchor.evaluate((element) => {
+    await expect.poll(() => scrollAnchor.evaluate((element, expectedOffset) => {
       const body = element.closest<HTMLElement>('.history-body')!
-      return Math.abs(element.getBoundingClientRect().top - body.getBoundingClientRect().top - scrollOffset)
-    })).toBeLessThanOrEqual(2)
+      return Math.abs(element.getBoundingClientRect().top - body.getBoundingClientRect().top - expectedOffset)
+    }, scrollOffset)).toBeLessThanOrEqual(2)
 
     proxy.pause()
     await editMessage(aliceHistory, matchingEdit, missedEdit)
