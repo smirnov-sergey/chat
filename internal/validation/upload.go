@@ -1,0 +1,117 @@
+package validation
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"io"
+	"path/filepath"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"chat/internal/model/conversation"
+)
+
+const (
+	maxFilenameLength = 255
+	maxImageDimension = 4096
+)
+
+var (
+	ErrFileRequired             = errors.New("file is required")
+	ErrInvalidFilename          = errors.New("invalid filename")
+	ErrInvalidFileSize          = errors.New("file size must be positive")
+	ErrFileTooLarge             = errors.New("file is too large")
+	ErrUnsupportedMimeType      = errors.New("unsupported mime type")
+	ErrUnsupportedFileExtension = errors.New("unsupported file extension")
+	ErrInvalidImage             = errors.New("invalid image")
+	ErrInvalidImageDimensions   = errors.New("image dimensions must be between 1 and 4096 pixels")
+)
+
+var supportedFileExtensions = map[string]string{
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png":  "image/png",
+}
+
+// ValidateUpload verifies the original bytes and leaves the file ready to read from the beginning.
+func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*conversation.MessageFile, error) {
+	if file == nil {
+		return nil, ErrFileRequired
+	}
+	if err := validateFilename(filename); err != nil {
+		return nil, err
+	}
+	if maxFileSize <= 0 {
+		return nil, errors.New("maximum file size must be positive")
+	}
+
+	size, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("determine file size: %w", err)
+	}
+	if size <= 0 {
+		return nil, ErrInvalidFileSize
+	}
+	if size > maxFileSize {
+		return nil, ErrFileTooLarge
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek to image header: %w", err)
+	}
+
+	config, format, err := image.DecodeConfig(io.LimitReader(file, size))
+	if errors.Is(err, image.ErrFormat) {
+		return nil, ErrUnsupportedMimeType
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
+	var mimeType string
+	switch format {
+	case "jpeg":
+		mimeType = "image/jpeg"
+	case "png":
+		mimeType = "image/png"
+	default:
+		return nil, ErrUnsupportedMimeType
+	}
+	if supportedFileExtensions[strings.ToLower(filepath.Ext(filename))] != mimeType {
+		return nil, ErrUnsupportedFileExtension
+	}
+	if config.Width < 1 || config.Height < 1 || config.Width > maxImageDimension || config.Height > maxImageDimension {
+		return nil, ErrInvalidImageDimensions
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("seek to image content: %w", err)
+	}
+	if _, _, err := image.Decode(io.LimitReader(file, size)); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind validated file: %w", err)
+	}
+
+	return &conversation.MessageFile{
+		Filename: filename,
+		Size:     size,
+		MimeType: mimeType,
+		Metadata: conversation.FileMetadata{
+			ImageWidth:  config.Width,
+			ImageHeight: config.Height,
+		},
+	}, nil
+}
+
+func validateFilename(filename string) error {
+	if !utf8.ValidString(filename) || utf8.RuneCountInString(filename) > maxFilenameLength ||
+		strings.TrimSpace(filename) == "" || filename == "." || filename == ".." ||
+		strings.ContainsAny(filename, `/\`) || strings.ContainsFunc(filename, unicode.IsControl) {
+		return ErrInvalidFilename
+	}
+	return nil
+}
