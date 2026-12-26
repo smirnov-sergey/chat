@@ -66,7 +66,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 		return fmt.Errorf("create session service: %w", err)
 	}
 
-	photoStorage, err := storage.NewPhotoStorage(cfg.StorageDir, l)
+	photoStorage, err := storage.NewPhotoStorage(cfg.PhotoStorageDir(), l)
 	if err != nil {
 		return fmt.Errorf("create photo storage: %w", err)
 	}

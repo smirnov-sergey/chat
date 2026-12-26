@@ -39,7 +39,7 @@ Compose применяет миграции и запускает веб-инт�
 POSTGRES_HOST=127.0.0.1
 POSTGRES_PORT=5432
 POSTGRES_SSLMODE=disable
-STORAGE_DIR=storage/files
+STORAGE_DIR=storage
 SESSION_COOKIE_SECURE=false
 ```
 
@@ -89,10 +89,14 @@ go run ./cmd/chat
 | `HTTP_ADDR` | HTTP-адрес. По умолчанию `127.0.0.1:8080`. |
 | `LOG_LEVEL` | Минимальный уровень логов. Допустимы `DEBUG`, `INFO`, `WARN`, `ERROR`. По умолчанию `INFO`. |
 | `SESSION_COOKIE_SECURE` | По умолчанию `true`. Для локального HTTP используется `false`. |
-| `STORAGE_DIR`, `MAX_PHOTO_SIZE` | Обязательные параметры для сервера и миграций. Каталог фотографий и предел размера загрузки в байтах. |
+| `STORAGE_DIR`, `MAX_PHOTO_SIZE` | Обязательные параметры для сервера и миграций. Корень файлового хранилища и предел размера фото профиля в байтах. Фото хранятся в `users/photos/`. |
+| `MAX_FILE_SIZE` | Предел размера одного вложения в байтах. По умолчанию `10485760` (10 МиБ). Путь хранения файлов переписок — `conversations/files/` внутри `STORAGE_DIR`. |
 | `FRONTEND_DIR` | Путь к собранному интерфейсу. По умолчанию пуст. |
 
 [Конфигурация Compose](docker/README.md#что-настроено) · [Настройки PostgreSQL](docker/README.md#база-данных)
+
+При обновлении со старой структуры хранилища сначала перенесите фотографии
+по [инструкции](docker/README.md#переход-на-новую-структуру-хранилища).
 
 ## Логи
 

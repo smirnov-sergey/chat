@@ -292,7 +292,7 @@ func TestAppRunAuthentication(t *testing.T) {
 			if err := db.QueryRowContext(ctx, "SELECT photo FROM users WHERE id = $1", profile.ID).Scan(&filename); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(filepath.Join(storageDirectory, filename))
+			data, err := os.ReadFile(filepath.Join(storageDirectory, "users", "photos", filename))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -341,14 +341,14 @@ func TestAppRunAuthentication(t *testing.T) {
 		if second == first {
 			t.Fatal("replacement must store a new file")
 		}
-		if _, err := os.Stat(filepath.Join(storageDirectory, first)); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(storageDirectory, "users", "photos", first)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("old photo must be removed after replacement: %v", err)
 		}
 		upload([]byte("not an image"), "image/png", http.StatusBadRequest)
 		if filename := storedPhoto(green); filename != second {
 			t.Fatal("invalid upload must preserve the previous photo reference and file")
 		}
-		entries, err := os.ReadDir(storageDirectory)
+		entries, err := os.ReadDir(filepath.Join(storageDirectory, "users", "photos"))
 		if err != nil || len(entries) != 1 {
 			t.Fatalf("storage must contain only the current photo: entries=%d, error=%v", len(entries), err)
 		}
@@ -391,7 +391,7 @@ func TestAppRunAuthentication(t *testing.T) {
 		if deletedPhoto != nil {
 			t.Fatal("deletion must clear the photo reference in PostgreSQL")
 		}
-		entries, err = os.ReadDir(storageDirectory)
+		entries, err = os.ReadDir(filepath.Join(storageDirectory, "users", "photos"))
 		if err != nil || len(entries) != 0 {
 			t.Fatalf("deletion must remove the current file: entries=%d, error=%v", len(entries), err)
 		}

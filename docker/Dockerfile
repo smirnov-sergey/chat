@@ -26,7 +26,7 @@ FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && install -d -o 10001 -g 10001 /app/storage/files
+    && install -d -o 10001 -g 10001 /app/storage
 
 WORKDIR /app
 COPY --from=build /out/chat /out/migrate /usr/local/bin/
@@ -34,7 +34,7 @@ COPY --from=frontend-build /src/frontend/dist/ /app/frontend/
 COPY migrations/*.sql ./migrations/
 
 ENV HTTP_ADDR=:8080 \
-    STORAGE_DIR=/app/storage/files \
+    STORAGE_DIR=/app/storage \
     FRONTEND_DIR=/app/frontend
 
 USER 10001:10001

@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -55,6 +56,7 @@ func TestDefaultIgnoresEnvironment(t *testing.T) {
 	t.Setenv("SESSION_COOKIE_SECURE", "false")
 	t.Setenv("STORAGE_DIR", "custom/photos")
 	t.Setenv("MAX_PHOTO_SIZE", "1")
+	t.Setenv("MAX_FILE_SIZE", "1")
 	if got := config.Default().HTTPAddr; got != "127.0.0.1:8080" {
 		t.Errorf("HTTPAddr = %q, want 127.0.0.1:8080", got)
 	}
@@ -69,6 +71,9 @@ func TestDefaultIgnoresEnvironment(t *testing.T) {
 	}
 	if got := config.Default().MaxPhotoSize; got != 0 {
 		t.Errorf("MaxPhotoSize = %d, want no default for a required setting", got)
+	}
+	if got := config.Default().MaxFileSize; got != 10*1024*1024 {
+		t.Errorf("MaxFileSize = %d, want 10 MiB", got)
 	}
 }
 
@@ -151,7 +156,7 @@ func TestLoadRejectsInvalidPhotoSettings(t *testing.T) {
 	} {
 		t.Run(tt.key+"/"+tt.value, func(t *testing.T) {
 			setRequiredEnvironment(t)
-			t.Setenv("STORAGE_DIR", "storage/files")
+			t.Setenv("STORAGE_DIR", "storage")
 			t.Setenv("MAX_PHOTO_SIZE", "5242880")
 			t.Setenv(tt.key, tt.value)
 			cfg, err := config.Load()
@@ -169,7 +174,7 @@ func TestLoadAcceptsPositivePhotoSizeBoundaries(t *testing.T) {
 	for _, value := range []string{"1", "9223372036854775807"} {
 		t.Run(value, func(t *testing.T) {
 			setRequiredEnvironment(t)
-			t.Setenv("STORAGE_DIR", "storage/files")
+			t.Setenv("STORAGE_DIR", "storage")
 			t.Setenv("MAX_PHOTO_SIZE", value)
 			cfg, err := config.Load()
 			if err != nil {
@@ -177,6 +182,69 @@ func TestLoadAcceptsPositivePhotoSizeBoundaries(t *testing.T) {
 			}
 			if strconv.FormatInt(cfg.MaxPhotoSize, 10) != value {
 				t.Fatal("photo size must preserve the configured positive int64 value")
+			}
+		})
+	}
+}
+
+func TestLoadAttachmentSettings(t *testing.T) {
+	setRequiredEnvironment(t)
+	t.Setenv("STORAGE_DIR", "custom/photo files")
+	t.Setenv("MAX_PHOTO_SIZE", "1048576")
+	t.Setenv("MAX_FILE_SIZE", "2097152")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxFileSize != 2097152 || cfg.MaxPhotoSize != 1048576 {
+		t.Fatalf("attachment size = %d, photo size = %d", cfg.MaxFileSize, cfg.MaxPhotoSize)
+	}
+	if got, want := cfg.PhotoStorageDir(), filepath.FromSlash("custom/photo files/users/photos"); got != want {
+		t.Errorf("photo directory = %q, want %q", got, want)
+	}
+	if got, want := cfg.FileStorageDir(), filepath.FromSlash("custom/photo files/conversations/files"); got != want {
+		t.Errorf("file directory = %q, want %q", got, want)
+	}
+}
+
+func TestLoadUsesDefaultFileSizeWhenMissing(t *testing.T) {
+	setRequiredEnvironment(t)
+	if err := os.Unsetenv("MAX_FILE_SIZE"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MaxFileSize != 10*1024*1024 {
+		t.Errorf("MaxFileSize = %d, want 10 MiB", cfg.MaxFileSize)
+	}
+}
+
+func TestLoadRejectsInvalidFileSize(t *testing.T) {
+	for _, value := range []string{"", "0", "-1", "abc", "1.5", " ", "9223372036854775808"} {
+		t.Run(value, func(t *testing.T) {
+			setRequiredEnvironment(t)
+			t.Setenv("MAX_FILE_SIZE", value)
+			cfg, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), "MAX_FILE_SIZE") || cfg != (config.Config{}) {
+				t.Fatalf("Load error = %v, want MAX_FILE_SIZE error and no configuration", err)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsPositiveFileSizeBoundaries(t *testing.T) {
+	for _, value := range []string{"1", "9223372036854775807"} {
+		t.Run(value, func(t *testing.T) {
+			setRequiredEnvironment(t)
+			t.Setenv("MAX_FILE_SIZE", value)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strconv.FormatInt(cfg.MaxFileSize, 10) != value {
+				t.Fatal("attachment size must preserve the configured positive int64 value")
 			}
 		})
 	}
@@ -295,8 +363,9 @@ func setRequiredEnvironment(t *testing.T) {
 		"POSTGRES_HOST": "127.0.0.1", "POSTGRES_PORT": "5432",
 		"POSTGRES_DB": "chat", "POSTGRES_USER": "chat",
 		"POSTGRES_PASSWORD": "test_password", "POSTGRES_SSLMODE": "disable",
-		"STORAGE_DIR": "storage/files", "MAX_PHOTO_SIZE": "5242880",
-		"LOG_LEVEL": "",
+		"STORAGE_DIR": "storage", "MAX_PHOTO_SIZE": "5242880",
+		"MAX_FILE_SIZE": "10485760",
+		"LOG_LEVEL":     "",
 	} {
 		t.Setenv(key, value)
 	}

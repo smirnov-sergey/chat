@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -17,7 +18,16 @@ type Config struct {
 	StorageDir          string
 	FrontendDir         string
 	MaxPhotoSize        int64
+	MaxFileSize         int64
 	Postgres            PostgresConfig
+}
+
+func (cfg Config) PhotoStorageDir() string {
+	return filepath.Join(cfg.StorageDir, "users", "photos")
+}
+
+func (cfg Config) FileStorageDir() string {
+	return filepath.Join(cfg.StorageDir, "conversations", "files")
 }
 
 type PostgresConfig struct {
@@ -45,6 +55,7 @@ func Default() Config {
 		HTTPAddr:            "127.0.0.1:8080",
 		LogLevel:            slog.LevelInfo,
 		SessionCookieSecure: true,
+		MaxFileSize:         10 * 1024 * 1024,
 	}
 }
 
@@ -79,6 +90,13 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("MAX_PHOTO_SIZE must be a positive integer number of bytes")
 	}
 	cfg.MaxPhotoSize = maxPhotoSize
+	if value, exists := os.LookupEnv("MAX_FILE_SIZE"); exists {
+		maxFileSize, err := strconv.ParseInt(value, 10, 64)
+		if err != nil || maxFileSize <= 0 {
+			return Config{}, fmt.Errorf("MAX_FILE_SIZE must be a positive integer number of bytes")
+		}
+		cfg.MaxFileSize = maxFileSize
+	}
 
 	cfg.Postgres = PostgresConfig{
 		Host:     os.Getenv("POSTGRES_HOST"),

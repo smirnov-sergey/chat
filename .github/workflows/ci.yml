@@ -41,7 +41,7 @@ jobs:
       POSTGRES_PASSWORD: chat_ci_password
       POSTGRES_SSLMODE: disable
       POSTGRES_TEST_DB: chat_test
-      STORAGE_DIR: storage/files
+      STORAGE_DIR: storage
       MAX_PHOTO_SIZE: "5242880"
       GOTOOLCHAIN: local
 

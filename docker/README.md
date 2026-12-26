@@ -40,7 +40,7 @@ docker compose @dev exec -T app go run ./cmd/migrate up
 | --- | --- |
 | `HTTP_ADDR` | `:8080` внутри контейнера. Публикация HTTP только на loopback |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | `postgres:5432` внутри сети Compose |
-| `STORAGE_DIR` | `/app/storage/files`, том `storage`. Каталог `storage/` на хосте относится к запуску вне контейнера |
+| `STORAGE_DIR` | `/app/storage`, том `storage`. Каталог `storage/` на хосте относится к запуску вне контейнера |
 | `stop_grace_period` | 15 секунд для остановки приложения |
 
 `.env` передаётся контейнерам при запуске. Общие параметры описаны в
@@ -69,10 +69,42 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml exec postgres ps
 docker compose --env-file .env -f docker/docker-compose.dev.yml down
 ```
 
-Тома `postgres_data` и `storage` хранят базу и фото между запусками.
+Тома `postgres_data` и `storage` хранят базу и файлы между запусками.
 **`down --volumes` удаляет оба тома вместе с данными.** Параметры базы,
 пользователя и пароля применяются при первом создании пустого тома.
 Смена основной версии PostgreSQL требует миграции данных.
+
+## Переход на новую структуру хранилища
+
+При обновлении с версии, где фотографии находились непосредственно в
+`STORAGE_DIR`, остановите приложение и сохраните резервную копию данных.
+Имена файлов и ссылки в PostgreSQL сохраняются.
+
+Для запуска на хосте со старым стандартным путём `storage/files` выполните
+следующие команды перед первым запуском новой версии.
+
+```powershell
+if (Test-Path -LiteralPath storage/users/photos) { throw 'Каталог фотографий уже существует' }
+New-Item -ItemType Directory -Force -Path storage/users | Out-Null
+Move-Item -LiteralPath storage/files -Destination storage/users/photos
+```
+
+Затем укажите `STORAGE_DIR=storage` в `.env`. При нестандартном пути перенесите
+старый каталог фотографий в `users/photos` внутри выбранного корня.
+
+В Compose имя тома `storage` сохраняется, меняется только его точка
+монтирования на `/app/storage`. Для существующего тома production выполните
+следующие команды. Для development используйте `docker/docker-compose.dev.yml`.
+
+```powershell
+$compose = @('--env-file', '.env', '-f', 'docker/docker-compose.yml')
+docker compose @compose stop app
+docker compose @compose build app
+docker compose @compose run --rm --no-deps -T --entrypoint sh app -ec 'cd /app/storage; mkdir -p users/photos; for file in *; do [ -f "$file" ] || continue; [ ! -e "users/photos/$file" ] || exit 1; mv -- "$file" users/photos/; done'
+```
+
+После успешного переноса запустите приложение обычным способом. Для старого
+архива фотографий также требуется перенос после распаковки в корень тома.
 
 ## Тестирование
 
@@ -136,8 +168,8 @@ $appContainer = docker compose @source ps -q app
 if (-not $appContainer) { throw 'Приложение исходного проекта не запущено' }
 $sourceUrl = "http://$(docker compose @source port app 8080)"
 $appImage = docker inspect --format '{{.Image}}' $appContainer
-$storageVolume = docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/storage/files"}}{{.Name}}{{end}}{{end}}' $appContainer
-if (-not $storageVolume) { throw 'Том аватаров исходного проекта не найден' }
+$storageVolume = docker inspect --format '{{range .Mounts}}{{if eq .Destination "/app/storage"}}{{.Name}}{{end}}{{end}}' $appContainer
+if (-not $storageVolume) { throw 'Том файлового хранилища исходного проекта не найден' }
 $backupDir = Join-Path $env:USERPROFILE "chat-backups/$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 New-Item -ItemType Directory -Path $backupDir | Out-Null
 $keepAppStopped = $false
@@ -162,7 +194,7 @@ $photoHash = (Get-FileHash $samplePhoto -Algorithm SHA256).Hash
 ```
 
 На время копирования `app` останавливается, PostgreSQL продолжает работать.
-`chat.dump` и `avatars.tar.gz` сохраняются вместе в `$backupDir`.
+`chat.dump` и `storage.tar.gz` сохраняются вместе в `$backupDir`.
 
 ```powershell
 docker compose @source stop app
@@ -174,8 +206,8 @@ try {
 
     docker run --rm --user 0:0 `
         --volume "${backupDir}:/backup" `
-        --mount "type=volume,source=$storageVolume,target=/avatars,readonly" `
-        $appImage tar -czf /backup/avatars.tar.gz -C /avatars .
+        --mount "type=volume,source=$storageVolume,target=/storage,readonly" `
+        $appImage tar -czf /backup/storage.tar.gz -C /storage .
     $backupComplete = $true
 } finally {
     if (-not $keepAppStopped -or -not $backupComplete) {
@@ -203,8 +235,8 @@ docker compose @restore run --rm --no-deps -T --entrypoint sh `
     'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" --single-transaction /backup/chat.dump'
 
 docker compose @restore run --rm --no-deps -T --user 0:0 `
-    --volume "${backupDir}:/backup:ro" app tar -xzf /backup/avatars.tar.gz `
-    --numeric-owner --same-permissions -C /app/storage/files
+    --volume "${backupDir}:/backup:ro" app tar -xzf /backup/storage.tar.gz `
+    --numeric-owner --same-permissions -C /app/storage
 
 $sourcePortSetting = $env:CHAT_PROD_HTTP_PORT
 try {

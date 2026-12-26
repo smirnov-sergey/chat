@@ -13,9 +13,9 @@ services:
       HTTP_ADDR: ":8080"
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
-      STORAGE_DIR: /app/storage/files
+      STORAGE_DIR: /app/storage
     volumes:
-      - storage:/app/storage/files
+      - storage:/app/storage
     depends_on:
       postgres:
         condition: service_healthy

@@ -52,7 +52,7 @@ func TestMigrateCommandApplyAndRepeat(t *testing.T) {
 			"POSTGRES_PASSWORD="+settings.Password,
 			"POSTGRES_SSLMODE="+settings.SSLMode,
 			"SESSION_COOKIE_SECURE=false",
-			"STORAGE_DIR=storage/files",
+			"STORAGE_DIR=storage",
 			"MAX_PHOTO_SIZE=5242880",
 			"LOG_LEVEL=INFO",
 			"PGOPTIONS=-c search_path="+schema,
