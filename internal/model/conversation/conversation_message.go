@@ -30,6 +30,7 @@ type Message struct {
 	CreatedAt        time.Time
 	EditedAt         *time.Time
 	OriginalTextHash []byte
+	File             *MessageFile
 }
 
 type MessagePage struct {
