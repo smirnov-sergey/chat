@@ -5,7 +5,7 @@ info:
   description: |
     HTTP API проекта Chat. Доступны проверка работоспособности, регистрация,
     вход, выход, профиль и его фото, прямые, личные и групповые переписки,
-    сообщения, история и уведомления.
+    сообщения с текстом и изображениями, история и уведомления.
 
     Ответы API содержат заголовок `X-Request-ID` с идентификатором, который
     генерирует сервер. По нему можно найти запись запроса в журнале Chat.
@@ -1684,8 +1684,9 @@ paths:
         Удаляет собственное обычное сообщение текущего участника переписки.
         В прямых диалогах и группах доступны self (у себя) и all (у всех).
         В «Избранном» допускается только all. Для self сообщение скрывается
-        во всех сессиях автора, для all очищается текст и удаляются связанные
-        уведомления об упоминаниях и задачи их создания. ID и клиентский UUID
+        во всех сессиях автора вместе с файлом, для all очищается текст и удаляются
+        метаданные файла, уведомления об упоминаниях и задачи их создания.
+        Физический файл удаляется после фиксации транзакции. ID и клиентский UUID
         сообщения сохраняются. Системные записи и чужие сообщения недоступны
         для удаления. Повтор удаления допустимого сообщения возвращает 204
         без новых SSE-сигналов. После self можно выполнить all.
@@ -1762,6 +1763,201 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
+  /conversations/{id}/messages/{message_id}/files/{file_id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+      - name: message_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+          minimum: 1
+          maximum: 9223372036854775807
+      - name: Range
+        in: header
+        required: false
+        description: Запрашиваемый диапазон байтов файла.
+        schema:
+          type: string
+        example: bytes=0-1023
+    get:
+      summary: Получение файла сообщения
+      operationId: getConversationMessageFile
+      description: |
+        Возвращает исходные байты JPEG или PNG. Доступ разрешён текущему участнику
+        переписки, которому видно обычное сообщение. ID переписки, сообщения и файла
+        должны соответствовать друг другу. Недоступный, удалённый или отсутствующий
+        файл даёт одинаковый 404. Content-Type определяется сервером, Content-Disposition
+        имеет значение inline с исходным именем файла. Кэширование запрещено.
+        Поддерживаются запросы диапазонов байтов; сессия не продлевается.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Оригинальное изображение.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/FileCacheControl'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/FileContentTypeOptions'
+            Accept-Ranges:
+              $ref: '#/components/headers/FileAcceptRanges'
+            Content-Length:
+              $ref: '#/components/headers/FileContentLength'
+            Content-Disposition:
+              $ref: '#/components/headers/FileContentDisposition'
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Запрошенные байты изображения. Несколько диапазонов возвращаются в multipart/byteranges.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/FileCacheControl'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/FileContentTypeOptions'
+            Accept-Ranges:
+              $ref: '#/components/headers/FileAcceptRanges'
+            Content-Length:
+              $ref: '#/components/headers/FileContentLength'
+            Content-Disposition:
+              $ref: '#/components/headers/FileContentDisposition'
+            Content-Range:
+              $ref: '#/components/headers/FileContentRange'
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            multipart/byteranges:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Некорректный ID переписки, сообщения или файла.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidConversationID:
+                  value:
+                    error: invalid conversation ID
+                invalidMessageID:
+                  value:
+                    error: invalid message ID
+                invalidFileID:
+                  value:
+                    error: invalid file ID
+        '401':
+          $ref: '#/components/responses/ConversationUnauthorized'
+        '404':
+          description: Файл отсутствует или недоступен текущему пользователю.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error: message file not found
+        '416':
+          description: Запрошенный диапазон байтов некорректен или недоступен.
+          headers:
+            Content-Range:
+              description: Полный размер файла, если запрошенный диапазон выходит за его границы.
+              schema:
+                type: string
+              example: 'bytes */4096'
+          content:
+            text/plain:
+              schema:
+                type: string
+        '500':
+          description: Внутренняя ошибка чтения файла или БД.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+            text/plain:
+              schema:
+                type: string
+    head:
+      summary: Получение заголовков файла сообщения
+      operationId: headConversationMessageFile
+      description: Проверяет доступ по тем же правилам, что GET, и возвращает заголовки без тела ответа.
+      security:
+        - sessionCookie: []
+      responses:
+        '200':
+          description: Заголовки исходного изображения.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/FileCacheControl'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/FileContentTypeOptions'
+            Accept-Ranges:
+              $ref: '#/components/headers/FileAcceptRanges'
+            Content-Length:
+              $ref: '#/components/headers/FileContentLength'
+            Content-Disposition:
+              $ref: '#/components/headers/FileContentDisposition'
+        '206':
+          description: Заголовки запрошенного диапазона без тела.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/FileCacheControl'
+            X-Content-Type-Options:
+              $ref: '#/components/headers/FileContentTypeOptions'
+            Accept-Ranges:
+              $ref: '#/components/headers/FileAcceptRanges'
+            Content-Length:
+              $ref: '#/components/headers/FileContentLength'
+            Content-Disposition:
+              $ref: '#/components/headers/FileContentDisposition'
+            Content-Range:
+              $ref: '#/components/headers/FileContentRange'
+        '400':
+          description: Некорректный ID переписки, сообщения или файла.
+        '401':
+          description: Отсутствует действующая сессия.
+        '404':
+          description: Файл отсутствует или недоступен текущему пользователю.
+        '416':
+          description: Некорректный или недоступный диапазон байтов.
+          headers:
+            Content-Range:
+              description: Полный размер файла, если запрошенный диапазон выходит за его границы.
+              schema:
+                type: string
+              example: 'bytes */4096'
+        '500':
+          description: Внутренняя ошибка чтения файла или БД.
+
   /conversations/{id}/messages/{message_id}/readers:
     get:
       summary: Список прочитавших сообщение в группе
@@ -1831,6 +2027,7 @@ paths:
         Ищет обычные сообщения выбранной переписки по вхождению части текста
         без учёта регистра. Пробелы по краям запроса удаляются. Символы `%`,
         `_` и обратная косая черта ищутся буквально.
+        У сообщений с файлом поиск выполняется по подписи, результат содержит метаданные файла.
         Удалённые для текущего пользователя сообщения исключаются из результатов.
         Возвращает до 50 результатов по убыванию ID. Для следующей страницы
         передаются тот же поисковый запрос и `next_cursor` как `before_id`.
@@ -1902,6 +2099,7 @@ paths:
       operationId: listConversationMessages
       description: |
         Возвращает до 50 видимых текущему пользователю сообщений переписки.
+        Для сообщений с файлом возвращается поле `file` с его метаданными.
         Удалённые у себя или у всех сообщения исключаются во всех направлениях чтения.
         Без курсора возвращаются самые новые сообщения по убыванию ID.
         `before_id` выбирает сообщения с меньшим ID по убыванию.
@@ -2008,7 +2206,7 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
     post:
-      summary: Отправка текстового сообщения
+      summary: Отправка сообщения с текстом или изображением
       operationId: createConversationMessage
       description: |
         Сохраняет сообщение в прямом диалоге, личной переписке или группе текущего пользователя.
@@ -2016,15 +2214,25 @@ paths:
         Чужая и отсутствующая переписки дают одинаковый 404.
         Сессия проверяется до разбора ID и тела. Правила текста и UUID проверяются до
         транзакции; участие проверяется внутри неё после блокировки переписки.
-        Пробелы и переносы строк сохраняются без изменений.
+        JSON используется для текстового сообщения, multipart/form-data — для
+        одного файла JPEG или PNG с необязательной текстовой подписью.
+        Пробелы и переносы строк сохраняются без изменений. Пустая подпись допустима;
+        непустая проверяется по общим правилам текста.
+        Размер файла ограничен MAX_FILE_SIZE (по умолчанию 10485760 байт).
+        Формат определяется по содержимому, расширение должно ему соответствовать
+        (.jpg, .jpeg или .png). Ширина и высота — от 1 до 4096 пикселей.
+        Оригинальные байты сохраняются. Метаданные файла входят в ответ `file`.
         В группе упоминание `@username` ставит по одной задаче на уведомление
-        для каждого упомянутого участника, кроме автора. Сообщение и задачи
-        сохраняются в одной транзакции. Уведомления появляются после фоновой обработки.
+        для каждого упомянутого участника, кроме автора. Сообщение, задачи и
+        метаданные файла сохраняются в одной транзакции.
+        Уведомления появляются после фоновой обработки.
         Ответ 201 означает сохранение в БД, но не доставку или прочтение собеседником.
         UUID v4 задаётся клиентом перед первой отправкой и повторно используется для той же попытки.
-        Повтор с тем же UUID, автором, перепиской и первоначальным текстом возвращает
-        актуальное активное сообщение с 201, в том числе после редактирования.
-        Тот же UUID с текстом, отличным от первоначального, даёт 409 для активного сообщения.
+        Повтор с тем же UUID, автором, перепиской, первоначальным текстом и файлом
+        (наличие, исходное имя и SHA-256 содержимого) возвращает актуальное активное
+        сообщение с 201, в том числе после редактирования. Для того же UUID, автора
+        и переписки отличие первоначального текста, наличия файла, имени или содержимого
+        даёт 409 для активного сообщения.
         Повтор отправки удалённого для автора сообщения даёт 410. Новый UUID создаёт отдельное сообщение.
         Межсайтовые запросы браузера запрещены; UI и API должны иметь один origin.
         CLI без Origin и Sec-Fetch-Site допустим.
@@ -2042,14 +2250,21 @@ paths:
             maximum: 9223372036854775807
       requestBody:
         required: true
-        description: Один JSON-объект в корректном UTF-8, не более 65536 байт; неизвестные поля запрещены.
+        description: |
+          JSON в UTF-8 ограничен 65536 байтами; неизвестные поля запрещены.
+          Для multipart применяется MAX_FILE_SIZE
+          с дополнительным 1 МиБ на служебные данные формы; каждое текстовое поле
+          ограничено 65536 байтами. Неизвестные и повторяющиеся поля multipart запрещены.
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ConversationMessageRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ConversationMessageWithFileRequest'
       responses:
         '201':
-          description: Новое или ранее сохранённое сообщение с kind = sent, ID, UUID клиента и датой из БД.
+          description: Новое или ранее сохранённое сообщение с kind = sent, ID, UUID клиента, датой из БД и метаданными файла при его наличии.
           headers:
             Cache-Control:
               schema:
@@ -2060,7 +2275,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ConversationMessageResponse'
         '400':
-          description: Некорректный ID, JSON, UTF-8, неизвестное поле, недопустимый текст или отсутствующий либо некорректный UUID клиента.
+          description: Некорректный ID, тело запроса, UTF-8, неизвестное поле, недопустимый текст, UUID, имя, размер или содержимое файла.
           content:
             application/json:
               schema:
@@ -2078,6 +2293,21 @@ paths:
                 invalidClientMessageID:
                   value:
                     error: client message ID must be a UUID v4
+                missingFile:
+                  value:
+                    error: file is required
+                invalidFilename:
+                  value:
+                    error: invalid filename
+                emptyFile:
+                  value:
+                    error: file size must be positive
+                invalidImage:
+                  value:
+                    error: invalid image
+                invalidDimensions:
+                  value:
+                    error: image dimensions must be between 1 and 4096 pixels
         '401':
           $ref: '#/components/responses/ConversationUnauthorized'
         '403':
@@ -2113,21 +2343,34 @@ paths:
               example:
                 error: message deleted
         '413':
-          description: Тело запроса превышает 65536 байт.
+          description: Превышен допустимый размер файла, тела запроса или текстового поля multipart.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: request body too large
+              examples:
+                bodyTooLarge:
+                  value:
+                    error: request body too large
+                fileTooLarge:
+                  value:
+                    error: file is too large
         '415':
-          description: Отсутствует или некорректен Content-Type application/json.
+          description: Неподдерживаемый Content-Type запроса, формат файла или расширение.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: Content-Type must be application/json
+              examples:
+                requestMediaType:
+                  value:
+                    error: Content-Type must be application/json or multipart/form-data
+                fileMimeType:
+                  value:
+                    error: unsupported mime type
+                fileExtension:
+                  value:
+                    error: unsupported file extension
         '500':
           $ref: '#/components/responses/ConversationInternalError'
 
@@ -2470,7 +2713,8 @@ paths:
         Для group возвращается group_max_read_message_id, если хотя бы у одного другого текущего участника есть отметка чтения.
         title — «Избранное» для personal, текущее имя собеседника для direct
         и текущее название группы для group. Владелец и состав группы не включаются.
-        last_message содержит превью последнего видимого пользователю сообщения,
+        last_message содержит превью последнего видимого пользователю сообщения
+        с метаданными файла при его наличии,
         либо null, если видимых сообщений нет. Удалённые сообщения исключаются
         и из расчёта непрочитанных. Поле sender_username возвращается при чтении истории сообщений.
         Пагинации нет. Список отсортирован по убыванию времени последнего
@@ -2614,6 +2858,35 @@ paths:
           $ref: '#/components/responses/ConversationInternalError'
 
 components:
+  headers:
+    FileCacheControl:
+      schema:
+        type: string
+        const: no-store
+    FileContentTypeOptions:
+      schema:
+        type: string
+        const: nosniff
+    FileAcceptRanges:
+      schema:
+        type: string
+        const: bytes
+    FileContentLength:
+      description: Размер тела файла или запрашиваемого диапазона в байтах.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    FileContentDisposition:
+      description: Отображение изображения в браузере с исходным именем файла.
+      schema:
+        type: string
+      example: inline; filename=photo.png
+    FileContentRange:
+      description: Диапазон и полный размер файла. При нескольких диапазонах находится в заголовках отдельных частей.
+      schema:
+        type: string
+      example: bytes 0-1023/4096
   responses:
     ConversationGroupDetails:
       description: Группа с текущим названием и владельцем.
@@ -2859,6 +3132,22 @@ components:
           maxLength: 4000
           description: Новый текст сообщения. Пустая строка допустима при наличии файла. Полностью пробельный текст запрещён.
           example: "Привет!\nКак настроение?"
+    ConversationMessageWithFileRequest:
+      type: object
+      additionalProperties: false
+      required: [client_message_id, file]
+      properties:
+        client_message_id:
+          $ref: '#/components/schemas/ConversationMessageRequest/properties/client_message_id'
+        text:
+          type: string
+          maxLength: 4000
+          description: Необязательная подпись. Пустая строка разрешена; непустая подпись подчиняется правилам текста сообщения.
+          example: "Фото с прогулки"
+        file:
+          type: string
+          format: binary
+          description: Один JPEG (.jpg или .jpeg) либо PNG (.png). Размер определяется MAX_FILE_SIZE.
     ConversationMessageResponse:
       type: object
       additionalProperties: false
@@ -2916,6 +3205,7 @@ components:
           description: Дата последнего изменения текста в UTC. Отсутствует у сообщений без редактирования и системных записей.
           example: '2026-11-23T12:05:00.123456Z'
         file:
+          description: Метаданные файла. У сообщений без файла поле отсутствует.
           $ref: '#/components/schemas/ConversationMessageFileResponse'
     ConversationMessageFileResponse:
       type: object
@@ -2928,6 +3218,9 @@ components:
           minimum: 1
         filename:
           type: string
+          minLength: 1
+          maxLength: 255
+          description: Исходное имя файла.
           example: photo.png
         size:
           type: integer
@@ -2936,6 +3229,7 @@ components:
           description: Размер файла в байтах.
         mime_type:
           type: string
+          description: MIME type, определённый сервером по содержимому. В данной версии поддерживаются image/jpeg и image/png.
           example: image/png
         metadata:
           type: object
@@ -2944,9 +3238,11 @@ components:
             image_width:
               type: integer
               minimum: 1
+              maximum: 4096
             image_height:
               type: integer
               minimum: 1
+              maximum: 4096
     ConversationDirectRequest:
       type: object
       additionalProperties: false

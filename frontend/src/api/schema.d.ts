@@ -589,8 +589,9 @@ export interface paths {
          * @description Удаляет собственное обычное сообщение текущего участника переписки.
          *     В прямых диалогах и группах доступны self (у себя) и all (у всех).
          *     В «Избранном» допускается только all. Для self сообщение скрывается
-         *     во всех сессиях автора, для all очищается текст и удаляются связанные
-         *     уведомления об упоминаниях и задачи их создания. ID и клиентский UUID
+         *     во всех сессиях автора вместе с файлом, для all очищается текст и удаляются
+         *     метаданные файла, уведомления об упоминаниях и задачи их создания.
+         *     Физический файл удаляется после фиксации транзакции. ID и клиентский UUID
          *     сообщения сохраняются. Системные записи и чужие сообщения недоступны
          *     для удаления. Повтор удаления допустимого сообщения возвращает 204
          *     без новых SSE-сигналов. После self можно выполнить all.
@@ -618,6 +619,45 @@ export interface paths {
          *     Сессия не продлевается, Set-Cookie не выдаётся.
          */
         patch: operations["editConversationMessage"];
+        trace?: never;
+    };
+    "/conversations/{id}/messages/{message_id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Запрашиваемый диапазон байтов файла.
+                 * @example bytes=0-1023
+                 */
+                Range?: string;
+            };
+            path: {
+                id: number;
+                message_id: number;
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Получение файла сообщения
+         * @description Возвращает исходные байты JPEG или PNG. Доступ разрешён текущему участнику
+         *     переписки, которому видно обычное сообщение. ID переписки, сообщения и файла
+         *     должны соответствовать друг другу. Недоступный, удалённый или отсутствующий
+         *     файл даёт одинаковый 404. Content-Type определяется сервером, Content-Disposition
+         *     имеет значение inline с исходным именем файла. Кэширование запрещено.
+         *     Поддерживаются запросы диапазонов байтов; сессия не продлевается.
+         */
+        get: operations["getConversationMessageFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        /**
+         * Получение заголовков файла сообщения
+         * @description Проверяет доступ по тем же правилам, что GET, и возвращает заголовки без тела ответа.
+         */
+        head: operations["headConversationMessageFile"];
+        patch?: never;
         trace?: never;
     };
     "/conversations/{id}/messages/{message_id}/readers": {
@@ -657,6 +697,7 @@ export interface paths {
          * @description Ищет обычные сообщения выбранной переписки по вхождению части текста
          *     без учёта регистра. Пробелы по краям запроса удаляются. Символы `%`,
          *     `_` и обратная косая черта ищутся буквально.
+         *     У сообщений с файлом поиск выполняется по подписи, результат содержит метаданные файла.
          *     Удалённые для текущего пользователя сообщения исключаются из результатов.
          *     Возвращает до 50 результатов по убыванию ID. Для следующей страницы
          *     передаются тот же поисковый запрос и `next_cursor` как `before_id`.
@@ -685,6 +726,7 @@ export interface paths {
         /**
          * Чтение истории сообщений
          * @description Возвращает до 50 видимых текущему пользователю сообщений переписки.
+         *     Для сообщений с файлом возвращается поле `file` с его метаданными.
          *     Удалённые у себя или у всех сообщения исключаются во всех направлениях чтения.
          *     Без курсора возвращаются самые новые сообщения по убыванию ID.
          *     `before_id` выбирает сообщения с меньшим ID по убыванию.
@@ -704,21 +746,31 @@ export interface paths {
         get: operations["listConversationMessages"];
         put?: never;
         /**
-         * Отправка текстового сообщения
+         * Отправка сообщения с текстом или изображением
          * @description Сохраняет сообщение в прямом диалоге, личной переписке или группе текущего пользователя.
          *     Отправитель определяется только по cookie chat_session, переписка — по ID пути.
          *     Чужая и отсутствующая переписки дают одинаковый 404.
          *     Сессия проверяется до разбора ID и тела. Правила текста и UUID проверяются до
          *     транзакции; участие проверяется внутри неё после блокировки переписки.
-         *     Пробелы и переносы строк сохраняются без изменений.
+         *     JSON используется для текстового сообщения, multipart/form-data — для
+         *     одного файла JPEG или PNG с необязательной текстовой подписью.
+         *     Пробелы и переносы строк сохраняются без изменений. Пустая подпись допустима;
+         *     непустая проверяется по общим правилам текста.
+         *     Размер файла ограничен MAX_FILE_SIZE (по умолчанию 10485760 байт).
+         *     Формат определяется по содержимому, расширение должно ему соответствовать
+         *     (.jpg, .jpeg или .png). Ширина и высота — от 1 до 4096 пикселей.
+         *     Оригинальные байты сохраняются. Метаданные файла входят в ответ `file`.
          *     В группе упоминание `@username` ставит по одной задаче на уведомление
-         *     для каждого упомянутого участника, кроме автора. Сообщение и задачи
-         *     сохраняются в одной транзакции. Уведомления появляются после фоновой обработки.
+         *     для каждого упомянутого участника, кроме автора. Сообщение, задачи и
+         *     метаданные файла сохраняются в одной транзакции.
+         *     Уведомления появляются после фоновой обработки.
          *     Ответ 201 означает сохранение в БД, но не доставку или прочтение собеседником.
          *     UUID v4 задаётся клиентом перед первой отправкой и повторно используется для той же попытки.
-         *     Повтор с тем же UUID, автором, перепиской и первоначальным текстом возвращает
-         *     актуальное активное сообщение с 201, в том числе после редактирования.
-         *     Тот же UUID с текстом, отличным от первоначального, даёт 409 для активного сообщения.
+         *     Повтор с тем же UUID, автором, перепиской, первоначальным текстом и файлом
+         *     (наличие, исходное имя и SHA-256 содержимого) возвращает актуальное активное
+         *     сообщение с 201, в том числе после редактирования. Для того же UUID, автора
+         *     и переписки отличие первоначального текста, наличия файла, имени или содержимого
+         *     даёт 409 для активного сообщения.
          *     Повтор отправки удалённого для автора сообщения даёт 410. Новый UUID создаёт отдельное сообщение.
          *     Межсайтовые запросы браузера запрещены; UI и API должны иметь один origin.
          *     CLI без Origin и Sec-Fetch-Site допустим.
@@ -917,7 +969,8 @@ export interface paths {
          *     Для group возвращается group_max_read_message_id, если хотя бы у одного другого текущего участника есть отметка чтения.
          *     title — «Избранное» для personal, текущее имя собеседника для direct
          *     и текущее название группы для group. Владелец и состав группы не включаются.
-         *     last_message содержит превью последнего видимого пользователю сообщения,
+         *     last_message содержит превью последнего видимого пользователю сообщения
+         *     с метаданными файла при его наличии,
          *     либо null, если видимых сообщений нет. Удалённые сообщения исключаются
          *     и из расчёта непрочитанных. Поле sender_username возвращается при чтении истории сообщений.
          *     Пагинации нет. Список отсортирован по убыванию времени последнего
@@ -1062,6 +1115,19 @@ export interface components {
              */
             text: string;
         };
+        ConversationMessageWithFileRequest: {
+            client_message_id: components["schemas"]["ConversationMessageRequest"]["client_message_id"];
+            /**
+             * @description Необязательная подпись. Пустая строка разрешена; непустая подпись подчиняется правилам текста сообщения.
+             * @example Фото с прогулки
+             */
+            text?: string;
+            /**
+             * Format: binary
+             * @description Один JPEG (.jpg или .jpeg) либо PNG (.png). Размер определяется MAX_FILE_SIZE.
+             */
+            file: string;
+        };
         ConversationMessageResponse: {
             /**
              * Format: int64
@@ -1113,19 +1179,26 @@ export interface components {
              * @example 2026-11-23T12:05:00.123456Z
              */
             edited_at?: string;
+            /** @description Метаданные файла. У сообщений без файла поле отсутствует. */
             file?: components["schemas"]["ConversationMessageFileResponse"];
         };
         ConversationMessageFileResponse: {
             /** Format: int64 */
             id: number;
-            /** @example photo.png */
+            /**
+             * @description Исходное имя файла.
+             * @example photo.png
+             */
             filename: string;
             /**
              * Format: int64
              * @description Размер файла в байтах.
              */
             size: number;
-            /** @example image/png */
+            /**
+             * @description MIME type, определённый сервером по содержимому. В данной версии поддерживаются image/jpeg и image/png.
+             * @example image/png
+             */
             mime_type: string;
             metadata: {
                 image_width?: number;
@@ -1554,7 +1627,23 @@ export interface components {
     };
     parameters: never;
     requestBodies: never;
-    headers: never;
+    headers: {
+        FileCacheControl: "no-store";
+        FileContentTypeOptions: "nosniff";
+        FileAcceptRanges: "bytes";
+        /** @description Размер тела файла или запрашиваемого диапазона в байтах. */
+        FileContentLength: number;
+        /**
+         * @description Отображение изображения в браузере с исходным именем файла.
+         * @example inline; filename=photo.png
+         */
+        FileContentDisposition: string;
+        /**
+         * @description Диапазон и полный размер файла. При нескольких диапазонах находится в заголовках отдельных частей.
+         * @example bytes 0-1023/4096
+         */
+        FileContentRange: string;
+    };
     pathItems: never;
 }
 export type $defs = Record<string, never>;
@@ -3220,6 +3309,193 @@ export interface operations {
             500: components["responses"]["ConversationInternalError"];
         };
     };
+    getConversationMessageFile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Запрашиваемый диапазон байтов файла.
+                 * @example bytes=0-1023
+                 */
+                Range?: string;
+            };
+            path: {
+                id: number;
+                message_id: number;
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Оригинальное изображение. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["FileCacheControl"];
+                    "X-Content-Type-Options": components["headers"]["FileContentTypeOptions"];
+                    "Accept-Ranges": components["headers"]["FileAcceptRanges"];
+                    "Content-Length": components["headers"]["FileContentLength"];
+                    "Content-Disposition": components["headers"]["FileContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                };
+            };
+            /** @description Запрошенные байты изображения. Несколько диапазонов возвращаются в multipart/byteranges. */
+            206: {
+                headers: {
+                    "Cache-Control": components["headers"]["FileCacheControl"];
+                    "X-Content-Type-Options": components["headers"]["FileContentTypeOptions"];
+                    "Accept-Ranges": components["headers"]["FileAcceptRanges"];
+                    "Content-Length": components["headers"]["FileContentLength"];
+                    "Content-Disposition": components["headers"]["FileContentDisposition"];
+                    "Content-Range": components["headers"]["FileContentRange"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                    "image/png": string;
+                    "multipart/byteranges": string;
+                };
+            };
+            /** @description Некорректный ID переписки, сообщения или файла. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["ConversationUnauthorized"];
+            /** @description Файл отсутствует или недоступен текущему пользователю. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "message file not found"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Запрошенный диапазон байтов некорректен или недоступен. */
+            416: {
+                headers: {
+                    /**
+                     * @description Полный размер файла, если запрошенный диапазон выходит за его границы.
+                     * @example bytes *\/4096
+                     */
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Внутренняя ошибка чтения файла или БД. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    headConversationMessageFile: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description Запрашиваемый диапазон байтов файла.
+                 * @example bytes=0-1023
+                 */
+                Range?: string;
+            };
+            path: {
+                id: number;
+                message_id: number;
+                file_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Заголовки исходного изображения. */
+            200: {
+                headers: {
+                    "Cache-Control": components["headers"]["FileCacheControl"];
+                    "X-Content-Type-Options": components["headers"]["FileContentTypeOptions"];
+                    "Accept-Ranges": components["headers"]["FileAcceptRanges"];
+                    "Content-Length": components["headers"]["FileContentLength"];
+                    "Content-Disposition": components["headers"]["FileContentDisposition"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Заголовки запрошенного диапазона без тела. */
+            206: {
+                headers: {
+                    "Cache-Control": components["headers"]["FileCacheControl"];
+                    "X-Content-Type-Options": components["headers"]["FileContentTypeOptions"];
+                    "Accept-Ranges": components["headers"]["FileAcceptRanges"];
+                    "Content-Length": components["headers"]["FileContentLength"];
+                    "Content-Disposition": components["headers"]["FileContentDisposition"];
+                    "Content-Range": components["headers"]["FileContentRange"];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Некорректный ID переписки, сообщения или файла. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Отсутствует действующая сессия. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Файл отсутствует или недоступен текущему пользователю. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Некорректный или недоступный диапазон байтов. */
+            416: {
+                headers: {
+                    /**
+                     * @description Полный размер файла, если запрошенный диапазон выходит за его границы.
+                     * @example bytes *\/4096
+                     */
+                    "Content-Range"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Внутренняя ошибка чтения файла или БД. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     listGroupMessageReaders: {
         parameters: {
             query?: never;
@@ -3386,14 +3662,20 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description Один JSON-объект в корректном UTF-8, не более 65536 байт; неизвестные поля запрещены. */
+        /**
+         * @description JSON в UTF-8 ограничен 65536 байтами; неизвестные поля запрещены.
+         *     Для multipart применяется MAX_FILE_SIZE
+         *     с дополнительным 1 МиБ на служебные данные формы; каждое текстовое поле
+         *     ограничено 65536 байтами. Неизвестные и повторяющиеся поля multipart запрещены.
+         */
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ConversationMessageRequest"];
+                "multipart/form-data": components["schemas"]["ConversationMessageWithFileRequest"];
             };
         };
         responses: {
-            /** @description Новое или ранее сохранённое сообщение с kind = sent, ID, UUID клиента и датой из БД. */
+            /** @description Новое или ранее сохранённое сообщение с kind = sent, ID, UUID клиента, датой из БД и метаданными файла при его наличии. */
             201: {
                 headers: {
                     "Cache-Control"?: "no-store";
@@ -3403,7 +3685,7 @@ export interface operations {
                     "application/json": components["schemas"]["ConversationMessageResponse"];
                 };
             };
-            /** @description Некорректный ID, JSON, UTF-8, неизвестное поле, недопустимый текст или отсутствующий либо некорректный UUID клиента. */
+            /** @description Некорректный ID, тело запроса, UTF-8, неизвестное поле, недопустимый текст, UUID, имя, размер или содержимое файла. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -3469,31 +3751,21 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Тело запроса превышает 65536 байт. */
+            /** @description Превышен допустимый размер файла, тела запроса или текстового поля multipart. */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "error": "request body too large"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Отсутствует или некорректен Content-Type application/json. */
+            /** @description Неподдерживаемый Content-Type запроса, формат файла или расширение. */
             415: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "error": "Content-Type must be application/json"
-                     *     }
-                     */
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
