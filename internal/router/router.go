@@ -67,6 +67,7 @@ func routesConversationMessages(mux *http.ServeMux, conversationMessageHandler *
 	mux.HandleFunc("PATCH /conversations/{id}/messages/{message_id}", conversationMessageHandler.Edit)
 	mux.HandleFunc("DELETE /conversations/{id}/messages/{message_id}", conversationMessageHandler.Delete)
 	mux.HandleFunc("GET /conversations/{id}/messages/{message_id}/readers", conversationMessageHandler.ListGroupMessageReaders)
+	mux.HandleFunc("GET /conversations/{id}/messages/{message_id}/files/{file_id}", conversationMessageHandler.GetFile)
 	mux.HandleFunc("PUT /conversations/{id}/messages/read-marker", conversationMessageHandler.AdvanceReadMarker)
 }
 

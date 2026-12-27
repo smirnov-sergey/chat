@@ -194,6 +194,16 @@ store проверяет актуальное участие. Блокировк
 Недоступный или отсутствующий файл даёт `ErrMessageFileNotFound`. Вызывающий
 код закрывает открытый файл после чтения.
 
+HTTP-обработчик отправки сообщений принимает JSON или `multipart/form-data`
+с полями `client_message_id`, `text` (необязательно) и одним `file`. Размер
+запроса ограничен `MAX_FILE_SIZE` с запасом на multipart, большие части
+формы хранятся во временных файлах и удаляются после обработки.
+`GET /conversations/{id}/messages/{message_id}/files/{file_id}`
+проверяет доступ через сервис и выдаёт содержимое с `http.ServeContent`,
+поддержкой HEAD и Range, `Cache-Control: no-store` и `nosniff`.
+Для JPEG и PNG устанавливается `Content-Disposition: inline` с исходным именем.
+HTTP-таймаут передачи файла составляет 60 секунд.
+
 `Create` после блокировки читает состав, проверяет участие автора и ищет
 повтор по `(conversation_id, sender_user_id, client_message_id)`.
 Частичный уникальный индекс закрепляет уникальность этой тройки. `CHECK`

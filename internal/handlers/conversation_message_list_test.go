@@ -24,7 +24,7 @@ func conversationMessageListRequest(query string) *http.Request {
 }
 
 func conversationMessageListHandler(s handlers.ConversationMessageService) http.Handler {
-	return handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationMessageHandler(s).List))
+	return handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationMessageHandler(s, 1024).List))
 }
 
 func TestConversationMessageHandlerList(t *testing.T) {

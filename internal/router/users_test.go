@@ -245,7 +245,7 @@ func TestUserProfileIDAccess(t *testing.T) {
 }
 
 func newTestHTTPHandler(userHandler *handlers.UserHandler, sessions handlers.SessionAuthenticator) http.Handler {
-	appRouter := router.New(userHandler, handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(nil), nil, nil)
+	appRouter := router.New(userHandler, handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(nil, 1024), nil, nil)
 	crossOriginProtectionMiddleware := handlers.CrossOriginProtectionMiddleware()
 	authRateLimitMiddleware := handlers.AuthRateLimitMiddleware()
 	sessionMiddleware := handlers.SessionMiddleware(sessions)

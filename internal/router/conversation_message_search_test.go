@@ -72,7 +72,7 @@ func TestConversationMessageSearchRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil, nil)
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages, 1024), nil, nil)
 			handler := handlers.SessionMiddleware(sessions)(appRouter)
 			req := httptest.NewRequest(tt.method, tt.path, nil)
 			req.URL.RawQuery = tt.rawQuery + "&user_id=999"

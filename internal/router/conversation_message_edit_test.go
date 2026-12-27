@@ -89,7 +89,7 @@ func TestConversationMessageEditRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil, nil)
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages, 1024), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(tt.body)).WithContext(ctx)
 			req.Header.Set("Content-Type", tt.mediaType)

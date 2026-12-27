@@ -12,16 +12,22 @@ import (
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
 	"chat/internal/router"
+	"chat/internal/service"
 )
 
 type fakeConversationMessageService struct {
 	create                  func(context.Context, int64, int64, string, string) (*conversation.Message, error)
+	getFile                 func(context.Context, int64, int64, int64, int64) (*service.MessageFileDownload, error)
 	edit                    func(context.Context, int64, int64, int64, string) (*conversation.Message, error)
 	list                    func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
 	search                  func(context.Context, int64, int64, string, *int64) (*conversation.MessagePage, error)
 	advanceReadMarker       func(context.Context, int64, int64, int64) error
 	listGroupMessageReaders func(context.Context, int64, int64, int64) ([]conversation.GroupMember, error)
 	delete                  func(context.Context, int64, int64, int64, conversation.MessageDeletionScope) error
+}
+
+func (fake fakeConversationMessageService) GetFile(ctx context.Context, conversationID, userID, messageID, fileID int64) (*service.MessageFileDownload, error) {
+	return fake.getFile(ctx, conversationID, userID, messageID, fileID)
 }
 
 func (fake fakeConversationMessageService) Edit(ctx context.Context, conversationID, userID, messageID int64, text string) (*conversation.Message, error) {
@@ -76,7 +82,7 @@ func TestConversationMessageRoute(t *testing.T) {
 				}
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages), nil, nil)
+			appRouter := router.New(handlers.NewUserHandler(fakeUserService{}, true, 1024), handlers.NewConversationHandler(nil), handlers.NewConversationMessageHandler(messages, 1024), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(tt.method, tt.path+"?user_id=999", strings.NewReader(`{"text":"hello","client_message_id":"0c9346c6-bc87-4a2d-b813-22c4110d3a14"}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -141,7 +147,7 @@ func TestConversationReadMarkerRoute(t *testing.T) {
 			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil, nil)
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages, 1024), nil, nil)
 			handler := handlers.CrossOriginProtectionMiddleware()(handlers.SessionMiddleware(sessions)(appRouter))
 			req := httptest.NewRequest(http.MethodPut, "/conversations/"+tt.id+"/messages/read-marker?user_id=999", strings.NewReader(tt.body))
 			req.Header.Set("Content-Type", tt.mediaType)
@@ -195,7 +201,7 @@ func TestGroupMessageReadersRoute(t *testing.T) {
 			sessions := fakeSessionAuthenticator(func(context.Context, string) (*session.Session, error) {
 				return &session.Session{UserID: 42}, nil
 			})
-			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages), nil, nil)
+			appRouter := router.New(nil, nil, handlers.NewConversationMessageHandler(messages, 1024), nil, nil)
 			handler := handlers.SessionMiddleware(sessions)(appRouter)
 			req := httptest.NewRequest(tt.method, "/conversations/"+tt.conversationID+"/messages/"+tt.messageID+"/readers?user_id=999", nil)
 			req.Header.Set("X-User-ID", "999")

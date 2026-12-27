@@ -126,7 +126,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 		cfg.MaxFileSize,
 		l,
 	)
-	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService)
+	conversationMessageHandler := handlers.NewConversationMessageHandler(conversationMessageService, cfg.MaxFileSize)
 
 	conversationEventsHandler := handlers.NewConversationEventsHandler(conversationService, sessionService, &subscriptions, ctx.Done())
 

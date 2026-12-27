@@ -23,6 +23,7 @@ var (
 	errInvalidUserID             = errors.New("invalid user ID")
 	errInvalidConversationID     = errors.New("invalid conversation ID")
 	errInvalidMessageID          = errors.New("invalid message ID")
+	errInvalidFileID             = errors.New("invalid file ID")
 	errInvalidNotificationID     = errors.New("invalid notification ID")
 	errConflictingMessageCursors = errors.New("before_id and after_id cannot be combined")
 	errAccessDenied              = errors.New("access denied")
@@ -72,6 +73,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, user.ErrNotFound)
 	case errors.Is(err, conversation.ErrNotFound):
 		writeError(w, http.StatusNotFound, conversation.ErrNotFound)
+	case errors.Is(err, conversation.ErrMessageFileNotFound):
+		writeError(w, http.StatusNotFound, conversation.ErrMessageFileNotFound)
 	case errors.Is(err, notification.ErrNotFound):
 		writeError(w, http.StatusNotFound, notification.ErrNotFound)
 	case errors.Is(err, notification.ErrInvalidCursor):
@@ -96,6 +99,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, errInvalidConversationID)
 	case errors.Is(err, errInvalidMessageID):
 		writeError(w, http.StatusBadRequest, errInvalidMessageID)
+	case errors.Is(err, errInvalidFileID):
+		writeError(w, http.StatusBadRequest, errInvalidFileID)
 	case errors.Is(err, errInvalidNotificationID):
 		writeError(w, http.StatusBadRequest, errInvalidNotificationID)
 	case errors.Is(err, errAccessDenied):
@@ -108,6 +113,24 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusRequestEntityTooLarge, errRequestBodyTooLarge)
 	case errors.Is(err, errUnsupportedMediaType):
 		writeError(w, http.StatusUnsupportedMediaType, errUnsupportedMediaType)
+	case errors.Is(err, errUnsupportedMessageMediaType):
+		writeError(w, http.StatusUnsupportedMediaType, errUnsupportedMessageMediaType)
+	case errors.Is(err, validation.ErrFileTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, validation.ErrFileTooLarge)
+	case errors.Is(err, validation.ErrUnsupportedMimeType):
+		writeError(w, http.StatusUnsupportedMediaType, validation.ErrUnsupportedMimeType)
+	case errors.Is(err, validation.ErrUnsupportedFileExtension):
+		writeError(w, http.StatusUnsupportedMediaType, validation.ErrUnsupportedFileExtension)
+	case errors.Is(err, validation.ErrFileRequired):
+		writeError(w, http.StatusBadRequest, validation.ErrFileRequired)
+	case errors.Is(err, validation.ErrInvalidFilename):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidFilename)
+	case errors.Is(err, validation.ErrInvalidFileSize):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidFileSize)
+	case errors.Is(err, validation.ErrInvalidImage):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidImage)
+	case errors.Is(err, validation.ErrInvalidImageDimensions):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidImageDimensions)
 	case errors.Is(err, errUnsupportedPhotoMediaType):
 		writeError(w, http.StatusUnsupportedMediaType, errUnsupportedPhotoMediaType)
 	case errors.Is(err, photo.ErrFileTooLarge):

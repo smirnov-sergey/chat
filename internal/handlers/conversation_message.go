@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
 	"chat/internal/model/session"
+	"chat/internal/service"
 	"chat/internal/validation"
 )
 
@@ -17,6 +19,7 @@ const maxConversationReadMarkerBodyBytes = 4 << 10
 
 type ConversationMessageService interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error)
+	GetFile(ctx context.Context, conversationID, currentUserID, messageID, fileID int64) (*service.MessageFileDownload, error)
 	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
@@ -28,10 +31,11 @@ type ConversationMessageService interface {
 
 type ConversationMessageHandler struct {
 	conversationMessageService ConversationMessageService
+	maxFileSize                int64
 }
 
-func NewConversationMessageHandler(conversationMessageService ConversationMessageService) *ConversationMessageHandler {
-	return &ConversationMessageHandler{conversationMessageService: conversationMessageService}
+func NewConversationMessageHandler(conversationMessageService ConversationMessageService, maxFileSize int64) *ConversationMessageHandler {
+	return &ConversationMessageHandler{conversationMessageService: conversationMessageService, maxFileSize: maxFileSize}
 }
 
 func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -50,17 +54,49 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 	}
 
 	var request *dto.ConversationMessageRequest
-	if err := decodeJSONRequest(w, r, maxConversationMessageBodyBytes, &request); err != nil {
-		handleError(w, err)
+	var upload *conversation.MessageFileUpload
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+
+	switch mediaType {
+	case "application/json":
+		if err := decodeJSONRequest(w, r, maxConversationMessageBodyBytes, &request); err != nil {
+			handleError(w, err)
+			return
+		}
+		if request == nil {
+			handleError(w, errInvalidRequestBody)
+			return
+		}
+	case "multipart/form-data":
+		if err := setMessageFileTransferDeadline(w, true); err != nil {
+			handleError(w, err)
+			return
+		}
+		err := parseMessageMultipartForm(w, r, h.maxFileSize)
+		if r.MultipartForm != nil {
+			defer r.MultipartForm.RemoveAll()
+		}
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			handleError(w, err)
+			return
+		}
+		defer file.Close()
+		_, params, _ := mime.ParseMediaType(header.Header.Get("Content-Disposition"))
+		request = &dto.ConversationMessageRequest{
+			Text: r.PostForm.Get("text"), ClientMessageID: r.PostForm.Get("client_message_id"),
+		}
+		upload = &conversation.MessageFileUpload{Filename: params["filename"], File: file}
+	default:
+		handleError(w, errUnsupportedMessageMediaType)
 		return
 	}
 
-	if request == nil {
-		handleError(w, errInvalidRequestBody)
-		return
-	}
-
-	message, err := h.conversationMessageService.Create(r.Context(), conversationID, currentUserID, request.Text, request.ClientMessageID, nil)
+	message, err := h.conversationMessageService.Create(r.Context(), conversationID, currentUserID, request.Text, request.ClientMessageID, upload)
 	if err != nil {
 		handleError(w, err)
 		return

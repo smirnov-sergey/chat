@@ -21,9 +21,10 @@ import (
 )
 
 type fakeConversationMessageService struct {
-	create    func(context.Context, int64, int64, string, string) (*conversation.Message, error)
-	list      func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
-	listAfter func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
+	create         func(context.Context, int64, int64, string, string) (*conversation.Message, error)
+	createWithFile func(context.Context, int64, int64, string, string, *conversation.MessageFileUpload) (*conversation.Message, error)
+	list           func(context.Context, int64, int64, *int64) (*conversation.MessagePage, error)
+	listAfter      func(context.Context, int64, int64, int64) (*conversation.MessagePage, error)
 }
 
 func (fakeConversationMessageService) Delete(context.Context, int64, int64, int64, conversation.MessageDeletionScope) error {
@@ -36,9 +37,13 @@ func (fakeConversationMessageService) Edit(context.Context, int64, int64, int64,
 
 func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error) {
 	if upload != nil {
-		panic("unexpected file upload")
+		return fake.createWithFile(ctx, conversationID, userID, text, clientMessageID, upload)
 	}
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
+}
+
+func (fakeConversationMessageService) GetFile(context.Context, int64, int64, int64, int64) (*service.MessageFileDownload, error) {
+	panic("unexpected GetFile call")
 }
 
 func (fakeConversationMessageService) AdvanceReadMarker(context.Context, int64, int64, int64) error {
@@ -56,7 +61,7 @@ func (fakeConversationMessageService) Search(context.Context, int64, int64, stri
 var _ handlers.ConversationMessageService = (*service.ConversationMessageService)(nil)
 
 func conversationMessageHandler(s handlers.ConversationMessageService) http.Handler {
-	h := handlers.NewConversationMessageHandler(s)
+	h := handlers.NewConversationMessageHandler(s, 1024)
 	return handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(h.Create))
 }
 
@@ -161,8 +166,8 @@ func TestConversationMessageHandlerInvalidRequests(t *testing.T) {
 		{"negative ID", "-1", "application/json", `{}`, 400, "invalid conversation ID"},
 		{"invalid ID", "abc", "application/json", `{}`, 400, "invalid conversation ID"},
 		{"overflow ID", "9223372036854775808", "application/json", `{}`, 400, "invalid conversation ID"},
-		{"missing content type", "7", "", `{}`, 415, "Content-Type must be application/json"},
-		{"wrong content type", "7", "text/plain", `{}`, 415, "Content-Type must be application/json"},
+		{"missing content type", "7", "", `{}`, 415, "Content-Type must be application/json or multipart/form-data"},
+		{"wrong content type", "7", "text/plain", `{}`, 415, "Content-Type must be application/json or multipart/form-data"},
 		{"empty", "7", "application/json", "", 400, "invalid request body"},
 		{"malformed", "7", "application/json", "{", 400, "invalid request body"},
 		{"null", "7", "application/json", "null", 400, "invalid request body"},
