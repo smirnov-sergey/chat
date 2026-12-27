@@ -67,11 +67,6 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 			return nil, conversation.ErrClientMessageIDConflict
 		}
 
-		existing.File, err = fileRepository.FindByMessageID(ctx, existing.ID)
-		if err != nil {
-			return nil, err
-		}
-
 		if existing.File == nil && file != nil {
 			return nil, conversation.ErrClientMessageIDConflict
 		}

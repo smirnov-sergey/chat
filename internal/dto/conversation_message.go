@@ -33,15 +33,24 @@ func ToConversationMessagePageResponse(page *conversation.MessagePage) Conversat
 }
 
 type ConversationMessageResponse struct {
-	ID              int64                    `json:"id"`
-	ConversationID  int64                    `json:"conversation_id"`
-	SenderUserID    int64                    `json:"sender_user_id"`
-	SenderUsername  string                   `json:"sender_username,omitempty"`
-	ClientMessageID string                   `json:"client_message_id,omitempty"`
-	Kind            conversation.MessageKind `json:"kind"`
-	Text            string                   `json:"text"`
-	CreatedAt       time.Time                `json:"created_at"`
-	EditedAt        *time.Time               `json:"edited_at,omitempty"`
+	ID              int64                            `json:"id"`
+	ConversationID  int64                            `json:"conversation_id"`
+	SenderUserID    int64                            `json:"sender_user_id"`
+	SenderUsername  string                           `json:"sender_username,omitempty"`
+	ClientMessageID string                           `json:"client_message_id,omitempty"`
+	Kind            conversation.MessageKind         `json:"kind"`
+	Text            string                           `json:"text"`
+	CreatedAt       time.Time                        `json:"created_at"`
+	EditedAt        *time.Time                       `json:"edited_at,omitempty"`
+	File            *ConversationMessageFileResponse `json:"file,omitempty"`
+}
+
+type ConversationMessageFileResponse struct {
+	ID       int64                     `json:"id"`
+	Filename string                    `json:"filename"`
+	Size     int64                     `json:"size"`
+	MimeType string                    `json:"mime_type"`
+	Metadata conversation.FileMetadata `json:"metadata"`
 }
 
 func ToConversationMessageResponse(message *conversation.Message) ConversationMessageResponse {
@@ -62,6 +71,13 @@ func ToConversationMessageResponse(message *conversation.Message) ConversationMe
 	if message.EditedAt != nil {
 		editedAt := message.EditedAt.UTC()
 		response.EditedAt = &editedAt
+	}
+
+	if message.File != nil {
+		response.File = &ConversationMessageFileResponse{
+			ID: message.File.ID, Filename: message.File.Filename, Size: message.File.Size,
+			MimeType: message.File.MimeType, Metadata: message.File.Metadata,
+		}
 	}
 
 	return response

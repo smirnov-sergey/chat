@@ -15,9 +15,11 @@ import (
 const conversationMessagePageSize = 50
 
 const conversationMessagesQuery = `
-	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at, m.edited_at, m.original_text_hash
+	SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind, m.text, m.created_at, m.edited_at, m.original_text_hash,
+	       f.id, f.conversation_message_id, f.storage_key::text, f.filename, f.size, f.mime_type, f.file_sha256, f.metadata
 	FROM conversations_messages AS m
 		JOIN users AS u ON u.id = m.sender_user_id
+		LEFT JOIN conversations_messages_files f ON f.conversation_message_id = m.id AND m.kind = $3
 	WHERE m.conversation_id = $1`
 
 const visibleConversationMessagesQuery = conversationMessagesQuery + `
@@ -46,20 +48,23 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 	var message conversation.Message
 	var text *string
 
-	err := repo.db.QueryRowContext(ctx, `
+	row := repo.db.QueryRowContext(ctx, `
 		SELECT m.id, m.conversation_id, m.sender_user_id, u.username, m.client_message_id::text, m.kind,
 		       CASE WHEN m.deleted_at IS NOT NULL OR EXISTS (
 		           SELECT 1 FROM conversations_messages_deletions d
 		           WHERE d.conversation_message_id = m.id
 		             AND d.user_id = $2
 		       ) THEN NULL ELSE m.text END,
-		       m.created_at, m.edited_at, m.original_text_hash
+		       m.created_at, m.edited_at, m.original_text_hash,
+		       f.id, f.conversation_message_id, f.storage_key::text, f.filename, f.size, f.mime_type, f.file_sha256, f.metadata
 		FROM conversations_messages m
 			JOIN users u ON u.id = m.sender_user_id
+			LEFT JOIN conversations_messages_files f ON f.conversation_message_id = m.id AND m.kind = $4
 		WHERE m.conversation_id = $1
 		  AND m.sender_user_id = $2
 		  AND m.client_message_id = $3`,
-		conversationID, senderUserID, clientMessageID).Scan(
+		conversationID, senderUserID, clientMessageID, conversation.MessageKindSent)
+	file, err := scanMessageFile(row,
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
 		&message.ClientMessageID, &message.Kind, &text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
 	)
@@ -76,23 +81,24 @@ func (repo *ConversationMessageRepository) FindByClientMessageID(ctx context.Con
 		return nil, conversation.ErrMessageDeleted
 	}
 	message.Text = *text
+	message.File = file
 
 	return &message, nil
 }
 
 func (repo *ConversationMessageRepository) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
 	if beforeID != nil {
-		query := visibleConversationMessagesQuery + " AND m.id < $3 ORDER BY m.id DESC LIMIT $4"
-		return repo.listPage(ctx, query, conversationID, currentUserID, *beforeID, conversationMessagePageSize+1)
+		query := visibleConversationMessagesQuery + " AND m.id < $4 ORDER BY m.id DESC LIMIT $5"
+		return repo.listPage(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, *beforeID, conversationMessagePageSize+1)
 	}
 
-	query := visibleConversationMessagesQuery + " ORDER BY m.id DESC LIMIT $3"
-	return repo.listPage(ctx, query, conversationID, currentUserID, conversationMessagePageSize+1)
+	query := visibleConversationMessagesQuery + " ORDER BY m.id DESC LIMIT $4"
+	return repo.listPage(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, conversationMessagePageSize+1)
 }
 
 func (repo *ConversationMessageRepository) ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error) {
-	query := visibleConversationMessagesQuery + " AND m.id > $3 ORDER BY m.id ASC LIMIT $4"
-	return repo.listPage(ctx, query, conversationID, currentUserID, afterID, conversationMessagePageSize+1)
+	query := visibleConversationMessagesQuery + " AND m.id > $4 ORDER BY m.id ASC LIMIT $5"
+	return repo.listPage(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, afterID, conversationMessagePageSize+1)
 }
 
 func (repo *ConversationMessageRepository) Search(ctx context.Context, conversationID, currentUserID int64, text string, beforeID *int64) (*conversation.MessagePage, error) {
@@ -177,12 +183,14 @@ func (repo *ConversationMessageRepository) listPage(ctx context.Context, query s
 	page := &conversation.MessagePage{Messages: make([]conversation.Message, 0, conversationMessagePageSize+1)}
 	for rows.Next() {
 		var message conversation.Message
-		if err := rows.Scan(
+		file, err := scanMessageFile(rows,
 			&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
 			&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
-		); err != nil {
+		)
+		if err != nil {
 			return nil, fmt.Errorf("scan conversation message: %w", err)
 		}
+		message.File = file
 		page.Messages = append(page.Messages, message)
 	}
 
@@ -238,16 +246,17 @@ func (repo *ConversationMessageRepository) Create(ctx context.Context, message *
 func (repo *ConversationMessageRepository) edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time) (*conversation.Message, bool, error) {
 	var message conversation.Message
 	query := visibleConversationMessagesQuery + `
-		AND m.id = $3
+		AND m.id = $4
 		AND m.sender_user_id = $2
-		AND m.kind = $4
+		AND m.kind = $3
 		AND EXISTS (
 			SELECT 1 FROM conversations_members member
 			WHERE member.conversation_id = m.conversation_id
 			  AND member.user_id = $2
 		)`
 
-	err := repo.db.QueryRowContext(ctx, query, conversationID, currentUserID, messageID, conversation.MessageKindSent).Scan(
+	row := repo.db.QueryRowContext(ctx, query, conversationID, currentUserID, conversation.MessageKindSent, messageID)
+	file, err := scanMessageFile(row,
 		&message.ID, &message.ConversationID, &message.SenderUserID, &message.SenderUsername,
 		&message.ClientMessageID, &message.Kind, &message.Text, &message.CreatedAt, &message.EditedAt, &message.OriginalTextHash,
 	)
@@ -260,10 +269,7 @@ func (repo *ConversationMessageRepository) edit(ctx context.Context, conversatio
 		return nil, false, fmt.Errorf("get conversation message for editing: %w", err)
 	}
 
-	message.File, err = NewConversationMessageFileRepository(repo.db).FindByMessageID(ctx, message.ID)
-	if err != nil {
-		return nil, false, err
-	}
+	message.File = file
 
 	if text == "" && message.File == nil {
 		return nil, false, conversation.ErrMessageTextRequired

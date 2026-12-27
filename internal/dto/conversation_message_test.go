@@ -79,3 +79,23 @@ func TestToConversationMessageResponseOmitsAbsentClientMessageID(t *testing.T) {
 		t.Fatalf("system message contains client ID: %s", data)
 	}
 }
+
+func TestToConversationMessageResponseFile(t *testing.T) {
+	message := conversation.Message{File: &conversation.MessageFile{
+		ID: 11, ConversationMessageID: 9, StorageKey: "internal-key", Filename: "photo.png",
+		Size: 128, MimeType: "image/png", FileSHA256: make([]byte, 32),
+		Metadata: conversation.FileMetadata{ImageWidth: 32, ImageHeight: 16},
+	}}
+	data, err := json.Marshal(dto.ToConversationMessageResponse(&message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":11,"filename":"photo.png","size":128,"mime_type":"image/png","metadata":{"image_width":32,"image_height":16}}`
+	if string(fields["file"]) != want {
+		t.Fatalf("file = %s, want %s", fields["file"], want)
+	}
+}

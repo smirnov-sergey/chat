@@ -31,6 +31,102 @@ func newTestMessageFile(t *testing.T, messageID int64) conversation.MessageFile 
 	}
 }
 
+func TestConversationMessageFileInHistorySearchAndPreview(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	direct, err := repository.NewConversationDirectStore(db).Create(ctx, ids[0], ids[1], time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := repository.NewConversationMessageStore(db)
+	messages := repository.NewConversationMessageRepository(db)
+	conversations := repository.NewConversationRepository(db)
+	plain, err := store.Create(ctx, direct.ID, ids[0], "Текст", newTestClientMessageID(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := newTestMessageFile(t, 0)
+	clientID := newTestClientMessageID(t)
+	created, err := store.Create(ctx, direct.ID, ids[0], "Подпись", clientID, &file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	message := created.Message
+	assertFile := func(got *conversation.Message) {
+		t.Helper()
+		if got == nil || got.ID != message.ID || !reflect.DeepEqual(got.File, message.File) {
+			t.Fatalf("message or file = %+v, want %+v", got, message)
+		}
+	}
+	for _, userID := range ids[:2] {
+		page, err := messages.List(ctx, direct.ID, userID, nil)
+		if err != nil || len(page.Messages) != 2 || page.Messages[1].ID != plain.Message.ID || page.Messages[1].File != nil {
+			t.Fatalf("history = (%+v, %v)", page, err)
+		}
+		assertFile(&page.Messages[0])
+		before := message.ID + 1
+		previous, err := messages.List(ctx, direct.ID, userID, &before)
+		if err != nil || len(previous.Messages) != 2 {
+			t.Fatalf("history before cursor = (%+v, %v)", previous, err)
+		}
+		assertFile(&previous.Messages[0])
+		older, err := messages.List(ctx, direct.ID, userID, &message.ID)
+		if err != nil || len(older.Messages) != 1 || older.Messages[0].File != nil || older.Messages[0].ID != plain.Message.ID {
+			t.Fatalf("older history = (%+v, %v)", older, err)
+		}
+		newer, err := messages.ListAfter(ctx, direct.ID, userID, plain.Message.ID)
+		if err != nil || len(newer.Messages) != 1 {
+			t.Fatalf("newer history = (%+v, %v)", newer, err)
+		}
+		assertFile(&newer.Messages[0])
+		found, err := messages.Search(ctx, direct.ID, userID, "Подпись", nil)
+		if err != nil || len(found.Messages) != 1 {
+			t.Fatalf("search = (%+v, %v)", found, err)
+		}
+		assertFile(&found.Messages[0])
+		items, err := conversations.ListByUser(ctx, userID)
+		if err != nil || len(items) != 1 {
+			t.Fatalf("conversations = (%+v, %v)", items, err)
+		}
+		assertFile(items[0].LastMessage)
+	}
+	got, err := messages.FindByClientMessageID(ctx, direct.ID, ids[0], clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFile(got)
+
+	if _, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	assertHidden := func(userID int64) {
+		t.Helper()
+		page, err := messages.List(ctx, direct.ID, userID, nil)
+		if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != plain.Message.ID {
+			t.Fatalf("history after deletion = (%+v, %v)", page, err)
+		}
+		found, err := messages.Search(ctx, direct.ID, userID, "Подпись", nil)
+		if err != nil || len(found.Messages) != 0 {
+			t.Fatalf("search after deletion = (%+v, %v)", found, err)
+		}
+		items, err := conversations.ListByUser(ctx, userID)
+		if err != nil || len(items) != 1 || items[0].LastMessage == nil || items[0].LastMessage.ID != plain.Message.ID || items[0].LastMessage.File != nil {
+			t.Fatalf("preview after deletion = (%+v, %v)", items, err)
+		}
+	}
+	assertHidden(ids[0])
+	items, err := conversations.ListByUser(ctx, ids[1])
+	if err != nil || len(items) != 1 {
+		t.Fatalf("peer conversations = (%+v, %v)", items, err)
+	}
+	assertFile(items[0].LastMessage)
+	if _, err := store.Delete(ctx, direct.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	assertHidden(ids[1])
+}
+
 func TestConversationMessageFileRepository(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()

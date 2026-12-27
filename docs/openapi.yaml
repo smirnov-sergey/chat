@@ -2915,6 +2915,38 @@ components:
           format: date-time
           description: Дата последнего изменения текста в UTC. Отсутствует у сообщений без редактирования и системных записей.
           example: '2026-11-23T12:05:00.123456Z'
+        file:
+          $ref: '#/components/schemas/ConversationMessageFileResponse'
+    ConversationMessageFileResponse:
+      type: object
+      additionalProperties: false
+      required: [id, filename, size, mime_type, metadata]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        filename:
+          type: string
+          example: photo.png
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Размер файла в байтах.
+        mime_type:
+          type: string
+          example: image/png
+        metadata:
+          type: object
+          additionalProperties: false
+          properties:
+            image_width:
+              type: integer
+              minimum: 1
+            image_height:
+              type: integer
+              minimum: 1
     ConversationDirectRequest:
       type: object
       additionalProperties: false

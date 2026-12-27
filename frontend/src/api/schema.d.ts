@@ -1113,6 +1113,24 @@ export interface components {
              * @example 2026-11-23T12:05:00.123456Z
              */
             edited_at?: string;
+            file?: components["schemas"]["ConversationMessageFileResponse"];
+        };
+        ConversationMessageFileResponse: {
+            /** Format: int64 */
+            id: number;
+            /** @example photo.png */
+            filename: string;
+            /**
+             * Format: int64
+             * @description Размер файла в байтах.
+             */
+            size: number;
+            /** @example image/png */
+            mime_type: string;
+            metadata: {
+                image_width?: number;
+                image_height?: number;
+            };
         };
         ConversationDirectRequest: {
             /**

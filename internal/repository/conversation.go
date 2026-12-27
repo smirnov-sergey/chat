@@ -220,7 +220,8 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   last_message.original_text_hash,
 			   first_unread.id,
 			   peer.last_read_message_id,
-			   group_read.max_read_message_id
+			   group_read.max_read_message_id,
+			   f.id, f.conversation_message_id, f.storage_key::text, f.filename, f.size, f.mime_type, f.file_sha256, f.metadata
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
 			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
@@ -250,6 +251,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				ORDER BY cm.id DESC
 				LIMIT 1
 			) last_message ON true
+			LEFT JOIN conversations_messages_files f ON f.conversation_message_id = last_message.id AND last_message.kind = $2
 			LEFT JOIN LATERAL (
 				SELECT cm.id
 				FROM conversations_messages cm
@@ -270,6 +272,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		WHERE m.user_id = $1
 		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
 		currentUserID,
+		conversation.MessageKindSent,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list user conversations: %w", err)
@@ -286,11 +289,12 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		var messageEditedAt *time.Time
 		var originalTextHash []byte
 
-		if err := rows.Scan(
+		file, err := scanMessageFile(rows,
 			&c.ID, &c.Type, &c.CreatedAt, &c.Title,
 			&messageID, &senderUserID, &clientMessageID, &messageKind, &messageText, &messageCreatedAt, &messageEditedAt, &originalTextHash,
 			&c.FirstUnreadMessageID, &c.PeerLastReadMessageID, &c.GroupMaxReadMessageID,
-		); err != nil {
+		)
+		if err != nil {
 			return nil, fmt.Errorf("scan user conversation: %w", err)
 		}
 		c.HasUnread = c.FirstUnreadMessageID != nil
@@ -306,6 +310,7 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				CreatedAt:        messageCreatedAt.Time,
 				EditedAt:         messageEditedAt,
 				OriginalTextHash: originalTextHash,
+				File:             file,
 			}
 		}
 		conversations = append(conversations, c)

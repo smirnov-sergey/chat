@@ -88,13 +88,23 @@ func (repo *ConversationMessageFileRepository) GetByIDForUser(ctx context.Contex
 	return file, nil
 }
 
-func scanMessageFile(row *sql.Row) (*conversation.MessageFile, error) {
-	var file conversation.MessageFile
-	var metadata []byte
+func scanMessageFile(row interface{ Scan(...any) error }, destinations ...any) (*conversation.MessageFile, error) {
+	var id, messageID, size sql.NullInt64
+	var storageKey, filename, mimeType sql.NullString
+	var hash, metadata []byte
 
-	if err := row.Scan(&file.ID, &file.ConversationMessageID, &file.StorageKey, &file.Filename,
-		&file.Size, &file.MimeType, &file.FileSHA256, &metadata); err != nil {
+	if err := row.Scan(append(destinations, &id, &messageID, &storageKey, &filename,
+		&size, &mimeType, &hash, &metadata)...); err != nil {
 		return nil, err
+	}
+
+	if !id.Valid {
+		return nil, nil
+	}
+
+	file := conversation.MessageFile{
+		ID: id.Int64, ConversationMessageID: messageID.Int64, StorageKey: storageKey.String,
+		Filename: filename.String, Size: size.Int64, MimeType: mimeType.String, FileSHA256: hash,
 	}
 
 	if err := json.Unmarshal(metadata, &file.Metadata); err != nil {
