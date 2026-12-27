@@ -225,7 +225,7 @@ func TestConversationMessageHandlerServiceErrors(t *testing.T) {
 func TestConversationMessageHandlerRequiresClientMessageID(t *testing.T) {
 	for _, body := range []string{`{"text":"hi"}`, `{"text":"hi","client_message_id":null}`, `{"text":"hi","client_message_id":"invalid"}`} {
 		rec := httptest.NewRecorder()
-		conversationMessageHandler(service.NewConversationMessageService(nil, nil, nil, nil, nil, 0, nil)).ServeHTTP(rec, conversationMessageRequest(body))
+		conversationMessageHandler(service.NewConversationMessageService(nil, nil, nil, nil, nil, nil, 0, nil)).ServeHTTP(rec, conversationMessageRequest(body))
 		assertConversationError(t, rec, http.StatusBadRequest, validation.ErrInvalidClientMessageID.Error())
 	}
 }

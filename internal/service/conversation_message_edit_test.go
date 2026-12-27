@@ -82,7 +82,7 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 				cancel()
 				return want, tt.userIDs, nil
 			}}
-			s := service.NewConversationMessageService(nil, nil, store, &subscriptions, nil, 0, nil)
+			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 			got, err := s.Edit(ctx, 7, 42, 50, text)
 			if err != nil || got != want || calls != 1 {
 				t.Fatalf("edit = (%+v, %v), calls = %d, want stored message", got, err, calls)
@@ -105,7 +105,7 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 }
 
 func TestConversationMessageServiceEditInvalidInput(t *testing.T) {
-	s := service.NewConversationMessageService(nil, nil, nil, nil, nil, 0, nil)
+	s := service.NewConversationMessageService(nil, nil, nil, nil, nil, nil, 0, nil)
 	for _, ids := range [][3]int64{{0, 42, 50}, {-1, 42, 50}, {7, 0, 50}, {7, -1, 50}, {7, 42, 0}, {7, 42, -1}} {
 		if got, err := s.Edit(t.Context(), ids[0], ids[1], ids[2], "text"); got != nil || !errors.Is(err, conversation.ErrNotFound) {
 			t.Fatalf("edit for IDs %v = (%+v, %v), want not found", ids, got, err)
@@ -145,7 +145,7 @@ func TestConversationMessageServiceClearCaption(t *testing.T) {
 				}
 				return want, []int64{42, 43}, nil
 			}}
-			s := service.NewConversationMessageService(nil, nil, store, &subscriptions, nil, 0, nil)
+			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 			got, err := s.Edit(t.Context(), 7, 42, 50, "")
 			if tt.err == nil {
 				if got != want || err != nil {
@@ -180,7 +180,7 @@ func TestConversationMessageServiceEditFailures(t *testing.T) {
 		store := fakeConversationMessageStore{edit: func(context.Context, int64, int64, int64, string, time.Time, []string) (*conversation.Message, []int64, error) {
 			return &conversation.Message{ID: 50}, []int64{42, 43}, fmt.Errorf("store: %w", want)
 		}}
-		got, err := service.NewConversationMessageService(nil, nil, store, &subscriptions, nil, 0, nil).Edit(t.Context(), 7, 42, 50, "text")
+		got, err := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil).Edit(t.Context(), 7, 42, 50, "text")
 		if got != nil || !errors.Is(err, want) {
 			t.Fatalf("edit = (%+v, %v), want error %v", got, err, want)
 		}

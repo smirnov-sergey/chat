@@ -48,7 +48,7 @@ func TestConversationMessageStoreCreateWithFile(t *testing.T) {
 	t.Cleanup(func() { files.Close() })
 	var subscriptions events.Subscriptions
 	store := repository.NewConversationMessageStore(db)
-	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db), store, &subscriptions, files, 1024, logger)
+	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db), repository.NewConversationMessageFileRepository(db), store, &subscriptions, files, 1024, logger)
 	data := testMessageUploadPNG(t)
 	hash := sha256.Sum256(data)
 	clientID := newTestClientMessageID(t)
@@ -143,7 +143,7 @@ func TestConversationMessageStoreCreateWithFileRollsBack(t *testing.T) {
 			var subscriptions events.Subscriptions
 			signal, unsubscribe := subscriptions.Subscribe(group.ID, ids[1], []byte("session"))
 			defer unsubscribe()
-			messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db),
+			messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db), repository.NewConversationMessageFileRepository(db),
 				repository.NewConversationMessageStore(db), &subscriptions, files, 1024, logger)
 			data := testMessageUploadPNG(t)
 			message, err := messages.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), &conversation.MessageFileUpload{Filename: "image.png", File: bytes.NewReader(data)})
@@ -193,7 +193,7 @@ func TestConversationMessageFileIdempotencyAndCaptionEdit(t *testing.T) {
 	}
 	t.Cleanup(func() { files.Close() })
 	var subscriptions events.Subscriptions
-	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db),
+	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db), repository.NewConversationMessageFileRepository(db),
 		repository.NewConversationMessageStore(db), &subscriptions, files, 1024, logger)
 	data := testMessageUploadPNG(t)
 	var otherImage bytes.Buffer

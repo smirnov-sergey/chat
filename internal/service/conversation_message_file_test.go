@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"chat/internal/events"
 	"chat/internal/model/conversation"
+	"chat/internal/repository"
 	"chat/internal/service"
 	"chat/internal/storage"
 	"chat/internal/validation"
@@ -22,6 +24,7 @@ import (
 
 type fakeMessageFileStorage struct {
 	save   func(string, io.Reader) (int64, error)
+	open   func(string) (io.ReadSeekCloser, error)
 	delete func(string) error
 }
 
@@ -29,11 +32,131 @@ func (fake fakeMessageFileStorage) Save(key string, source io.Reader) (int64, er
 	return fake.save(key, source)
 }
 
+func (fake fakeMessageFileStorage) Open(key string) (io.ReadSeekCloser, error) {
+	return fake.open(key)
+}
+
 func (fake fakeMessageFileStorage) Delete(key string) error {
 	return fake.delete(key)
 }
 
 var _ service.ConversationMessageFileStorage = (*storage.FileStorage)(nil)
+var _ service.ConversationMessageFileRepository = (*repository.ConversationMessageFileRepository)(nil)
+
+type fakeMessageFileRepository func(context.Context, int64, int64, int64, int64) (*conversation.MessageFile, error)
+
+func (fake fakeMessageFileRepository) GetByIDForUser(ctx context.Context, conversationID, userID, messageID, fileID int64) (*conversation.MessageFile, error) {
+	return fake(ctx, conversationID, userID, messageID, fileID)
+}
+
+type trackedMessageFile struct {
+	*bytes.Reader
+	closed bool
+}
+
+func (file *trackedMessageFile) Close() error {
+	file.closed = true
+	return nil
+}
+
+func TestConversationMessageServiceGetFile(t *testing.T) {
+	ctx := t.Context()
+	metadata := &conversation.MessageFile{ID: 9, ConversationMessageID: 50, StorageKey: "internal-key", Filename: "photo.png", Size: 5, MimeType: "image/png"}
+	checked := false
+	repo := fakeMessageFileRepository(func(gotCtx context.Context, conversationID, userID, messageID, fileID int64) (*conversation.MessageFile, error) {
+		if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 || fileID != 9 {
+			t.Fatal("unexpected file access arguments")
+		}
+		checked = true
+		return metadata, nil
+	})
+	file := &trackedMessageFile{Reader: bytes.NewReader([]byte("image"))}
+	files := fakeMessageFileStorage{open: func(key string) (io.ReadSeekCloser, error) {
+		if !checked || key != metadata.StorageKey {
+			t.Fatal("storage must be opened only after authorized metadata lookup")
+		}
+		return file, nil
+	}}
+	s := service.NewConversationMessageService(nil, nil, repo, nil, nil, files, 0, nil)
+	got, err := s.GetFile(ctx, 7, 42, 50, 9)
+	if err != nil || got == nil || got.MessageFile != metadata || got.File != file || file.closed {
+		t.Fatalf("get file = (%+v, %v), want original metadata and open file", got, err)
+	}
+	if _, err := got.File.Seek(2, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := io.ReadAll(got.File); err != nil || string(data) != "age" {
+		t.Fatalf("read file = (%q, %v)", data, err)
+	}
+	if err := got.File.Close(); err != nil || !file.closed {
+		t.Fatal("caller must be able to close the file")
+	}
+}
+
+func TestConversationMessageServiceGetFileInvalidInput(t *testing.T) {
+	s := service.NewConversationMessageService(nil, nil, nil, nil, nil, nil, 0, nil)
+	for _, ids := range [][4]int64{{0, 42, 50, 9}, {7, -1, 50, 9}, {7, 42, 0, 9}, {7, 42, 50, -1}} {
+		if got, err := s.GetFile(t.Context(), ids[0], ids[1], ids[2], ids[3]); got != nil || !errors.Is(err, conversation.ErrMessageFileNotFound) {
+			t.Fatalf("get file for %v = (%+v, %v), want not found", ids, got, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got, err := s.GetFile(ctx, 7, 42, 50, 9); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled get file = (%+v, %v), want canceled", got, err)
+	}
+}
+
+func TestConversationMessageServiceGetFileFailures(t *testing.T) {
+	dbErr := errors.New("database failure")
+	openErr := errors.New("storage failure")
+	for _, tt := range []struct {
+		name         string
+		repoErr      error
+		openErr      error
+		cancelOnFind bool
+		cancelOnOpen bool
+		want         error
+	}{
+		{"not visible", conversation.ErrMessageFileNotFound, nil, false, false, conversation.ErrMessageFileNotFound},
+		{"repository failure", dbErr, nil, false, false, dbErr},
+		{"canceled after lookup", nil, nil, true, false, context.Canceled},
+		{"missing physical file", nil, fs.ErrNotExist, false, false, conversation.ErrMessageFileNotFound},
+		{"storage failure", nil, openErr, false, false, openErr},
+		{"canceled after open", nil, nil, false, true, context.Canceled},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			repo := fakeMessageFileRepository(func(context.Context, int64, int64, int64, int64) (*conversation.MessageFile, error) {
+				if tt.cancelOnFind {
+					cancel()
+				}
+				if tt.repoErr != nil {
+					return nil, tt.repoErr
+				}
+				return &conversation.MessageFile{StorageKey: "internal-key"}, nil
+			})
+			opened := false
+			file := &trackedMessageFile{Reader: bytes.NewReader(nil)}
+			files := fakeMessageFileStorage{open: func(string) (io.ReadSeekCloser, error) {
+				opened = true
+				if tt.cancelOnOpen {
+					cancel()
+				}
+				if tt.openErr != nil {
+					return nil, tt.openErr
+				}
+				return file, nil
+			}}
+			s := service.NewConversationMessageService(nil, nil, repo, nil, nil, files, 0, nil)
+			got, err := s.GetFile(ctx, 7, 42, 50, 9)
+			if got != nil || !errors.Is(err, tt.want) || opened != (tt.repoErr == nil && !tt.cancelOnFind) || file.closed != tt.cancelOnOpen {
+				t.Fatalf("get file = (%+v, %v), opened=%t, closed=%t", got, err, opened, file.closed)
+			}
+		})
+	}
+}
 
 func messageUploadPNG(t *testing.T) []byte {
 	t.Helper()
@@ -97,7 +220,7 @@ func TestConversationMessageServiceCreateWithFile(t *testing.T) {
 		want = &conversation.Message{ID: 19, ConversationID: id, Text: text, File: &created}
 		return want, []int64{42, 43}, nil
 	}}
-	s := service.NewConversationMessageService(access, nil, store, &subscriptions, files, 1024, slog.New(slog.DiscardHandler))
+	s := service.NewConversationMessageService(access, nil, nil, store, &subscriptions, files, 1024, slog.New(slog.DiscardHandler))
 	got, err := s.Create(ctx, 7, 42, caption, clientID, &conversation.MessageFileUpload{Filename: "photo.png", File: bytes.NewReader(data)})
 	if err != nil || got != want || got == nil {
 		t.Fatalf("result = (%+v, %v), want committed message", got, err)
@@ -174,7 +297,7 @@ func TestConversationMessageServiceCreateWithFileCleanup(t *testing.T) {
 			signal, unsubscribe := subscriptions.Subscribe(7, 43, []byte("session"))
 			defer unsubscribe()
 			var logs bytes.Buffer
-			s := service.NewConversationMessageService(access, nil, store, &subscriptions, files, 1024, slog.New(slog.NewTextHandler(&logs, nil)))
+			s := service.NewConversationMessageService(access, nil, nil, store, &subscriptions, files, 1024, slog.New(slog.NewTextHandler(&logs, nil)))
 			got, err := s.Create(ctx, 7, 42, "", clientID, &conversation.MessageFileUpload{Filename: "photo.png", File: bytes.NewReader(data)})
 			if !errors.Is(err, tt.wantErr) || (got != nil) != tt.repeated || (deleted != "") != tt.wantDelete {
 				t.Fatalf("result = (%+v, %v), deleted = %q", got, err, deleted)
@@ -224,7 +347,7 @@ func TestConversationMessageServiceCreateWithFileRejectsInvalidRequest(t *testin
 				}
 				return &conversation.Conversation{ID: 7}, nil
 			}}
-			s := service.NewConversationMessageService(access, nil, nil, nil, nil, 1024, nil)
+			s := service.NewConversationMessageService(access, nil, nil, nil, nil, nil, 1024, nil)
 			if got, err := s.Create(t.Context(), tt.id, 42, tt.text, tt.clientID, &conversation.MessageFileUpload{Filename: tt.filename, File: bytes.NewReader(data)}); got != nil || !errors.Is(err, tt.want) {
 				t.Fatalf("result = (%+v, %v), want %v", got, err, tt.want)
 			}

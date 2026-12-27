@@ -43,15 +43,11 @@ func (repo *ConversationMessageFileRepository) Create(ctx context.Context, file 
 
 // FindByMessageID возвращает nil, если сообщение не имеет файла.
 func (repo *ConversationMessageFileRepository) FindByMessageID(ctx context.Context, messageID int64) (*conversation.MessageFile, error) {
-	var file conversation.MessageFile
-	var metadata []byte
-
-	err := repo.db.QueryRowContext(ctx, `
+	row := repo.db.QueryRowContext(ctx, `
 		SELECT id, conversation_message_id, storage_key::text, filename, size, mime_type, file_sha256, metadata
 		FROM conversations_messages_files
-		WHERE conversation_message_id = $1`, messageID).Scan(
-		&file.ID, &file.ConversationMessageID, &file.StorageKey, &file.Filename, &file.Size, &file.MimeType, &file.FileSHA256, &metadata,
-	)
+		WHERE conversation_message_id = $1`, messageID)
+	file, err := scanMessageFile(row)
 
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -59,6 +55,46 @@ func (repo *ConversationMessageFileRepository) FindByMessageID(ctx context.Conte
 
 	if err != nil {
 		return nil, fmt.Errorf("find conversation message file: %w", err)
+	}
+
+	return file, nil
+}
+
+func (repo *ConversationMessageFileRepository) GetByIDForUser(ctx context.Context, conversationID, currentUserID, messageID, fileID int64) (*conversation.MessageFile, error) {
+	row := repo.db.QueryRowContext(ctx, `
+		SELECT f.id, f.conversation_message_id, f.storage_key::text, f.filename, f.size, f.mime_type, f.file_sha256, f.metadata
+		FROM conversations_messages_files f
+			JOIN conversations_messages m ON m.id = f.conversation_message_id
+			JOIN conversations_members member ON member.conversation_id = m.conversation_id AND member.user_id = $2
+		WHERE m.conversation_id = $1
+		  AND m.id = $3
+		  AND f.id = $4
+		  AND m.kind = $5
+		  AND m.deleted_at IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM conversations_messages_deletions d
+		      WHERE d.conversation_message_id = m.id AND d.user_id = $2
+		  )`, conversationID, currentUserID, messageID, fileID, conversation.MessageKindSent)
+
+	file, err := scanMessageFile(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, conversation.ErrMessageFileNotFound
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("get conversation message file by ID for user: %w", err)
+	}
+
+	return file, nil
+}
+
+func scanMessageFile(row *sql.Row) (*conversation.MessageFile, error) {
+	var file conversation.MessageFile
+	var metadata []byte
+
+	if err := row.Scan(&file.ID, &file.ConversationMessageID, &file.StorageKey, &file.Filename,
+		&file.Size, &file.MimeType, &file.FileSHA256, &metadata); err != nil {
+		return nil, err
 	}
 
 	if err := json.Unmarshal(metadata, &file.Metadata); err != nil {

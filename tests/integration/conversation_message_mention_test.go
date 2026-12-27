@@ -29,7 +29,7 @@ func TestConversationMessageStoreEnqueuesUserMentions(t *testing.T) {
 
 	var subscriptions events.Subscriptions
 	store := repository.NewConversationMessageStore(db)
-	messages := service.NewConversationMessageService(nil, nil, store, &subscriptions, nil, 0, nil)
+	messages := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 
 	const text = "@Anna, привет! @ANNA, это тебе. @ivan @oleg"
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"

@@ -31,8 +31,13 @@ type ConversationMessageStore interface {
 	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error)
 }
 
+type ConversationMessageFileRepository interface {
+	GetByIDForUser(ctx context.Context, conversationID, currentUserID, messageID, fileID int64) (*conversation.MessageFile, error)
+}
+
 type ConversationMessageFileStorage interface {
 	Save(storageKey string, src io.Reader) (int64, error)
+	Open(storageKey string) (io.ReadSeekCloser, error)
 	Delete(storageKey string) error
 }
 
@@ -44,18 +49,20 @@ type ConversationMessageNotifier interface {
 }
 
 type ConversationMessageService struct {
-	access      ConversationMessageAccess
-	repository  ConversationMessageRepository
-	store       ConversationMessageStore
-	notifier    ConversationMessageNotifier
-	fileStorage ConversationMessageFileStorage
-	maxFileSize int64
-	logger      *slog.Logger
+	access         ConversationMessageAccess
+	repository     ConversationMessageRepository
+	fileRepository ConversationMessageFileRepository
+	store          ConversationMessageStore
+	notifier       ConversationMessageNotifier
+	fileStorage    ConversationMessageFileStorage
+	maxFileSize    int64
+	logger         *slog.Logger
 }
 
 func NewConversationMessageService(
 	access ConversationMessageAccess,
 	repository ConversationMessageRepository,
+	fileRepository ConversationMessageFileRepository,
 	store ConversationMessageStore,
 	notifier ConversationMessageNotifier,
 	fileStorage ConversationMessageFileStorage,
@@ -63,7 +70,7 @@ func NewConversationMessageService(
 	logger *slog.Logger,
 ) *ConversationMessageService {
 	return &ConversationMessageService{
-		access: access, repository: repository, store: store, notifier: notifier,
+		access: access, repository: repository, fileRepository: fileRepository, store: store, notifier: notifier,
 		fileStorage: fileStorage, maxFileSize: maxFileSize, logger: logger,
 	}
 }

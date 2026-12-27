@@ -103,6 +103,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	conversationHandler := handlers.NewConversationHandler(conversationService)
 
 	conversationMessageRepository := repository.NewConversationMessageRepository(db)
+	conversationMessageFileRepository := repository.NewConversationMessageFileRepository(db)
 	conversationMessageStore := repository.NewConversationMessageStore(db)
 	fileStorage, err := storage.NewFileStorage(cfg.FileStorageDir(), cfg.MaxFileSize, l)
 	if err != nil {
@@ -118,6 +119,7 @@ func Run(ctx context.Context, cfg config.Config) (runErr error) {
 	conversationMessageService := service.NewConversationMessageService(
 		conversationRepository,
 		conversationMessageRepository,
+		conversationMessageFileRepository,
 		conversationMessageStore,
 		&subscriptions,
 		fileStorage,
