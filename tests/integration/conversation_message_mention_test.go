@@ -142,12 +142,12 @@ func TestConversationMessageStoreDeleteMentions(t *testing.T) {
 			t.Fatalf("message %d: tasks = %d, notifications = %d, err = %v; want %d, %d", messageID, tasks, notifications, err, wantTasks, wantNotifications)
 		}
 	}
-	if userIDs, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, now); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete for self = (%v, %v)", userIDs, err)
+	if deletion, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeSelf, now); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete for self = (%v, %v)", deletion, err)
 	}
 	assertCounts(message.ID, 1, 1)
-	if userIDs, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete for all = (%v, %v)", userIDs, err)
+	if deletion, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete for all = (%v, %v)", deletion, err)
 	}
 	assertCounts(message.ID, 0, 0)
 	assertCounts(other.ID, 1, 0)
@@ -183,13 +183,13 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 		t.Fatal(err)
 	}
 	type result struct {
-		userIDs []int64
-		err     error
+		deletion *conversation.MessageDeletionResult
+		err      error
 	}
 	done := make(chan result, 1)
 	go func() {
-		userIDs, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now)
-		done <- result{userIDs, err}
+		deletion, err := store.Delete(ctx, group.ID, ids[0], message.ID, conversation.MessageDeletionScopeAll, now)
+		done <- result{deletion, err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)
 	if _, err := queue.CompleteUserMention(ctx, task.ID); err != nil {
@@ -200,8 +200,8 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 	}
 	select {
 	case deleted := <-done:
-		if deleted.err != nil || len(deleted.userIDs) == 0 {
-			t.Fatalf("delete for all = (%v, %v)", deleted.userIDs, deleted.err)
+		if deleted.err != nil || deleted.deletion == nil || deleted.deletion.StorageKey != nil || len(deleted.deletion.UserIDs) == 0 {
+			t.Fatalf("delete for all = (%v, %v)", deleted.deletion, deleted.err)
 		}
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())

@@ -180,28 +180,28 @@ func TestConversationRepositoryListByUserDeletedMessages(t *testing.T) {
 	assertItem(ids[0], direct.ID, latest, incoming, 0)
 	assertItem(ids[1], direct.ID, latest, first, 0)
 	readStore := repository.NewConversationMessageStore(db)
-	if userIDs, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeSelf, now.Add(5*time.Hour)); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete for self = (%v, %v)", userIDs, err)
+	if deletion, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeSelf, now.Add(5*time.Hour)); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete for self = (%v, %v)", deletion, err)
 	}
 	assertItem(ids[0], other.ID, incoming, incoming, 0)
 	assertItem(ids[1], direct.ID, latest, first, 0)
 	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[1], latest); err != nil {
 		t.Fatal(err)
 	}
-	if userIDs, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete latest for all = (%v, %v)", userIDs, err)
+	if deletion, err := readStore.Delete(ctx, direct.ID, ids[0], latest, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete latest for all = (%v, %v)", deletion, err)
 	}
 	assertItem(ids[0], other.ID, incoming, incoming, latest)
 	assertItem(ids[1], direct.ID, incoming, 0, 0)
-	if userIDs, err := readStore.Delete(ctx, direct.ID, ids[1], incoming, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete incoming for all = (%v, %v)", userIDs, err)
+	if deletion, err := readStore.Delete(ctx, direct.ID, ids[1], incoming, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete incoming for all = (%v, %v)", deletion, err)
 	}
 	assertItem(ids[0], other.ID, first, 0, latest)
 	if _, err := readStore.AdvanceReadMarker(ctx, direct.ID, ids[0], incoming); err != nil {
 		t.Fatalf("acknowledge a message deleted while reading: %v", err)
 	}
-	if userIDs, err := readStore.Delete(ctx, direct.ID, ids[0], first, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || len(userIDs) == 0 {
-		t.Fatalf("delete remaining message = (%v, %v)", userIDs, err)
+	if deletion, err := readStore.Delete(ctx, direct.ID, ids[0], first, conversation.MessageDeletionScopeAll, now.Add(5*time.Hour)); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+		t.Fatalf("delete remaining message = (%v, %v)", deletion, err)
 	}
 	assertItem(ids[0], other.ID, 0, 0, latest)
 	assertItem(ids[1], direct.ID, 0, 0, incoming)

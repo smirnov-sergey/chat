@@ -42,7 +42,7 @@ type fakeConversationMessageStore struct {
 	create            func(context.Context, int64, int64, string, string, *conversation.MessageFile, []string) (*conversation.Message, []int64, error)
 	edit              func(context.Context, int64, int64, int64, string, time.Time, []string) (*conversation.Message, []int64, error)
 	advanceReadMarker func(context.Context, int64, int64, int64) ([]int64, error)
-	delete            func(context.Context, int64, int64, int64, conversation.MessageDeletionScope, time.Time) ([]int64, error)
+	delete            func(context.Context, int64, int64, int64, conversation.MessageDeletionScope, time.Time) (*conversation.MessageDeletionResult, error)
 }
 
 func (fake fakeConversationMessageStore) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
@@ -57,7 +57,7 @@ func (fake fakeConversationMessageStore) AdvanceReadMarker(ctx context.Context, 
 	return fake.advanceReadMarker(ctx, conversationID, userID, messageID)
 }
 
-func (fake fakeConversationMessageStore) Delete(ctx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error) {
+func (fake fakeConversationMessageStore) Delete(ctx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (*conversation.MessageDeletionResult, error) {
 	return fake.delete(ctx, conversationID, userID, messageID, scope, deletedAt)
 }
 
@@ -337,7 +337,7 @@ func TestConversationMessageServiceDelete(t *testing.T) {
 			defer unsubscribe()
 			outsiderList, unsubscribe := subscriptions.SubscribeList(44, []byte("outsider"))
 			defer unsubscribe()
-			store := fakeConversationMessageStore{delete: func(gotCtx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error) {
+			store := fakeConversationMessageStore{delete: func(gotCtx context.Context, conversationID, userID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (*conversation.MessageDeletionResult, error) {
 				calls++
 				if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 || scope != tt.scope {
 					t.Fatal("store must receive the request context, IDs and deletion scope")
@@ -348,7 +348,10 @@ func TestConversationMessageServiceDelete(t *testing.T) {
 				if len(own) != 0 || len(otherSession) != 0 || len(peer) != 0 || len(ownList) != 0 || len(peerList) != 0 {
 					t.Fatal("notification queued before the store returned")
 				}
-				return tt.userIDs, tt.err
+				if tt.userIDs == nil {
+					return nil, tt.err
+				}
+				return &conversation.MessageDeletionResult{UserIDs: tt.userIDs}, tt.err
 			}}
 			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 			if err := s.Delete(ctx, 7, 42, 50, tt.scope); !errors.Is(err, tt.err) || calls != 1 {

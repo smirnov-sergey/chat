@@ -301,8 +301,8 @@ func TestConversationMessageStoreRejectsRetryAfterDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if userIDs, err := store.Delete(ctx, group.ID, ids[0], message.ID, tt.scope, time.Now().UTC()); err != nil || len(userIDs) == 0 {
-				t.Fatalf("delete = (%v, %v)", userIDs, err)
+			if deletion, err := store.Delete(ctx, group.ID, ids[0], message.ID, tt.scope, time.Now().UTC()); err != nil || deletion == nil || deletion.StorageKey != nil || len(deletion.UserIDs) == 0 {
+				t.Fatalf("delete = (%v, %v)", deletion, err)
 			}
 			var tasksBeforeRetry int
 			if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).

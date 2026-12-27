@@ -28,7 +28,7 @@ type ConversationMessageStore interface {
 	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
-	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error)
+	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (*conversation.MessageDeletionResult, error)
 }
 
 type ConversationMessageFileRepository interface {
@@ -283,14 +283,22 @@ func (s *ConversationMessageService) Delete(ctx context.Context, conversationID,
 		return conversation.ErrInvalidMessageDeletionScope
 	}
 
-	userIDs, err := s.store.Delete(ctx, conversationID, currentUserID, messageID, scope, time.Now().UTC())
+	result, err := s.store.Delete(ctx, conversationID, currentUserID, messageID, scope, time.Now().UTC())
 	if err != nil {
 		return fmt.Errorf("delete conversation message: %w", err)
 	}
 
-	if len(userIDs) > 0 {
-		s.notifier.NotifyMessageDeletions(conversationID, userIDs)
-		s.notifier.NotifyLists(userIDs)
+	if result == nil {
+		return nil
+	}
+
+	if result.StorageKey != nil {
+		_ = s.fileStorage.Delete(*result.StorageKey)
+	}
+
+	if len(result.UserIDs) > 0 {
+		s.notifier.NotifyMessageDeletions(conversationID, result.UserIDs)
+		s.notifier.NotifyLists(result.UserIDs)
 	}
 
 	return nil

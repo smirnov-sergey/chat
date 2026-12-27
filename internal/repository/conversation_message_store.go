@@ -179,9 +179,9 @@ func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID,
 }
 
 // Delete проверяет право на удаление и выполняет его в одной транзакции.
-// Возвращает ID пользователей для обновления истории и списка после commit.
+// Возвращает ID пользователей и ключ удалённого файла после commit.
 // При повторном удалении возвращает nil без ошибки.
-func (store *ConversationMessageStore) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error) {
+func (store *ConversationMessageStore) Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (*conversation.MessageDeletionResult, error) {
 	if scope != conversation.MessageDeletionScopeSelf && scope != conversation.MessageDeletionScopeAll {
 		return nil, conversation.ErrInvalidMessageDeletionScope
 	}
@@ -215,7 +215,12 @@ func (store *ConversationMessageStore) Delete(ctx context.Context, conversationI
 	}
 
 	userIDs := []int64{currentUserID}
+	var storageKey *string
 	if scope == conversation.MessageDeletionScopeAll {
+		storageKey, err = NewConversationMessageFileRepository(tx).DeleteByMessageID(ctx, messageID)
+		if err != nil {
+			return nil, err
+		}
 		// Сначала удаляем задачи и дожидаемся завершения уже запущенной обработки.
 		// Следующий запрос увидит и уведомления, созданные этой обработкой.
 		if err := NewTaskQueueRepository(tx).deleteUserMentionTasks(ctx, messageID, nil); err != nil {
@@ -236,7 +241,7 @@ func (store *ConversationMessageStore) Delete(ctx context.Context, conversationI
 		return nil, fmt.Errorf("commit message deletion: %w", err)
 	}
 
-	return userIDs, nil
+	return &conversation.MessageDeletionResult{UserIDs: userIDs, StorageKey: storageKey}, nil
 }
 
 // AdvanceReadMarker возвращает ID пользователей для обновления списков после commit.

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"chat/internal/events"
 	"chat/internal/model/conversation"
@@ -153,6 +154,57 @@ func TestConversationMessageServiceGetFileFailures(t *testing.T) {
 			got, err := s.GetFile(ctx, 7, 42, 50, 9)
 			if got != nil || !errors.Is(err, tt.want) || opened != (tt.repoErr == nil && !tt.cancelOnFind) || file.closed != tt.cancelOnOpen {
 				t.Fatalf("get file = (%+v, %v), opened=%t, closed=%t", got, err, opened, file.closed)
+			}
+		})
+	}
+}
+
+func TestConversationMessageServiceDeleteFile(t *testing.T) {
+	key := "internal-file-key"
+	for _, tt := range []struct {
+		name      string
+		storeErr  error
+		deleteErr error
+		hasFile   bool
+	}{
+		{"file removed", nil, nil, true},
+		{"file removal failed after commit", nil, errors.New("file is locked"), true},
+		{"transaction failed", errors.New("commit failed"), nil, true},
+		{"no file", nil, nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var subscriptions events.Subscriptions
+			deletions, unsubscribe := subscriptions.SubscribeMessageDeletions(7, 43, []byte("recipient-session"))
+			defer unsubscribe()
+			stored := false
+			store := fakeConversationMessageStore{delete: func(context.Context, int64, int64, int64, conversation.MessageDeletionScope, time.Time) (*conversation.MessageDeletionResult, error) {
+				if tt.storeErr == nil {
+					stored = true
+					cancel() // The request may be canceled immediately after commit.
+				}
+				var storageKey *string
+				if tt.hasFile {
+					storageKey = &key
+				}
+				return &conversation.MessageDeletionResult{UserIDs: []int64{42, 43}, StorageKey: storageKey}, tt.storeErr
+			}}
+			deleted := false
+			files := fakeMessageFileStorage{delete: func(storageKey string) error {
+				if !stored || deleted || storageKey != key {
+					t.Fatal("physical file may be deleted only once after commit")
+				}
+				deleted = true
+				return tt.deleteErr
+			}}
+			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, files, 0, nil)
+			err := s.Delete(ctx, 7, 42, 50, conversation.MessageDeletionScopeAll)
+			if !errors.Is(err, tt.storeErr) || deleted != (tt.hasFile && tt.storeErr == nil) {
+				t.Fatalf("delete = %v, physical file deleted=%t", err, deleted)
+			}
+			if (len(deletions) > 0) != (tt.storeErr == nil) {
+				t.Fatal("deletion notification must follow successful commit")
 			}
 		})
 	}

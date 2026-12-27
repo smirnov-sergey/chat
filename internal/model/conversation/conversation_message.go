@@ -37,3 +37,8 @@ type MessagePage struct {
 	Messages   []Message
 	NextCursor *int64
 }
+
+type MessageDeletionResult struct {
+	UserIDs    []int64
+	StorageKey *string
+}
