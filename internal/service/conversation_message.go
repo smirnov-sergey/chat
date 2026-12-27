@@ -25,8 +25,8 @@ type ConversationMessageRepository interface {
 }
 
 type ConversationMessageStore interface {
-	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error)
-	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error)
+	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.MessageResult, error)
+	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.MessageResult, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
 	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) (*conversation.MessageDeletionResult, error)
 }
@@ -193,7 +193,7 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 	}
 
 	mentionedUsernames := extractMentionUsernames(text)
-	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, clientMessageID, file, mentionedUsernames...)
+	result, err := s.store.Create(ctx, conversationID, currentUserID, text, clientMessageID, file, mentionedUsernames...)
 	if err != nil {
 		if file != nil {
 			if errors.Is(err, conversation.ErrMessageCommitUnknown) {
@@ -204,14 +204,14 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 		}
 		return nil, fmt.Errorf("create conversation message: %w", err)
 	}
-	if file != nil && message.File.StorageKey != file.StorageKey {
+	if file != nil && result.Message.File.StorageKey != file.StorageKey {
 		_ = s.fileStorage.Delete(file.StorageKey)
 	}
 
 	s.notifier.Notify(conversationID)
-	s.notifier.NotifyLists(userIDs)
+	s.notifier.NotifyLists(result.UserIDs)
 
-	return message, nil
+	return result.Message, nil
 }
 
 func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string) (*conversation.Message, error) {
@@ -231,7 +231,7 @@ func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, c
 
 	mentionedUsernames := extractMentionUsernames(text)
 
-	message, userIDs, err := s.store.Edit(ctx, conversationID, currentUserID, messageID, text, time.Now().UTC(), mentionedUsernames...)
+	result, err := s.store.Edit(ctx, conversationID, currentUserID, messageID, text, time.Now().UTC(), mentionedUsernames...)
 
 	if errors.Is(err, conversation.ErrMessageTextRequired) {
 		return nil, validation.ErrInvalidConversationMessageText
@@ -241,12 +241,12 @@ func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, c
 		return nil, fmt.Errorf("edit conversation message: %w", err)
 	}
 
-	if len(userIDs) > 0 {
-		s.notifier.NotifyMessageEdits(conversationID, userIDs)
-		s.notifier.NotifyLists(userIDs)
+	if len(result.UserIDs) > 0 {
+		s.notifier.NotifyMessageEdits(conversationID, result.UserIDs)
+		s.notifier.NotifyLists(result.UserIDs)
 	}
 
-	return message, nil
+	return result.Message, nil
 }
 
 func (s *ConversationMessageService) AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) error {

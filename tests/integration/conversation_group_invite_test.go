@@ -101,19 +101,19 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, members, err := store.JoinByInvite(ctx, ids[1], firstHash[:]); got != nil || len(members) != 0 || !errors.Is(err, conversation.ErrNotFound) {
-		t.Fatalf("join by replaced invite = (%+v, %v, %v), want not found", got, members, err)
+	if got, err := store.JoinByInvite(ctx, ids[1], firstHash[:]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("join by replaced invite = (%+v, %v), want not found", got, err)
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusPending)
 
 	for i, userID := range ids[1:] {
-		got, members, err := store.JoinByInvite(ctx, userID, activeHash[:])
-		if err != nil || !slices.Equal(members, ids[:i+2]) || got == nil || got.ID != group.ID {
-			t.Fatalf("first join = (%+v, %v, %v), want the group and members %v", got, members, err, ids[:i+2])
+		got, err := store.JoinByInvite(ctx, userID, activeHash[:])
+		if err != nil || got == nil || got.Group == nil || !slices.Equal(got.UserIDs, ids[:i+2]) || got.Group.ID != group.ID {
+			t.Fatalf("first join = (%+v, %v), want the group and members %v", got, err, ids[:i+2])
 		}
-		got, members, err = store.JoinByInvite(ctx, userID, activeHash[:])
-		if err != nil || len(members) != 0 || got == nil || got.ID != group.ID {
-			t.Fatalf("repeated join = (%+v, %v, %v), want the existing membership", got, members, err)
+		got, err = store.JoinByInvite(ctx, userID, activeHash[:])
+		if err != nil || got == nil || got.Group == nil || len(got.UserIDs) != 0 || got.Group.ID != group.ID {
+			t.Fatalf("repeated join = (%+v, %v), want the existing membership", got, err)
 		}
 	}
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusAccepted)
@@ -121,14 +121,14 @@ func TestConversationGroupStoreJoinByInvite(t *testing.T) {
 	if _, err := store.RemoveMember(ctx, group.ID, ids[1], ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	if got, members, err := store.JoinByInvite(ctx, ids[1], activeHash[:]); err != nil || got == nil || got.ID != group.ID || !slices.Equal(members, ids[:]) {
-		t.Fatalf("rejoin = (%+v, %v, %v), want group and members %v", got, members, err, ids)
+	if got, err := store.JoinByInvite(ctx, ids[1], activeHash[:]); err != nil || got == nil || got.Group == nil || got.Group.ID != group.ID || !slices.Equal(got.UserIDs, ids[:]) {
+		t.Fatalf("rejoin = (%+v, %v), want group and members %v", got, err, ids)
 	}
 	if err := store.SetInviteTokenHash(ctx, group.ID, ids[0], nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, members, err := store.JoinByInvite(ctx, ids[1], activeHash[:]); got != nil || len(members) != 0 || !errors.Is(err, conversation.ErrNotFound) {
-		t.Fatalf("join by revoked invite = (%+v, %v, %v), want not found", got, members, err)
+	if got, err := store.JoinByInvite(ctx, ids[1], activeHash[:]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
+		t.Fatalf("join by revoked invite = (%+v, %v), want not found", got, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 3)
 	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
@@ -173,10 +173,10 @@ func TestConversationGroupStoreJoinByInviteRollsBackWhenMessageFails(t *testing.
 		ADD CONSTRAINT reject_join_record CHECK (kind <> 'joined_by_link')`); err != nil {
 		t.Fatal(err)
 	}
-	got, members, err := store.JoinByInvite(ctx, ids[1], hash[:])
+	got, err := store.JoinByInvite(ctx, ids[1], hash[:])
 	var pgErr *pgconn.PgError
-	if got != nil || len(members) != 0 || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_join_record" {
-		t.Fatalf("join = (%+v, %v, %v), want the message constraint violation", got, members, err)
+	if got != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_join_record" {
+		t.Fatalf("join = (%+v, %v), want the message constraint violation", got, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 1)
 	assertGroupInvitationStatus(t, ctx, db, group.ID, ids[1], conversation.InvitationStatusPending)
@@ -216,8 +216,8 @@ func TestConversationGroupStoreJoinByInviteRechecksAfterWaiting(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		got, members, err := store.JoinByInvite(ctx, ids[1], hash[:])
-		if got != nil || len(members) != 0 {
+		got, err := store.JoinByInvite(ctx, ids[1], hash[:])
+		if got != nil {
 			done <- errors.New("join by a revoked invite returned a group or a new membership")
 			return
 		}
@@ -264,18 +264,17 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 	}
 
 	type result struct {
-		userID  int64
-		group   *conversation.Group
-		members []int64
-		err     error
+		userID int64
+		join   *conversation.GroupResult
+		err    error
 	}
 	start := make(chan struct{})
 	results := make(chan result, 2)
 	for _, userID := range userIDs[49:] {
 		go func() {
 			<-start
-			got, members, err := store.JoinByInvite(ctx, userID, hash[:])
-			results <- result{userID: userID, group: got, members: members, err: err}
+			got, err := store.JoinByInvite(ctx, userID, hash[:])
+			results <- result{userID: userID, join: got, err: err}
 		}()
 	}
 	close(start)
@@ -284,10 +283,10 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 		select {
 		case got := <-results:
 			switch {
-			case got.err == nil && len(got.members) == 50 && slices.Contains(got.members, got.userID) && got.group != nil && got.group.ID == group.ID:
+			case got.err == nil && got.join != nil && got.join.Group != nil && len(got.join.UserIDs) == 50 && slices.Contains(got.join.UserIDs, got.userID) && got.join.Group.ID == group.ID:
 				succeeded++
 				assertGroupInvitationStatus(t, ctx, db, group.ID, got.userID, conversation.InvitationStatusAccepted)
-			case errors.Is(got.err, conversation.ErrMemberLimit) && len(got.members) == 0 && got.group == nil:
+			case errors.Is(got.err, conversation.ErrMemberLimit) && got.join == nil:
 				limited++
 				assertGroupInvitationStatus(t, ctx, db, group.ID, got.userID, conversation.InvitationStatusPending)
 			default:
@@ -300,9 +299,9 @@ func TestConversationGroupStoreJoinByInviteAtLimit(t *testing.T) {
 	if succeeded != 1 || limited != 1 {
 		t.Fatalf("success/limit = %d/%d, want 1/1", succeeded, limited)
 	}
-	got, members, err := store.JoinByInvite(ctx, userIDs[0], hash[:])
-	if err != nil || len(members) != 0 || got == nil || got.ID != group.ID {
-		t.Fatalf("repeat join at capacity = (%+v, %v, %v), want the existing membership", got, members, err)
+	got, err := store.JoinByInvite(ctx, userIDs[0], hash[:])
+	if err != nil || got == nil || got.Group == nil || len(got.UserIDs) != 0 || got.Group.ID != group.ID {
+		t.Fatalf("repeat join at capacity = (%+v, %v), want the existing membership", got, err)
 	}
 	assertConversationCounts(t, ctx, db, 1, 0, 50)
 	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)

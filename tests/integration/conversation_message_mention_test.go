@@ -72,10 +72,10 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 	store := repository.NewConversationMessageStore(db)
 
 	clientMessageID := "0c9346c6-bc87-4a2d-b813-22c4110d3a14"
-	message, userIDs, err := store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, nil, "anna")
+	created, err := store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, nil, "anna")
 	var pgErr *pgconn.PgError
-	if message != nil || userIDs != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_mention_task" {
-		t.Fatalf("create message = (%+v, %v, %v), want the queue constraint violation", message, userIDs, err)
+	if created != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_mention_task" {
+		t.Fatalf("create message = (%+v, %v), want the queue constraint violation", created, err)
 	}
 	page, err := repository.NewConversationMessageRepository(db).List(ctx, group.ID, group.OwnerUserID, nil)
 	if err != nil || len(page.Messages) != 0 {
@@ -90,10 +90,11 @@ func TestConversationMessageStoreRollsBackWhenMentionEnqueueFails(t *testing.T) 
 	if _, err := db.ExecContext(ctx, "ALTER TABLE task_queue_user_mentions DROP CONSTRAINT reject_mention_task"); err != nil {
 		t.Fatal(err)
 	}
-	message, _, err = store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, nil, "anna")
-	if err != nil || message == nil || message.ClientMessageID == nil || *message.ClientMessageID != clientMessageID {
-		t.Fatalf("retry after rollback = (%+v, %v), want a new message", message, err)
+	created, err = store.Create(ctx, group.ID, ids[0], "@anna, привет!", clientMessageID, nil, "anna")
+	if err != nil || created == nil || created.Message == nil || created.Message.ClientMessageID == nil || *created.Message.ClientMessageID != clientMessageID {
+		t.Fatalf("retry after rollback = (%+v, %v), want a new message", created, err)
 	}
+	message := created.Message
 	assertConversationMessage(t, ctx, db, *message)
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).
 		Scan(&details); err != nil || details != 1 {
@@ -108,10 +109,11 @@ func TestConversationMessageStoreDeleteMentions(t *testing.T) {
 	now := time.Now().UTC()
 	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:], now)
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna @oleg", newTestClientMessageID(t), nil, "anna", "oleg")
+	messageResult, err := store.Create(ctx, group.ID, ids[0], "@anna @oleg", newTestClientMessageID(t), nil, "anna", "oleg")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +130,11 @@ func TestConversationMessageStoreDeleteMentions(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	other, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
+	otherResult, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
+	other := otherResult.Message
 	assertCounts := func(messageID int64, wantTasks, wantNotifications int) {
 		t.Helper()
 		var tasks, notifications int
@@ -164,10 +167,11 @@ func TestConversationMessageStoreDeleteMentionsDuringProcessing(t *testing.T) {
 	now := time.Now().UTC()
 	group := createGroupWithMembers(t, ctx, db, "Семья", ids[0], ids[1:2], now)
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
+	messageResult, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -221,10 +225,11 @@ func TestConversationMessageStoreEditMentions(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
+	messageResult, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -252,7 +257,7 @@ func TestConversationMessageStoreEditMentions(t *testing.T) {
 
 	edit := func(text string, usernames ...string) {
 		t.Helper()
-		if _, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, now.Add(time.Hour), usernames...); err != nil {
+		if _, err := store.Edit(ctx, group.ID, ids[0], message.ID, text, now.Add(time.Hour), usernames...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -331,11 +336,12 @@ func TestConversationMessageStoreEditMentions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, conversationID := range []int64{direct.ID, personal.ID} {
-		other, _, err := store.Create(ctx, conversationID, ids[0], "Привет", newTestClientMessageID(t), nil)
+		otherResult, err := store.Create(ctx, conversationID, ids[0], "Привет", newTestClientMessageID(t), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := store.Edit(ctx, conversationID, ids[0], other.ID, "@anna", now.Add(time.Hour), "anna"); err != nil {
+		other := otherResult.Message
+		if _, err := store.Edit(ctx, conversationID, ids[0], other.ID, "@anna", now.Add(time.Hour), "anna"); err != nil {
 			t.Fatal(err)
 		}
 		var count int
@@ -353,10 +359,11 @@ func TestConversationMessageStoreEditMentionsRollsBackOnFailure(t *testing.T) {
 	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:], now)
 	store := repository.NewConversationMessageStore(db)
 	clientID := newTestClientMessageID(t)
-	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", clientID, nil, "anna")
+	messageResult, err := store.Create(ctx, group.ID, ids[0], "@anna", clientID, nil, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	var taskID int64
 	if err := db.QueryRowContext(ctx, `SELECT task_id FROM task_queue_user_mentions WHERE conversation_message_id = $1`, message.ID).Scan(&taskID); err != nil {
 		t.Fatal(err)
@@ -364,10 +371,10 @@ func TestConversationMessageStoreEditMentionsRollsBackOnFailure(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `ALTER TABLE task_queue_user_mentions ADD CONSTRAINT reject_new_mention CHECK (recipient_user_id < 0) NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	edited, userIDs, err := store.Edit(ctx, group.ID, ids[0], message.ID, "@oleg", now.Add(time.Minute), "oleg")
+	edited, err := store.Edit(ctx, group.ID, ids[0], message.ID, "@oleg", now.Add(time.Minute), "oleg")
 	var pgErr *pgconn.PgError
-	if edited != nil || userIDs != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_new_mention" {
-		t.Fatalf("edit = (%+v, %v, %v), want mention constraint violation", edited, userIDs, err)
+	if edited != nil || !errors.As(err, &pgErr) || pgErr.ConstraintName != "reject_new_mention" {
+		t.Fatalf("edit = (%+v, %v), want mention constraint violation", edited, err)
 	}
 	stored, err := repository.NewConversationMessageRepository(db).FindByClientMessageID(ctx, group.ID, ids[0], clientID)
 	if err != nil || stored == nil || stored.Text != message.Text || stored.EditedAt != nil || stored.OriginalTextHash != nil {
@@ -389,10 +396,11 @@ func TestConversationMessageStoreEditMentionsDuringProcessing(t *testing.T) {
 	now := time.Now().UTC()
 	group := createGroupWithMembers(t, ctx, db, "Команда", ids[0], ids[1:2], now)
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
+	messageResult, err := store.Create(ctx, group.ID, ids[0], "@anna", newTestClientMessageID(t), nil, "anna")
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -409,7 +417,7 @@ func TestConversationMessageStoreEditMentionsDuringProcessing(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := store.Edit(ctx, group.ID, ids[0], message.ID, "Без упоминания", now.Add(time.Minute))
+		_, err := store.Edit(ctx, group.ID, ids[0], message.ID, "Без упоминания", now.Add(time.Minute))
 		done <- err
 	}()
 	waitForConversationLock(t, ctx, db, pid)

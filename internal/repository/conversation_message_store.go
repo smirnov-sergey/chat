@@ -21,39 +21,39 @@ func NewConversationMessageStore(db *sql.DB) *ConversationMessageStore {
 	return &ConversationMessageStore{db: db}
 }
 
-func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.MessageResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if conversationID <= 0 || currentUserID <= 0 {
-		return nil, nil, conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, nil, fmt.Errorf("begin conversation message transaction: %w", err)
+		return nil, fmt.Errorf("begin conversation message transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	if err := conversationRepository.lockByID(ctx, conversationID); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	userIDs, err := conversationRepository.listMemberIDs(ctx, conversationID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if !slices.Contains(userIDs, currentUserID) {
-		return nil, nil, conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	messageRepository := NewConversationMessageRepository(tx)
 	fileRepository := NewConversationMessageFileRepository(tx)
 	existing, err := messageRepository.FindByClientMessageID(ctx, conversationID, currentUserID, clientMessageID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if existing != nil {
@@ -64,33 +64,33 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 		}
 
 		if !matches {
-			return nil, nil, conversation.ErrClientMessageIDConflict
+			return nil, conversation.ErrClientMessageIDConflict
 		}
 
 		existing.File, err = fileRepository.FindByMessageID(ctx, existing.ID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		if existing.File == nil && file != nil {
-			return nil, nil, conversation.ErrClientMessageIDConflict
+			return nil, conversation.ErrClientMessageIDConflict
 		}
 
 		if existing.File != nil && file == nil {
-			return nil, nil, conversation.ErrClientMessageIDConflict
+			return nil, conversation.ErrClientMessageIDConflict
 		}
 
 		if file != nil {
 			if existing.File.Filename != file.Filename || !bytes.Equal(existing.File.FileSHA256, file.FileSHA256) {
-				return nil, nil, conversation.ErrClientMessageIDConflict
+				return nil, conversation.ErrClientMessageIDConflict
 			}
 		}
 
 		if err := tx.Commit(); err != nil {
-			return nil, nil, fmt.Errorf("commit conversation message retry: %w", err)
+			return nil, fmt.Errorf("commit conversation message retry: %w", err)
 		}
 
-		return existing, userIDs, nil
+		return &conversation.MessageResult{Message: existing, UserIDs: userIDs}, nil
 	}
 
 	message := &conversation.Message{
@@ -102,50 +102,50 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	if err := messageRepository.Create(ctx, message); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if file != nil {
 		createdFile := *file
 		createdFile.ConversationMessageID = message.ID
 		if err := fileRepository.Create(ctx, &createdFile); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		message.File = &createdFile
 	}
 
 	if err := NewTaskQueueRepository(tx).EnqueueUserMentions(ctx, conversationID, message.ID, mentionedUsernames); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit conversation message: %w: %w", conversation.ErrMessageCommitUnknown, err)
+		return nil, fmt.Errorf("commit conversation message: %w: %w", conversation.ErrMessageCommitUnknown, err)
 	}
 
-	return message, userIDs, nil
+	return &conversation.MessageResult{Message: message, UserIDs: userIDs}, nil
 }
 
 // Edit изменяет текст собственного сообщения в транзакции.
 // Возвращает текущих участников после commit, если текст изменился.
-func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.MessageResult, error) {
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, nil, fmt.Errorf("begin message editing transaction: %w", err)
+		return nil, fmt.Errorf("begin message editing transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversations := NewConversationRepository(tx)
 	if err := conversations.lockByID(ctx, conversationID); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	message, changed, err := NewConversationMessageRepository(tx).edit(ctx, conversationID, currentUserID, messageID, text, editedAt)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	var userIDs []int64
@@ -154,28 +154,28 @@ func (store *ConversationMessageStore) Edit(ctx context.Context, conversationID,
 		// Сначала удаляем устаревшие задачи, в том числе уже взятые в обработку.
 		// После ожидания блокировок удаляем созданные ими уведомления.
 		if err := queue.deleteUserMentionTasks(ctx, messageID, mentionedUsernames); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		if err := NewNotificationRepository(tx).deleteUserMentionNotifications(ctx, messageID, mentionedUsernames); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		if err := queue.EnqueueUserMentions(ctx, conversationID, messageID, mentionedUsernames); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		userIDs, err = conversations.listMemberIDs(ctx, conversationID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit message editing: %w", err)
+		return nil, fmt.Errorf("commit message editing: %w", err)
 	}
 
-	return message, userIDs, nil
+	return &conversation.MessageResult{Message: message, UserIDs: userIDs}, nil
 }
 
 // Delete проверяет право на удаление и выполняет его в одной транзакции.

@@ -126,9 +126,9 @@ func TestConversationGroupStoreRename(t *testing.T) {
 		{"missing group", direct.ID + 1, ids[0], conversation.ErrNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, memberIDs, err := store.Rename(ctx, tt.groupID, tt.actorID, newName)
-			if got != nil || len(memberIDs) != 0 || !errors.Is(err, tt.want) {
-				t.Fatalf("rename = (%+v, %v, %v), want (nil, [], %v)", got, memberIDs, err, tt.want)
+			got, err := store.Rename(ctx, tt.groupID, tt.actorID, newName)
+			if got != nil || !errors.Is(err, tt.want) {
+				t.Fatalf("rename = (%+v, %v), want (nil, %v)", got, err, tt.want)
 			}
 		})
 	}
@@ -137,11 +137,11 @@ func TestConversationGroupStoreRename(t *testing.T) {
 		t.Fatalf("group after rejected renames = (%+v, %v), want original name %q", unchanged, err, group.Name)
 	}
 
-	renamed, memberIDs, err := store.Rename(ctx, group.ID, ids[0], newName)
-	if err != nil || renamed == nil || renamed.ID != group.ID || renamed.Type != group.Type ||
-		renamed.OwnerUserID != group.OwnerUserID || renamed.Name != newName || !renamed.CreatedAt.Equal(group.CreatedAt) ||
-		!slices.Equal(memberIDs, ids[:2]) {
-		t.Fatalf("rename = (%+v, %v, %v), want updated name and member IDs %v", renamed, memberIDs, err, ids[:2])
+	renamed, err := store.Rename(ctx, group.ID, ids[0], newName)
+	if err != nil || renamed == nil || renamed.Group == nil || renamed.Group.ID != group.ID || renamed.Group.Type != group.Type ||
+		renamed.Group.OwnerUserID != group.OwnerUserID || renamed.Group.Name != newName || !renamed.Group.CreatedAt.Equal(group.CreatedAt) ||
+		!slices.Equal(renamed.UserIDs, ids[:2]) {
+		t.Fatalf("rename = (%+v, %v), want updated name and member IDs %v", renamed, err, ids[:2])
 	}
 	list, err := repo.ListByUser(ctx, ids[1])
 	if err != nil {
@@ -152,9 +152,9 @@ func TestConversationGroupStoreRename(t *testing.T) {
 		t.Fatalf("member's list title = %q, want %q", list[0].Title, newName)
 	}
 
-	repeated, memberIDs, err := store.Rename(ctx, group.ID, ids[0], newName)
-	if err != nil || repeated == nil || *repeated != *renamed || len(memberIDs) != 0 {
-		t.Fatalf("repeated rename = (%+v, %v, %v), want unchanged group without member IDs", repeated, memberIDs, err)
+	repeated, err := store.Rename(ctx, group.ID, ids[0], newName)
+	if err != nil || repeated == nil || repeated.Group == nil || *repeated.Group != *renamed.Group || len(repeated.UserIDs) != 0 {
+		t.Fatalf("repeated rename = (%+v, %v), want unchanged group without member IDs", repeated, err)
 	}
 }
 

@@ -60,7 +60,7 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 			want := &conversation.Message{ID: 50, ConversationID: 7, SenderUserID: 42, Text: text}
 			calls := 0
 			before := time.Now().UTC()
-			store := fakeConversationMessageStore{edit: func(gotCtx context.Context, conversationID, userID, messageID int64, gotText string, editedAt time.Time, usernames []string) (*conversation.Message, []int64, error) {
+			store := fakeConversationMessageStore{edit: func(gotCtx context.Context, conversationID, userID, messageID int64, gotText string, editedAt time.Time, usernames []string) (*conversation.MessageResult, error) {
 				calls++
 				if gotCtx != ctx || conversationID != 7 || userID != 42 || messageID != 50 || gotText != text {
 					t.Fatal("store must receive original context, IDs and text")
@@ -80,7 +80,7 @@ func TestConversationMessageServiceEdit(t *testing.T) {
 				}
 				// Запрос может быть отменён сразу после commit.
 				cancel()
-				return want, tt.userIDs, nil
+				return &conversation.MessageResult{Message: want, UserIDs: tt.userIDs}, nil
 			}}
 			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 			got, err := s.Edit(ctx, 7, 42, 50, text)
@@ -136,14 +136,14 @@ func TestConversationMessageServiceClearCaption(t *testing.T) {
 			edits, unsubscribe := subscriptions.SubscribeMessageEdits(7, 43, []byte("recipient-session"))
 			defer unsubscribe()
 			want := &conversation.Message{ID: 50, File: &conversation.MessageFile{ID: 9}}
-			store := fakeConversationMessageStore{edit: func(_ context.Context, id, userID, messageID int64, text string, _ time.Time, usernames []string) (*conversation.Message, []int64, error) {
+			store := fakeConversationMessageStore{edit: func(_ context.Context, id, userID, messageID int64, text string, _ time.Time, usernames []string) (*conversation.MessageResult, error) {
 				if id != 7 || userID != 42 || messageID != 50 || text != "" || len(usernames) != 0 {
 					t.Fatal("clearing caption must pass empty text and mentions to the store")
 				}
 				if tt.err != nil {
-					return nil, nil, tt.err
+					return nil, tt.err
 				}
-				return want, []int64{42, 43}, nil
+				return &conversation.MessageResult{Message: want, UserIDs: []int64{42, 43}}, nil
 			}}
 			s := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil)
 			got, err := s.Edit(t.Context(), 7, 42, 50, "")
@@ -177,8 +177,8 @@ func TestConversationMessageServiceEditFailures(t *testing.T) {
 	list, unsubscribeList := subscriptions.SubscribeList(43, []byte("recipient-session"))
 	defer unsubscribeList()
 	for _, want := range []error{conversation.ErrNotFound, context.Canceled, errors.New("database unavailable")} {
-		store := fakeConversationMessageStore{edit: func(context.Context, int64, int64, int64, string, time.Time, []string) (*conversation.Message, []int64, error) {
-			return &conversation.Message{ID: 50}, []int64{42, 43}, fmt.Errorf("store: %w", want)
+		store := fakeConversationMessageStore{edit: func(context.Context, int64, int64, int64, string, time.Time, []string) (*conversation.MessageResult, error) {
+			return &conversation.MessageResult{Message: &conversation.Message{ID: 50}, UserIDs: []int64{42, 43}}, fmt.Errorf("store: %w", want)
 		}}
 		got, err := service.NewConversationMessageService(nil, nil, nil, store, &subscriptions, nil, 0, nil).Edit(t.Context(), 7, 42, 50, "text")
 		if got != nil || !errors.Is(err, want) {

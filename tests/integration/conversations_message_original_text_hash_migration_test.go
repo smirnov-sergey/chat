@@ -113,11 +113,11 @@ func TestConversationsMessageOriginalTextHashMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	if _, _, err := store.Edit(ctx, group.ID, ownerID, sentID, "Исправление", editedAt); err != nil {
+	if _, err := store.Edit(ctx, group.ID, ownerID, sentID, "Исправление", editedAt); err != nil {
 		t.Fatal(err)
 	}
-	repeated, _, err := store.Create(ctx, group.ID, ownerID, "Привет", clientID, nil)
-	if err != nil || repeated == nil || repeated.ID != sentID || repeated.Text != "Исправление" {
+	repeated, err := store.Create(ctx, group.ID, ownerID, "Привет", clientID, nil)
+	if err != nil || repeated == nil || repeated.Message == nil || repeated.Message.ID != sentID || repeated.Message.Text != "Исправление" {
 		t.Fatalf("retry of existing message = (%+v, %v), want edited message", repeated, err)
 	}
 }

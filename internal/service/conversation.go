@@ -43,12 +43,12 @@ type ConversationPersonalStore interface {
 
 type ConversationGroupStore interface {
 	Create(ctx context.Context, name string, ownerUserID int64, inviteeIDs []int64, createdAt time.Time) (*conversation.Group, error)
-	Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, []int64, error)
+	Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.GroupResult, error)
 	TransferOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error)
 	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, userIDs []int64, createdAt time.Time) error
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) ([]int64, error)
 	SetInviteTokenHash(ctx context.Context, conversationID, currentUserID int64, tokenHash []byte) error
-	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, []int64, error)
+	JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.GroupResult, error)
 	RespondToInvitation(ctx context.Context, conversationID, currentUserID int64, response conversation.InvitationStatus) ([]int64, error)
 }
 
@@ -302,16 +302,16 @@ func (s *ConversationService) RenameGroup(ctx context.Context, conversationID, c
 		return nil, err
 	}
 
-	group, memberIDs, err := s.groupStore.Rename(ctx, conversationID, currentUserID, name)
+	result, err := s.groupStore.Rename(ctx, conversationID, currentUserID, name)
 	if err != nil {
 		return nil, fmt.Errorf("rename group: %w", err)
 	}
 
-	if len(memberIDs) > 0 {
-		s.subscriptions.NotifyLists(memberIDs)
+	if len(result.UserIDs) > 0 {
+		s.subscriptions.NotifyLists(result.UserIDs)
 	}
 
-	return group, nil
+	return result.Group, nil
 }
 
 func (s *ConversationService) TransferGroupOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error) {
@@ -449,17 +449,17 @@ func (s *ConversationService) JoinByInvite(ctx context.Context, currentUserID in
 	}
 
 	hash := sha256.Sum256(rawToken)
-	group, memberIDs, err := s.groupStore.JoinByInvite(ctx, currentUserID, hash[:])
+	result, err := s.groupStore.JoinByInvite(ctx, currentUserID, hash[:])
 	if err != nil {
 		return nil, fmt.Errorf("join group by invite: %w", err)
 	}
 
-	if len(memberIDs) > 0 {
-		s.subscriptions.Notify(group.ID)
-		s.subscriptions.NotifyLists(memberIDs)
+	if len(result.UserIDs) > 0 {
+		s.subscriptions.Notify(result.Group.ID)
+		s.subscriptions.NotifyLists(result.UserIDs)
 	}
 
-	return group, nil
+	return result.Group, nil
 }
 
 func (s *ConversationService) ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error) {

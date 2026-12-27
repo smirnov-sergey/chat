@@ -22,14 +22,16 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	older, _, err := store.Create(ctx, direct.ID, ids[0], "older message", newTestClientMessageID(t), nil)
+	olderResult, err := store.Create(ctx, direct.ID, ids[0], "older message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, _, err := store.Create(ctx, direct.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
+	older := olderResult.Message
+	newerResult, err := store.Create(ctx, direct.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	newer := newerResult.Message
 	if userIDs, err := store.AdvanceReadMarker(ctx, direct.ID, ids[1], older.ID); err != nil || !slices.Equal(userIDs, ids[:2]) {
 		t.Fatalf("first advance = (%v, %v), want both participants", userIDs, err)
 	}
@@ -108,10 +110,11 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 		{"personal conversation", personal.ID, ids[0], []int64{ids[0]}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			message, _, err := store.Create(ctx, tt.conversationID, tt.senderID, "message", newTestClientMessageID(t), nil)
+			messageResult, err := store.Create(ctx, tt.conversationID, tt.senderID, "message", newTestClientMessageID(t), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
+			message := messageResult.Message
 			userIDs, err := store.AdvanceReadMarker(ctx, tt.conversationID, ids[0], message.ID)
 			if err != nil || !slices.Equal(userIDs, tt.want) {
 				t.Fatalf("advance = (%v, %v), want recipients %v", userIDs, err, tt.want)
@@ -130,14 +133,16 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 	if _, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[0], ids[2]); err != nil {
 		t.Fatal(err)
 	}
-	older, _, err := store.Create(ctx, group.ID, ids[0], "older message", newTestClientMessageID(t), nil)
+	olderResult, err := store.Create(ctx, group.ID, ids[0], "older message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, _, err := store.Create(ctx, group.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
+	older := olderResult.Message
+	newerResult, err := store.Create(ctx, group.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	newer := newerResult.Message
 	if userIDs, err := store.AdvanceReadMarker(ctx, group.ID, ids[1], newer.ID); err != nil || !slices.Equal(userIDs, ids[:2]) {
 		t.Fatalf("advance after removal = (%v, %v), want remaining participants %v", userIDs, err, ids[:2])
 	}

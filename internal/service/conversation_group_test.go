@@ -19,12 +19,12 @@ import (
 
 type fakeConversationGroupStore struct {
 	create             func(context.Context, string, int64, []int64, time.Time) (*conversation.Group, error)
-	rename             func(context.Context, int64, int64, string) (*conversation.Group, []int64, error)
+	rename             func(context.Context, int64, int64, string) (*conversation.GroupResult, error)
 	transferOwnership  func(context.Context, int64, int64, int64) (*conversation.Group, error)
 	createInvitations  func(context.Context, int64, int64, []int64, time.Time) error
 	removeMember       func(context.Context, int64, int64, int64) ([]int64, error)
 	setInviteTokenHash func(context.Context, int64, int64, []byte) error
-	joinByInvite       func(context.Context, int64, []byte) (*conversation.Group, []int64, error)
+	joinByInvite       func(context.Context, int64, []byte) (*conversation.GroupResult, error)
 
 	respondToInvitation func(context.Context, int64, int64, conversation.InvitationStatus) ([]int64, error)
 }
@@ -33,7 +33,7 @@ func (fake fakeConversationGroupStore) Create(ctx context.Context, name string, 
 	return fake.create(ctx, name, ownerID, ids, createdAt)
 }
 
-func (fake fakeConversationGroupStore) Rename(ctx context.Context, id, ownerID int64, name string) (*conversation.Group, []int64, error) {
+func (fake fakeConversationGroupStore) Rename(ctx context.Context, id, ownerID int64, name string) (*conversation.GroupResult, error) {
 	return fake.rename(ctx, id, ownerID, name)
 }
 
@@ -53,7 +53,7 @@ func (fake fakeConversationGroupStore) SetInviteTokenHash(ctx context.Context, i
 	return fake.setInviteTokenHash(ctx, id, actorID, tokenHash)
 }
 
-func (fake fakeConversationGroupStore) JoinByInvite(ctx context.Context, userID int64, tokenHash []byte) (*conversation.Group, []int64, error) {
+func (fake fakeConversationGroupStore) JoinByInvite(ctx context.Context, userID int64, tokenHash []byte) (*conversation.GroupResult, error) {
 	return fake.joinByInvite(ctx, userID, tokenHash)
 }
 
@@ -157,7 +157,7 @@ func TestConversationServiceRenameGroup(t *testing.T) {
 			ctx := t.Context()
 			group := &conversation.Group{Conversation: conversation.Conversation{ID: 7, Type: conversation.TypeGroup}, OwnerUserID: 42, Name: "Друзья"}
 			storeCalls, signals := 0, 0
-			store := fakeConversationGroupStore{rename: func(gotCtx context.Context, id, userID int64, name string) (*conversation.Group, []int64, error) {
+			store := fakeConversationGroupStore{rename: func(gotCtx context.Context, id, userID int64, name string) (*conversation.GroupResult, error) {
 				if gotCtx != ctx || id != 7 || userID != 42 || name != group.Name {
 					t.Fatal("store must receive the request context, IDs and trimmed name")
 				}
@@ -165,7 +165,7 @@ func TestConversationServiceRenameGroup(t *testing.T) {
 					t.Fatal("notification arrived before the store returned")
 				}
 				storeCalls++
-				return group, tt.members, tt.storeError
+				return &conversation.GroupResult{Group: group, UserIDs: tt.members}, tt.storeError
 			}}
 			subscriptions := fakeConversationSubscriptions(func(userIDs []int64) {
 				signals++

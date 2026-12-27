@@ -251,7 +251,7 @@ func TestConversationMessageServiceCreateWithFile(t *testing.T) {
 		return int64(len(got)), nil
 	}}
 	var want *conversation.Message
-	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, text, clientMessageID string, file *conversation.MessageFile, usernames []string) (*conversation.Message, []int64, error) {
+	store := fakeConversationMessageStore{create: func(gotCtx context.Context, id, userID int64, text, clientMessageID string, file *conversation.MessageFile, usernames []string) (*conversation.MessageResult, error) {
 		if gotCtx != ctx || id != 7 || userID != 42 || text != caption || clientMessageID != clientID || !slices.Equal(usernames, []string{"anna"}) {
 			t.Fatal("unexpected store arguments")
 		}
@@ -270,7 +270,7 @@ func TestConversationMessageServiceCreateWithFile(t *testing.T) {
 		created.ID = 9
 		created.ConversationMessageID = 19
 		want = &conversation.Message{ID: 19, ConversationID: id, Text: text, File: &created}
-		return want, []int64{42, 43}, nil
+		return &conversation.MessageResult{Message: want, UserIDs: []int64{42, 43}}, nil
 	}}
 	s := service.NewConversationMessageService(access, nil, nil, store, &subscriptions, files, 1024, slog.New(slog.DiscardHandler))
 	got, err := s.Create(ctx, 7, 42, caption, clientID, &conversation.MessageFileUpload{Filename: "photo.png", File: bytes.NewReader(data)})
@@ -334,16 +334,16 @@ func TestConversationMessageServiceCreateWithFileCleanup(t *testing.T) {
 					return nil
 				},
 			}
-			store := fakeConversationMessageStore{create: func(_ context.Context, _, _ int64, text, _ string, file *conversation.MessageFile, _ []string) (*conversation.Message, []int64, error) {
+			store := fakeConversationMessageStore{create: func(_ context.Context, _, _ int64, text, _ string, file *conversation.MessageFile, _ []string) (*conversation.MessageResult, error) {
 				if tt.cancelOnSave || tt.saveErr != nil || text != "" || file.StorageKey != saved {
 					t.Fatal("invalid call to message store")
 				}
 				if tt.storeErr != nil {
-					return nil, nil, tt.storeErr
+					return nil, tt.storeErr
 				}
 				existing := *file
 				existing.StorageKey = "11111111-1111-4111-8111-111111111111"
-				return &conversation.Message{ID: 1, File: &existing}, []int64{42, 43}, nil
+				return &conversation.MessageResult{Message: &conversation.Message{ID: 1, File: &existing}, UserIDs: []int64{42, 43}}, nil
 			}}
 			var subscriptions events.Subscriptions
 			signal, unsubscribe := subscriptions.Subscribe(7, 43, []byte("session"))

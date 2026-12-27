@@ -315,10 +315,11 @@ func TestConversationRepositoryListByUserPeerReadMarker(t *testing.T) {
 
 	send := func(conversationID, senderID int64) int64 {
 		t.Helper()
-		message, _, err := store.Create(ctx, conversationID, senderID, "message", newTestClientMessageID(t), nil)
+		messageResult, err := store.Create(ctx, conversationID, senderID, "message", newTestClientMessageID(t), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		message := messageResult.Message
 		return message.ID
 	}
 	advance := func(conversationID, readerID, messageID int64) {
@@ -397,10 +398,11 @@ func TestConversationRepositoryListByUserGroupReadMarker(t *testing.T) {
 
 	send := func(conversationID int64) int64 {
 		t.Helper()
-		message, _, err := store.Create(ctx, conversationID, ownerID, "message", newTestClientMessageID(t), nil)
+		messageResult, err := store.Create(ctx, conversationID, ownerID, "message", newTestClientMessageID(t), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		message := messageResult.Message
 		return message.ID
 	}
 	advance := func(conversationID, readerID, messageID int64) {

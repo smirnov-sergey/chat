@@ -10,3 +10,8 @@ type GroupMember struct {
 	UserID   int64
 	Username string
 }
+
+type GroupResult struct {
+	Group   *Group
+	UserIDs []int64
+}

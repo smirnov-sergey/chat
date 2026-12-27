@@ -78,9 +78,9 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, text := range []string{"Привет", "Изменённый текст", ""} {
-				message, userIDs, err := store.Edit(ctx, tt.conversationID, tt.userID, tt.messageID, text, editedAt)
-				if message != nil || userIDs != nil || !errors.Is(err, conversation.ErrNotFound) {
-					t.Fatalf("edit = (%+v, %v, %v), want not found", message, userIDs, err)
+				result, err := store.Edit(ctx, tt.conversationID, tt.userID, tt.messageID, text, editedAt)
+				if result != nil || !errors.Is(err, conversation.ErrNotFound) {
+					t.Fatalf("edit = (%+v, %v), want not found", result, err)
 				}
 			}
 		})
@@ -97,9 +97,9 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			original := tt.message
 			wantHash := sha256.Sum256([]byte(original.Text))
-			message, userIDs, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, original.Text, editedAt)
-			if err != nil || message == nil || message.EditedAt != nil || userIDs != nil {
-				t.Fatalf("unchanged original = (%+v, %v, %v)", message, userIDs, err)
+			result, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, original.Text, editedAt)
+			if err != nil || result == nil || result.Message == nil || result.Message.EditedAt != nil || result.UserIDs != nil {
+				t.Fatalf("unchanged original = (%+v, %v)", result, err)
 			}
 			assertEdited := func(message *conversation.Message, text string, wantEditedAt time.Time) {
 				t.Helper()
@@ -111,34 +111,34 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 				}
 			}
 			const firstText = "  Исправленный текст\n"
-			message, userIDs, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, firstText, editedAt)
-			if err != nil || !slices.Equal(userIDs, tt.userIDs) {
-				t.Fatalf("edit = (%+v, %v, %v), want users %v", message, userIDs, err, tt.userIDs)
+			result, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, firstText, editedAt)
+			if err != nil || result == nil || !slices.Equal(result.UserIDs, tt.userIDs) {
+				t.Fatalf("edit = (%+v, %v), want users %v", result, err, tt.userIDs)
 			}
-			assertEdited(message, firstText, editedAt)
+			assertEdited(result.Message, firstText, editedAt)
 			later := editedAt.Add(time.Minute)
-			message, userIDs, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, firstText, later)
-			if err != nil || userIDs != nil {
-				t.Fatalf("repeated edit = (%+v, %v, %v), want no change", message, userIDs, err)
+			result, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, firstText, later)
+			if err != nil || result == nil || result.UserIDs != nil {
+				t.Fatalf("repeated edit = (%+v, %v), want no change", result, err)
 			}
-			assertEdited(message, firstText, editedAt)
+			assertEdited(result.Message, firstText, editedAt)
 			const secondText = "Второе исправление"
-			message, userIDs, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, secondText, later)
-			if err != nil || !slices.Equal(userIDs, tt.userIDs) {
-				t.Fatalf("second edit = (%+v, %v, %v)", message, userIDs, err)
+			result, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, secondText, later)
+			if err != nil || result == nil || !slices.Equal(result.UserIDs, tt.userIDs) {
+				t.Fatalf("second edit = (%+v, %v)", result, err)
 			}
-			assertEdited(message, secondText, later)
-			if result, recipients, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, "", later.Add(time.Minute)); result != nil || recipients != nil || !errors.Is(err, conversation.ErrMessageTextRequired) {
-				t.Fatalf("clear text-only message = (%+v, %v, %v), want text required", result, recipients, err)
+			assertEdited(result.Message, secondText, later)
+			if result, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, "", later.Add(time.Minute)); result != nil || !errors.Is(err, conversation.ErrMessageTextRequired) {
+				t.Fatalf("clear text-only message = (%+v, %v), want text required", result, err)
 			}
 			stored, err := repo.FindByClientMessageID(ctx, original.ConversationID, original.SenderUserID, *original.ClientMessageID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			assertEdited(stored, secondText, later)
-			message, userIDs, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, "invalid\x00text", later.Add(time.Minute))
-			if err == nil || message != nil || userIDs != nil {
-				t.Fatalf("failed edit = (%+v, %v, %v), want update failure", message, userIDs, err)
+			result, err = store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, "invalid\x00text", later.Add(time.Minute))
+			if err == nil || result != nil {
+				t.Fatalf("failed edit = (%+v, %v), want update failure", result, err)
 			}
 			stored, err = repo.FindByClientMessageID(ctx, original.ConversationID, original.SenderUserID, *original.ClientMessageID)
 			if err != nil {
@@ -150,8 +150,8 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	if message, userIDs, err := store.Edit(canceled, direct.ID, ids[0], directMessage.ID, "Canceled", editedAt); message != nil || userIDs != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("canceled edit = (%+v, %v, %v)", message, userIDs, err)
+	if result, err := store.Edit(canceled, direct.ID, ids[0], directMessage.ID, "Canceled", editedAt); result != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled edit = (%+v, %v)", result, err)
 	}
 }
 
@@ -165,10 +165,11 @@ func TestConversationMessageStoreEditAfterConcurrentDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, direct.ID, ids[0], "Привет", newTestClientMessageID(t), nil)
+	messageResult, err := store.Create(ctx, direct.ID, ids[0], "Привет", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := messageResult.Message
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -182,22 +183,21 @@ func TestConversationMessageStoreEditAfterConcurrentDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	type result struct {
-		message *conversation.Message
-		userIDs []int64
-		err     error
+		edit *conversation.MessageResult
+		err  error
 	}
 	done := make(chan result, 1)
 	go func() {
-		edited, userIDs, err := store.Edit(ctx, direct.ID, ids[0], message.ID, "Исправление", now.Add(time.Hour))
-		done <- result{edited, userIDs, err}
+		edited, err := store.Edit(ctx, direct.ID, ids[0], message.ID, "Исправление", now.Add(time.Hour))
+		done <- result{edited, err}
 	}()
 	waitForConversationLock(t, ctx, db, pid)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	got := <-done
-	if got.message != nil || got.userIDs != nil || !errors.Is(got.err, conversation.ErrNotFound) {
-		t.Fatalf("edit after deletion = (%+v, %v, %v), want not found", got.message, got.userIDs, got.err)
+	if got.edit != nil || !errors.Is(got.err, conversation.ErrNotFound) {
+		t.Fatalf("edit after deletion = (%+v, %v), want not found", got.edit, got.err)
 	}
 	var text *string
 	var editedAt *time.Time

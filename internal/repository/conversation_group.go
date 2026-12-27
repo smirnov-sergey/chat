@@ -67,48 +67,48 @@ func (store *ConversationGroupStore) Create(ctx context.Context, name string, ow
 }
 
 // Rename возвращает группу и ID участников при изменении имени.
-func (store *ConversationGroupStore) Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.Group, []int64, error) {
+func (store *ConversationGroupStore) Rename(ctx context.Context, conversationID, currentUserID int64, name string) (*conversation.GroupResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if conversationID <= 0 || currentUserID <= 0 {
-		return nil, nil, conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, nil, fmt.Errorf("begin group rename transaction: %w", err)
+		return nil, fmt.Errorf("begin group rename transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	repo := NewConversationRepository(tx)
 	group, err := repo.lockGroupForOwner(ctx, conversationID, currentUserID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if group.Name == name {
-		return group, nil, nil
+		return &conversation.GroupResult{Group: group}, nil
 	}
 
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE conversations_group SET name = $2 WHERE conversation_id = $1`, conversationID, name); err != nil {
-		return nil, nil, fmt.Errorf("update group name: %w", err)
+		return nil, fmt.Errorf("update group name: %w", err)
 	}
 
 	memberIDs, err := repo.listMemberIDs(ctx, conversationID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit group rename: %w", err)
+		return nil, fmt.Errorf("commit group rename: %w", err)
 	}
 
 	group.Name = name
 
-	return group, memberIDs, nil
+	return &conversation.GroupResult{Group: group, UserIDs: memberIDs}, nil
 }
 
 func (store *ConversationGroupStore) TransferOwnership(ctx context.Context, conversationID, currentUserID, newOwnerUserID int64) (*conversation.Group, error) {
@@ -378,60 +378,60 @@ func (store *ConversationGroupStore) SetInviteTokenHash(ctx context.Context, con
 
 // JoinByInvite возвращает группу и ID участников для уведомления о новом вступлении.
 // При повторном переходе список ID пуст.
-func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.Group, []int64, error) {
+func (store *ConversationGroupStore) JoinByInvite(ctx context.Context, currentUserID int64, tokenHash []byte) (*conversation.GroupResult, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if currentUserID <= 0 || len(tokenHash) != sha256.Size {
-		return nil, nil, conversation.ErrNotFound
+		return nil, conversation.ErrNotFound
 	}
 
 	tx, err := store.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, nil, fmt.Errorf("begin group join transaction: %w", err)
+		return nil, fmt.Errorf("begin group join transaction: %w", err)
 	}
 	defer tx.Rollback()
 
 	conversationRepository := NewConversationRepository(tx)
 	conversationID, err := conversationRepository.lockGroupByInvite(ctx, tokenHash)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	// Ссылка могла измениться, пока транзакция ждала блокировку переписки.
 	group, err := conversationRepository.getGroupByInvite(ctx, conversationID, tokenHash)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	joined, err := conversationRepository.addGroupMember(ctx, conversationID, currentUserID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if _, err := conversationRepository.updatePendingGroupInvitation(ctx, conversationID, currentUserID, conversation.InvitationStatusAccepted); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	var memberIDs []int64
 	if joined {
 		if err := conversationRepository.createGroupSystemMessage(ctx, conversationID, currentUserID,
 			conversation.MessageKindJoinedByLink, " вступил(а) в группу по ссылке-приглашению"); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 
 		memberIDs, err = conversationRepository.listMemberIDs(ctx, conversationID)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit group join: %w", err)
+		return nil, fmt.Errorf("commit group join: %w", err)
 	}
 
-	return group, memberIDs, nil
+	return &conversation.GroupResult{Group: group, UserIDs: memberIDs}, nil
 }
 
 func (repo *ConversationRepository) createGroupSystemMessage(ctx context.Context, conversationID, userID int64, kind conversation.MessageKind, textSuffix string) error {

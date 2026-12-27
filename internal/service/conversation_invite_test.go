@@ -105,7 +105,7 @@ func TestConversationServiceJoinByInvite(t *testing.T) {
 				lists[userID] = list
 			}
 			storeCalls := 0
-			store := fakeConversationGroupStore{joinByInvite: func(gotCtx context.Context, userID int64, gotHash []byte) (*conversation.Group, []int64, error) {
+			store := fakeConversationGroupStore{joinByInvite: func(gotCtx context.Context, userID int64, gotHash []byte) (*conversation.GroupResult, error) {
 				if gotCtx != ctx || userID != 42 || !bytes.Equal(gotHash, hash[:]) {
 					t.Fatal("join store must receive the caller's context, user ID and token hash")
 				}
@@ -114,7 +114,7 @@ func TestConversationServiceJoinByInvite(t *testing.T) {
 				}
 				storeCalls++
 				cancel()
-				return group, tt.members, tt.storeError
+				return &conversation.GroupResult{Group: group, UserIDs: tt.members}, tt.storeError
 			}}
 			s := service.NewConversationService(nil, nil, nil, nil, store, &subscriptions)
 			got, err := s.JoinByInvite(ctx, 42, token)

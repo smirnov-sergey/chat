@@ -36,7 +36,7 @@ func TestConversationMessageRepositoryEditedAt(t *testing.T) {
 	var wantHash []byte
 	for _, want := range []*time.Time{nil, &editedAt} {
 		if want != nil {
-			if _, _, err := repository.NewConversationMessageStore(db).Edit(ctx, direct.ID, ids[0], message.ID, "Привет ещё раз", *want); err != nil {
+			if _, err := repository.NewConversationMessageStore(db).Edit(ctx, direct.ID, ids[0], message.ID, "Привет ещё раз", *want); err != nil {
 				t.Fatal(err)
 			}
 			hash := sha256.Sum256([]byte(message.Text))
