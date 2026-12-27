@@ -260,6 +260,15 @@ func (repo *ConversationMessageRepository) edit(ctx context.Context, conversatio
 		return nil, false, fmt.Errorf("get conversation message for editing: %w", err)
 	}
 
+	message.File, err = NewConversationMessageFileRepository(repo.db).FindByMessageID(ctx, message.ID)
+	if err != nil {
+		return nil, false, err
+	}
+
+	if text == "" && message.File == nil {
+		return nil, false, conversation.ErrMessageTextRequired
+	}
+
 	if message.Text == text {
 		return &message, false, nil
 	}

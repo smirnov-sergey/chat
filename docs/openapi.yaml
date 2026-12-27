@@ -1576,6 +1576,7 @@ paths:
         и сообщения, удалённые у автора или у всех, дают одинаковый 404.
         Сессия проверяется до разбора ID и тела запроса.
         Текст проверяется по правилам отправки и сохраняется без нормализации.
+        У сообщения с файлом подпись можно полностью очистить строкой "".
         При изменении текста обновляется edited_at, а ID, UUID клиента,
         дата создания и отметки чтения сохраняются. Упоминания, задачи и
         уведомления согласуются с новым текстом в одной транзакции.
@@ -2096,13 +2097,13 @@ paths:
               example:
                 error: conversation not found
         '409':
-          description: Этот UUID уже использован для первоначальной отправки с другим текстом в пределах переписки и отправителя.
+          description: Этот UUID уже использован для первоначальной отправки с другим содержимым в пределах переписки и отправителя.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
               example:
-                error: client message ID already used with different text
+                error: client message ID already used with different content
         '410':
           description: Сообщение с этим UUID удалено для автора.
           content:
@@ -2855,9 +2856,8 @@ components:
       properties:
         text:
           type: string
-          minLength: 1
           maxLength: 4000
-          description: Новый текст сообщения. Действуют те же правила, что при отправке.
+          description: Новый текст сообщения. Пустая строка допустима при наличии файла. Полностью пробельный текст запрещён.
           example: "Привет!\nКак настроение?"
     ConversationMessageResponse:
       type: object

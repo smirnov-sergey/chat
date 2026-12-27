@@ -608,6 +608,7 @@ export interface paths {
          *     и сообщения, удалённые у автора или у всех, дают одинаковый 404.
          *     Сессия проверяется до разбора ID и тела запроса.
          *     Текст проверяется по правилам отправки и сохраняется без нормализации.
+         *     У сообщения с файлом подпись можно полностью очистить строкой "".
          *     При изменении текста обновляется edited_at, а ID, UUID клиента,
          *     дата создания и отметки чтения сохраняются. Упоминания, задачи и
          *     уведомления согласуются с новым текстом в одной транзакции.
@@ -1055,7 +1056,7 @@ export interface components {
         };
         ConversationMessageEditRequest: {
             /**
-             * @description Новый текст сообщения. Действуют те же правила, что при отправке.
+             * @description Новый текст сообщения. Пустая строка допустима при наличии файла. Полностью пробельный текст запрещён.
              * @example Привет!
              *     Как настроение?
              */
@@ -3422,7 +3423,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Этот UUID уже использован для первоначальной отправки с другим текстом в пределах переписки и отправителя. */
+            /** @description Этот UUID уже использован для первоначальной отправки с другим содержимым в пределах переписки и отправителя. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3430,7 +3431,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "error": "client message ID already used with different text"
+                     *       "error": "client message ID already used with different content"
                      *     }
                      */
                     "application/json": components["schemas"]["ErrorResponse"];

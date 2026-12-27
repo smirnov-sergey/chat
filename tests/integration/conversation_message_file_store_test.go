@@ -179,3 +179,162 @@ func TestConversationMessageStoreCreateWithFileRollsBack(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationMessageFileIdempotencyAndCaptionEdit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	group := createGroupWithMembers(t, ctx, db, "Группа", ids[0], ids[1:2], time.Now().UTC())
+	directory := t.TempDir()
+	logger := slog.New(slog.DiscardHandler)
+	files, err := storage.NewFileStorage(directory, 1024, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { files.Close() })
+	var subscriptions events.Subscriptions
+	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db),
+		repository.NewConversationMessageStore(db), &subscriptions, files, 1024, logger)
+	data := testMessageUploadPNG(t)
+	var otherImage bytes.Buffer
+	if err := png.Encode(&otherImage, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(filename string, content []byte) *conversation.MessageFileUpload {
+		return &conversation.MessageFileUpload{Filename: filename, File: bytes.NewReader(content)}
+	}
+	const filename = "Фото.png"
+	const caption = "@anna, фото"
+	clientID := newTestClientMessageID(t)
+	original, err := messages.Create(ctx, group.ID, ids[0], caption, clientID, upload(filename, data))
+	if err != nil || original == nil || original.File == nil {
+		t.Fatalf("send = (%+v, %v)", original, err)
+	}
+	fileRepo := repository.NewConversationMessageFileRepository(db)
+	assertFile := func(message *conversation.Message, text string) {
+		t.Helper()
+		if message == nil || message.ID != original.ID || message.Text != text ||
+			!message.CreatedAt.Equal(original.CreatedAt) || !reflect.DeepEqual(message.File, original.File) {
+			t.Fatalf("message = %+v, want text %q and original file %+v", message, text, original.File)
+		}
+		if stored, err := fileRepo.FindByMessageID(ctx, original.ID); err != nil || !reflect.DeepEqual(stored, original.File) {
+			t.Fatalf("stored file = (%+v, %v), want original metadata", stored, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(directory, original.File.StorageKey)); err != nil || !bytes.Equal(got, data) {
+			t.Fatal("original image changed")
+		}
+	}
+	assertTasks := func(want int) {
+		t.Helper()
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM task_queue_user_mentions WHERE conversation_message_id = $1`, original.ID).Scan(&count); err != nil || count != want {
+			t.Fatalf("mention tasks = (%d, %v), want %d", count, err, want)
+		}
+	}
+	assertTasks(1)
+	cleared, err := messages.Edit(ctx, group.ID, ids[0], original.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFile(cleared, "")
+	captionHash := sha256.Sum256([]byte(caption))
+	if cleared.EditedAt == nil || !bytes.Equal(cleared.OriginalTextHash, captionHash[:]) {
+		t.Fatal("first caption edit must store its original hash and timestamp")
+	}
+	assertTasks(0)
+	unchanged, err := messages.Edit(ctx, group.ID, ids[0], original.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFile(unchanged, "")
+	if unchanged.EditedAt == nil || !unchanged.EditedAt.Equal(*cleared.EditedAt) {
+		t.Fatal("repeated caption edit changed the timestamp")
+	}
+	repeated, err := messages.Create(ctx, group.ID, ids[0], caption, clientID, upload(filename, data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFile(repeated, "")
+	assertTasks(0)
+	for _, tt := range []struct {
+		name string
+		text string
+		file *conversation.MessageFileUpload
+	}{
+		{"missing file", caption, nil},
+		{"different name", caption, upload("another.png", data)},
+		{"different content", caption, upload(filename, otherImage.Bytes())},
+		{"current empty caption", "", upload(filename, data)},
+		{"different caption", "Другой текст", upload(filename, data)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := messages.Create(ctx, group.ID, ids[0], tt.text, clientID, tt.file)
+			if got != nil || !errors.Is(err, conversation.ErrClientMessageIDConflict) {
+				t.Fatalf("retry = (%+v, %v), want conflict", got, err)
+			}
+		})
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 1 || entries[0].Name() != original.File.StorageKey {
+		t.Fatalf("retry left unexpected files: %v, %v", entries, err)
+	}
+	restored, err := messages.Edit(ctx, group.ID, ids[0], original.ID, "@anna, новая подпись")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertFile(restored, "@anna, новая подпись")
+	if !bytes.Equal(restored.OriginalTextHash, captionHash[:]) {
+		t.Fatal("second edit must preserve the initial caption hash")
+	}
+	assertTasks(1)
+
+	emptyID := newTestClientMessageID(t)
+	empty, err := messages.Create(ctx, group.ID, ids[0], "", emptyID, upload(filename, data))
+	if err != nil || empty == nil || empty.File == nil {
+		t.Fatalf("image without caption = (%+v, %v)", empty, err)
+	}
+	edited, err := messages.Edit(ctx, group.ID, ids[0], empty.ID, "Новая подпись")
+	emptyHash := sha256.Sum256(nil)
+	if err != nil || edited == nil || !bytes.Equal(edited.OriginalTextHash, emptyHash[:]) || !reflect.DeepEqual(edited.File, empty.File) {
+		t.Fatalf("add caption = (%+v, %v), want original empty hash and file", edited, err)
+	}
+	if got, err := messages.Create(ctx, group.ID, ids[0], "", emptyID, upload(filename, data)); err != nil || got == nil || got.ID != empty.ID || got.Text != edited.Text || !reflect.DeepEqual(got.File, empty.File) {
+		t.Fatalf("retry with initial empty caption = (%+v, %v), want edited image message", got, err)
+	}
+	if got, err := messages.Create(ctx, group.ID, ids[0], edited.Text, emptyID, upload(filename, data)); got != nil || !errors.Is(err, conversation.ErrClientMessageIDConflict) {
+		t.Fatalf("retry with new caption = (%+v, %v), want conflict", got, err)
+	}
+
+	textID := newTestClientMessageID(t)
+	if _, err := messages.Create(ctx, group.ID, ids[0], "Текст", textID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := messages.Create(ctx, group.ID, ids[0], "Текст", textID, upload(filename, data)); got != nil || !errors.Is(err, conversation.ErrClientMessageIDConflict) {
+		t.Fatalf("retry text message with file = (%+v, %v), want conflict", got, err)
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 2 {
+		t.Fatalf("storage entries = %v, %v, want only two original files", entries, err)
+	}
+	for _, tt := range []struct {
+		message  *conversation.Message
+		clientID string
+		caption  string
+		scope    conversation.MessageDeletionScope
+	}{
+		{original, clientID, caption, conversation.MessageDeletionScopeSelf},
+		{empty, emptyID, "", conversation.MessageDeletionScopeAll},
+	} {
+		if err := messages.Delete(ctx, group.ID, ids[0], tt.message.ID, tt.scope); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.ReadDir(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := messages.Create(ctx, group.ID, ids[0], tt.caption, tt.clientID, upload(filename, data)); got != nil || !errors.Is(err, conversation.ErrMessageDeleted) {
+			t.Fatalf("retry after %s deletion = (%+v, %v), want deleted", tt.scope, got, err)
+		}
+		if after, err := os.ReadDir(directory); err != nil || len(after) != len(before) {
+			t.Fatalf("deleted message retry changed storage: %v, %v", after, err)
+		}
+	}
+}

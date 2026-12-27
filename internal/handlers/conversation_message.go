@@ -106,7 +106,12 @@ func (h *ConversationMessageHandler) Edit(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	message, err := h.conversationMessageService.Edit(ctx, conversationID, currentUserID, messageID, request.Text)
+	if request.Text == nil {
+		handleError(w, validation.ErrInvalidConversationMessageText)
+		return
+	}
+
+	message, err := h.conversationMessageService.Edit(ctx, conversationID, currentUserID, messageID, *request.Text)
 	if err != nil {
 		handleError(w, err)
 		return

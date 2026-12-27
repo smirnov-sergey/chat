@@ -65,7 +65,7 @@ func testAppConversationMessageEditing(t *testing.T, ctx context.Context, db *sq
 	}
 	editMessage := func(id, messageID int64, text string, cookie *http.Cookie, status int) []byte {
 		t.Helper()
-		body, err := json.Marshal(dto.ConversationMessageEditRequest{Text: text})
+		body, err := json.Marshal(dto.ConversationMessageEditRequest{Text: &text})
 		if err != nil {
 			t.Fatal(err)
 		}

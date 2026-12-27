@@ -13,7 +13,8 @@ var (
 	ErrInvalidParticipants  = errors.New("direct conversation requires two distinct positive user IDs")
 	ErrInvalidGroupInvitees = errors.New("group requires 1 to 49 distinct invitees other than its owner")
 
-	ErrClientMessageIDConflict     = errors.New("client message ID already used with different text")
+	ErrClientMessageIDConflict     = errors.New("client message ID already used with different content")
+	ErrMessageTextRequired         = errors.New("message text is required without a file")
 	ErrMessageCommitUnknown        = errors.New("message commit outcome is unknown")
 	ErrMessageDeleted              = errors.New("message deleted")
 	ErrInvalidMessageDeletionScope = errors.New("invalid message deletion scope")

@@ -77,7 +77,7 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 		{"deleted for all", direct.ID, ids[0], allDeleted.ID},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			for _, text := range []string{"Привет", "Изменённый текст"} {
+			for _, text := range []string{"Привет", "Изменённый текст", ""} {
 				message, userIDs, err := store.Edit(ctx, tt.conversationID, tt.userID, tt.messageID, text, editedAt)
 				if message != nil || userIDs != nil || !errors.Is(err, conversation.ErrNotFound) {
 					t.Fatalf("edit = (%+v, %v, %v), want not found", message, userIDs, err)
@@ -128,6 +128,9 @@ func TestConversationMessageStoreEdit(t *testing.T) {
 				t.Fatalf("second edit = (%+v, %v, %v)", message, userIDs, err)
 			}
 			assertEdited(message, secondText, later)
+			if result, recipients, err := store.Edit(ctx, original.ConversationID, original.SenderUserID, original.ID, "", later.Add(time.Minute)); result != nil || recipients != nil || !errors.Is(err, conversation.ErrMessageTextRequired) {
+				t.Fatalf("clear text-only message = (%+v, %v, %v), want text required", result, recipients, err)
+			}
 			stored, err := repo.FindByClientMessageID(ctx, original.ConversationID, original.SenderUserID, *original.ClientMessageID)
 			if err != nil {
 				t.Fatal(err)

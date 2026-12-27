@@ -12,7 +12,7 @@ type ConversationMessageRequest struct {
 }
 
 type ConversationMessageEditRequest struct {
-	Text string `json:"text"`
+	Text *string `json:"text"`
 }
 
 type ConversationReadMarkerRequest struct {

@@ -216,13 +216,19 @@ func (s *ConversationMessageService) Edit(ctx context.Context, conversationID, c
 		return nil, conversation.ErrNotFound
 	}
 
-	if err := validation.ValidateConversationMessageText(text); err != nil {
-		return nil, err
+	if text != "" {
+		if err := validation.ValidateConversationMessageText(text); err != nil {
+			return nil, err
+		}
 	}
 
 	mentionedUsernames := extractMentionUsernames(text)
 
 	message, userIDs, err := s.store.Edit(ctx, conversationID, currentUserID, messageID, text, time.Now().UTC(), mentionedUsernames...)
+
+	if errors.Is(err, conversation.ErrMessageTextRequired) {
+		return nil, validation.ErrInvalidConversationMessageText
+	}
 
 	if err != nil {
 		return nil, fmt.Errorf("edit conversation message: %w", err)

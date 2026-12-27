@@ -111,7 +111,7 @@ func TestConversationMessageServiceEditInvalidInput(t *testing.T) {
 			t.Fatalf("edit for IDs %v = (%+v, %v), want not found", ids, got, err)
 		}
 	}
-	for _, text := range []string{"", " \t\n", "invalid\x00text", string([]byte{0xff}), strings.Repeat("я", 4001)} {
+	for _, text := range []string{" \t\n", "invalid\x00text", string([]byte{0xff}), strings.Repeat("я", 4001)} {
 		if got, err := s.Edit(t.Context(), 7, 42, 50, text); got != nil || !errors.Is(err, validation.ErrInvalidConversationMessageText) {
 			t.Fatalf("invalid text edit = (%+v, %v), want invalid text", got, err)
 		}
@@ -120,6 +120,51 @@ func TestConversationMessageServiceEditInvalidInput(t *testing.T) {
 	cancel()
 	if got, err := s.Edit(ctx, 7, 42, 50, "text"); got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled edit = (%+v, %v), want canceled", got, err)
+	}
+}
+
+func TestConversationMessageServiceClearCaption(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+	}{
+		{"image message", nil},
+		{"text-only message", conversation.ErrMessageTextRequired},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var subscriptions events.Subscriptions
+			edits, unsubscribe := subscriptions.SubscribeMessageEdits(7, 43, []byte("recipient-session"))
+			defer unsubscribe()
+			want := &conversation.Message{ID: 50, File: &conversation.MessageFile{ID: 9}}
+			store := fakeConversationMessageStore{edit: func(_ context.Context, id, userID, messageID int64, text string, _ time.Time, usernames []string) (*conversation.Message, []int64, error) {
+				if id != 7 || userID != 42 || messageID != 50 || text != "" || len(usernames) != 0 {
+					t.Fatal("clearing caption must pass empty text and mentions to the store")
+				}
+				if tt.err != nil {
+					return nil, nil, tt.err
+				}
+				return want, []int64{42, 43}, nil
+			}}
+			s := service.NewConversationMessageService(nil, nil, store, &subscriptions, nil, 0, nil)
+			got, err := s.Edit(t.Context(), 7, 42, 50, "")
+			if tt.err == nil {
+				if got != want || err != nil {
+					t.Fatalf("clear caption = (%+v, %v), want edited image message", got, err)
+				}
+			} else if got != nil || !errors.Is(err, validation.ErrInvalidConversationMessageText) {
+				t.Fatalf("clear text-only message = (%+v, %v), want invalid text", got, err)
+			}
+			select {
+			case <-edits:
+				if tt.err != nil {
+					t.Fatal("failed edit notified recipients")
+				}
+			default:
+				if tt.err == nil {
+					t.Fatal("successful edit did not notify recipients")
+				}
+			}
+		})
 	}
 }
 
