@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -22,10 +25,15 @@ type ConversationMessageRepository interface {
 }
 
 type ConversationMessageStore interface {
-	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error)
+	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string, editedAt time.Time, mentionedUsernames ...string) (*conversation.Message, []int64, error)
 	AdvanceReadMarker(ctx context.Context, conversationID, currentUserID, messageID int64) ([]int64, error)
 	Delete(ctx context.Context, conversationID, currentUserID, messageID int64, scope conversation.MessageDeletionScope, deletedAt time.Time) ([]int64, error)
+}
+
+type ConversationMessageFileStorage interface {
+	Save(storageKey string, src io.Reader) (int64, error)
+	Delete(storageKey string) error
 }
 
 type ConversationMessageNotifier interface {
@@ -36,10 +44,13 @@ type ConversationMessageNotifier interface {
 }
 
 type ConversationMessageService struct {
-	access     ConversationMessageAccess
-	repository ConversationMessageRepository
-	store      ConversationMessageStore
-	notifier   ConversationMessageNotifier
+	access      ConversationMessageAccess
+	repository  ConversationMessageRepository
+	store       ConversationMessageStore
+	notifier    ConversationMessageNotifier
+	fileStorage ConversationMessageFileStorage
+	maxFileSize int64
+	logger      *slog.Logger
 }
 
 func NewConversationMessageService(
@@ -47,8 +58,14 @@ func NewConversationMessageService(
 	repository ConversationMessageRepository,
 	store ConversationMessageStore,
 	notifier ConversationMessageNotifier,
+	fileStorage ConversationMessageFileStorage,
+	maxFileSize int64,
+	logger *slog.Logger,
 ) *ConversationMessageService {
-	return &ConversationMessageService{access: access, repository: repository, store: store, notifier: notifier}
+	return &ConversationMessageService{
+		access: access, repository: repository, store: store, notifier: notifier,
+		fileStorage: fileStorage, maxFileSize: maxFileSize, logger: logger,
+	}
 }
 
 func (s *ConversationMessageService) List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error) {
@@ -140,7 +157,7 @@ func (s *ConversationMessageService) checkHistoryAccess(ctx context.Context, con
 	return ctx.Err()
 }
 
-func (s *ConversationMessageService) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string) (*conversation.Message, error) {
+func (s *ConversationMessageService) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -149,18 +166,39 @@ func (s *ConversationMessageService) Create(ctx context.Context, conversationID,
 		return nil, conversation.ErrNotFound
 	}
 
-	if err := validation.ValidateConversationMessageText(text); err != nil {
-		return nil, err
+	if upload == nil || text != "" {
+		if err := validation.ValidateConversationMessageText(text); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := validation.ValidateClientMessageID(clientMessageID); err != nil {
 		return nil, err
 	}
 
+	var file *conversation.MessageFile
+	if upload != nil {
+		var err error
+		file, err = s.saveMessageFile(ctx, conversationID, currentUserID, upload)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	mentionedUsernames := extractMentionUsernames(text)
-	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, clientMessageID, mentionedUsernames...)
+	message, userIDs, err := s.store.Create(ctx, conversationID, currentUserID, text, clientMessageID, file, mentionedUsernames...)
 	if err != nil {
+		if file != nil {
+			if errors.Is(err, conversation.ErrMessageCommitUnknown) {
+				s.logger.Warn("message file commit outcome is unknown", "conversation_id", conversationID, "storage_key", file.StorageKey)
+			} else {
+				_ = s.fileStorage.Delete(file.StorageKey)
+			}
+		}
 		return nil, fmt.Errorf("create conversation message: %w", err)
+	}
+	if file != nil && message.File.StorageKey != file.StorageKey {
+		_ = s.fileStorage.Delete(file.StorageKey)
 	}
 
 	s.notifier.Notify(conversationID)

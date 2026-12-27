@@ -16,7 +16,7 @@ const maxConversationMessageBodyBytes = 64 << 10
 const maxConversationReadMarkerBodyBytes = 4 << 10
 
 type ConversationMessageService interface {
-	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string) (*conversation.Message, error)
+	Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error)
 	Edit(ctx context.Context, conversationID, currentUserID, messageID int64, text string) (*conversation.Message, error)
 	List(ctx context.Context, conversationID, currentUserID int64, beforeID *int64) (*conversation.MessagePage, error)
 	ListAfter(ctx context.Context, conversationID, currentUserID, afterID int64) (*conversation.MessagePage, error)
@@ -60,7 +60,7 @@ func (h *ConversationMessageHandler) Create(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	message, err := h.conversationMessageService.Create(r.Context(), conversationID, currentUserID, request.Text, request.ClientMessageID)
+	message, err := h.conversationMessageService.Create(r.Context(), conversationID, currentUserID, request.Text, request.ClientMessageID, nil)
 	if err != nil {
 		handleError(w, err)
 		return

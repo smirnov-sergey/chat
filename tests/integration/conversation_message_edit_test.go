@@ -162,7 +162,7 @@ func TestConversationMessageStoreEditAfterConcurrentDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	message, _, err := store.Create(ctx, direct.ID, ids[0], "Привет", newTestClientMessageID(t))
+	message, _, err := store.Create(ctx, direct.ID, ids[0], "Привет", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

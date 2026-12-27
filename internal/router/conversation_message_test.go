@@ -40,7 +40,10 @@ func (fake fakeConversationMessageService) Search(ctx context.Context, conversat
 	return fake.search(ctx, conversationID, currentUserID, query, beforeID)
 }
 
-func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
+func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error) {
+	if upload != nil {
+		panic("unexpected file upload")
+	}
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }
 

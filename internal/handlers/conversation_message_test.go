@@ -34,7 +34,10 @@ func (fakeConversationMessageService) Edit(context.Context, int64, int64, int64,
 	panic("unexpected Edit call")
 }
 
-func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string) (*conversation.Message, error) {
+func (fake fakeConversationMessageService) Create(ctx context.Context, conversationID, userID int64, text string, clientMessageID string, upload *conversation.MessageFileUpload) (*conversation.Message, error) {
+	if upload != nil {
+		panic("unexpected file upload")
+	}
 	return fake.create(ctx, conversationID, userID, text, clientMessageID)
 }
 
@@ -222,7 +225,7 @@ func TestConversationMessageHandlerServiceErrors(t *testing.T) {
 func TestConversationMessageHandlerRequiresClientMessageID(t *testing.T) {
 	for _, body := range []string{`{"text":"hi"}`, `{"text":"hi","client_message_id":null}`, `{"text":"hi","client_message_id":"invalid"}`} {
 		rec := httptest.NewRecorder()
-		conversationMessageHandler(service.NewConversationMessageService(nil, nil, nil, nil)).ServeHTTP(rec, conversationMessageRequest(body))
+		conversationMessageHandler(service.NewConversationMessageService(nil, nil, nil, nil, nil, 0, nil)).ServeHTTP(rec, conversationMessageRequest(body))
 		assertConversationError(t, rec, http.StatusBadRequest, validation.ErrInvalidClientMessageID.Error())
 	}
 }

@@ -109,7 +109,7 @@ func TestAppRunAuthentication(t *testing.T) {
 	go func() {
 		result <- app.Run(appCtx, config.Config{
 			HTTPAddr: address, Postgres: settings, SessionCookieSecure: false,
-			StorageDir: storageDirectory, MaxPhotoSize: 5 * 1024 * 1024,
+			StorageDir: storageDirectory, MaxPhotoSize: 5 * 1024 * 1024, MaxFileSize: 10 * 1024 * 1024,
 		})
 	}()
 	t.Cleanup(func() {

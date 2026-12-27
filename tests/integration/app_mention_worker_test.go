@@ -27,6 +27,7 @@ func TestAppRunMentionWorker(t *testing.T) {
 		Postgres:     testPostgresConfig(t),
 		StorageDir:   t.TempDir(),
 		MaxPhotoSize: 5 * 1024 * 1024,
+		MaxFileSize:  10 * 1024 * 1024,
 	}
 
 	appCtx, stop := context.WithCancel(ctx)

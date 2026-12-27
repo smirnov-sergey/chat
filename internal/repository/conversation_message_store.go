@@ -21,7 +21,7 @@ func NewConversationMessageStore(db *sql.DB) *ConversationMessageStore {
 	return &ConversationMessageStore{db: db}
 }
 
-func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
+func (store *ConversationMessageStore) Create(ctx context.Context, conversationID, currentUserID int64, text string, clientMessageID string, file *conversation.MessageFile, mentionedUsernames ...string) (*conversation.Message, []int64, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -50,6 +50,7 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 	}
 
 	messageRepository := NewConversationMessageRepository(tx)
+	fileRepository := NewConversationMessageFileRepository(tx)
 	existing, err := messageRepository.FindByClientMessageID(ctx, conversationID, currentUserID, clientMessageID)
 	if err != nil {
 		return nil, nil, err
@@ -64,6 +65,25 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 
 		if !matches {
 			return nil, nil, conversation.ErrClientMessageIDConflict
+		}
+
+		existing.File, err = fileRepository.FindByMessageID(ctx, existing.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		if existing.File == nil && file != nil {
+			return nil, nil, conversation.ErrClientMessageIDConflict
+		}
+
+		if existing.File != nil && file == nil {
+			return nil, nil, conversation.ErrClientMessageIDConflict
+		}
+
+		if file != nil {
+			if existing.File.Filename != file.Filename || !bytes.Equal(existing.File.FileSHA256, file.FileSHA256) {
+				return nil, nil, conversation.ErrClientMessageIDConflict
+			}
 		}
 
 		if err := tx.Commit(); err != nil {
@@ -85,12 +105,25 @@ func (store *ConversationMessageStore) Create(ctx context.Context, conversationI
 		return nil, nil, err
 	}
 
+	if file != nil {
+		createdFile := *file
+		createdFile.ConversationMessageID = message.ID
+		if err := fileRepository.Create(ctx, &createdFile); err != nil {
+			return nil, nil, err
+		}
+		message.File = &createdFile
+	}
+
 	if err := NewTaskQueueRepository(tx).EnqueueUserMentions(ctx, conversationID, message.ID, mentionedUsernames); err != nil {
 		return nil, nil, err
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("commit conversation message: %w", err)
+		return nil, nil, fmt.Errorf("commit conversation message: %w: %w", conversation.ErrMessageCommitUnknown, err)
 	}
 
 	return message, userIDs, nil

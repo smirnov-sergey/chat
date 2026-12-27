@@ -32,7 +32,7 @@ func TestConversationMessageServiceSearch(t *testing.T) {
 					searched = true
 					return want, nil
 				}}
-				got, err := service.NewConversationMessageService(access, repo, nil, nil).Search(ctx, 7, 42, "\u00a0 ПрИвЕт мир% \n", beforeID)
+				got, err := service.NewConversationMessageService(access, repo, nil, nil, nil, 0, nil).Search(ctx, 7, 42, "\u00a0 ПрИвЕт мир% \n", beforeID)
 				if err != nil || got != want || !searched || cursor != 150 {
 					t.Fatalf("search = (%+v, %v), want unchanged repository page", got, err)
 				}
@@ -42,7 +42,7 @@ func TestConversationMessageServiceSearch(t *testing.T) {
 }
 
 func TestConversationMessageServiceSearchInvalidIDs(t *testing.T) {
-	s := service.NewConversationMessageService(nil, nil, nil, nil)
+	s := service.NewConversationMessageService(nil, nil, nil, nil, nil, 0, nil)
 	for _, ids := range [][2]int64{{0, 42}, {-1, 42}, {7, 0}, {7, -1}} {
 		got, err := s.Search(t.Context(), ids[0], ids[1], "привет", nil)
 		if got != nil || !errors.Is(err, conversation.ErrNotFound) {
@@ -91,7 +91,7 @@ func TestConversationMessageServiceSearchFailures(t *testing.T) {
 				searched = true
 				return nil, tt.searchError
 			}}
-			got, err := service.NewConversationMessageService(access, repo, nil, nil).Search(ctx, 7, 42, tt.query, tt.beforeID)
+			got, err := service.NewConversationMessageService(access, repo, nil, nil, nil, 0, nil).Search(ctx, 7, 42, tt.query, tt.beforeID)
 			if got != nil || !errors.Is(err, tt.want) || checked != tt.wantAccess || searched != tt.wantSearch {
 				t.Fatalf("search = (%+v, %v), access/search=%t/%t; want %v, %t/%t", got, err, checked, searched, tt.want, tt.wantAccess, tt.wantSearch)
 			}

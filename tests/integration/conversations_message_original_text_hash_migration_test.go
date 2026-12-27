@@ -108,11 +108,15 @@ func TestConversationsMessageOriginalTextHashMigration(t *testing.T) {
 			}
 		})
 	}
+	// The current message store also reads the file table added by later migrations.
+	if _, err := migrate.Up(ctx, db, files); err != nil {
+		t.Fatal(err)
+	}
 	store := repository.NewConversationMessageStore(db)
 	if _, _, err := store.Edit(ctx, group.ID, ownerID, sentID, "Исправление", editedAt); err != nil {
 		t.Fatal(err)
 	}
-	repeated, _, err := store.Create(ctx, group.ID, ownerID, "Привет", clientID)
+	repeated, _, err := store.Create(ctx, group.ID, ownerID, "Привет", clientID, nil)
 	if err != nil || repeated == nil || repeated.ID != sentID || repeated.Text != "Исправление" {
 		t.Fatalf("retry of existing message = (%+v, %v), want edited message", repeated, err)
 	}

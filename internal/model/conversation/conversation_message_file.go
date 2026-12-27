@@ -1,5 +1,12 @@
 package conversation
 
+import "io"
+
+type MessageFileUpload struct {
+	Filename string
+	File     io.ReadSeeker
+}
+
 type MessageFile struct {
 	ID                    int64
 	ConversationMessageID int64

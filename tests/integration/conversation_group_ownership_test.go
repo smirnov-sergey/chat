@@ -30,7 +30,7 @@ func TestConversationGroupStoreTransferOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ownerID, "До передачи владения", newTestClientMessageID(t))
+	message, _, err := repository.NewConversationMessageStore(db).Create(ctx, group.ID, ownerID, "До передачи владения", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

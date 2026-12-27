@@ -22,11 +22,11 @@ func TestConversationMessageStorePreservesNewerReadMarker(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := repository.NewConversationMessageStore(db)
-	older, _, err := store.Create(ctx, direct.ID, ids[0], "older message", newTestClientMessageID(t))
+	older, _, err := store.Create(ctx, direct.ID, ids[0], "older message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, _, err := store.Create(ctx, direct.ID, ids[0], "newer message", newTestClientMessageID(t))
+	newer, _, err := store.Create(ctx, direct.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 		{"personal conversation", personal.ID, ids[0], []int64{ids[0]}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			message, _, err := store.Create(ctx, tt.conversationID, tt.senderID, "message", newTestClientMessageID(t))
+			message, _, err := store.Create(ctx, tt.conversationID, tt.senderID, "message", newTestClientMessageID(t), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -130,11 +130,11 @@ func TestConversationMessageStoreReadMarkerNotificationRecipients(t *testing.T) 
 	if _, err := repository.NewConversationGroupStore(db).RemoveMember(ctx, group.ID, ids[0], ids[2]); err != nil {
 		t.Fatal(err)
 	}
-	older, _, err := store.Create(ctx, group.ID, ids[0], "older message", newTestClientMessageID(t))
+	older, _, err := store.Create(ctx, group.ID, ids[0], "older message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	newer, _, err := store.Create(ctx, group.ID, ids[0], "newer message", newTestClientMessageID(t))
+	newer, _, err := store.Create(ctx, group.ID, ids[0], "newer message", newTestClientMessageID(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

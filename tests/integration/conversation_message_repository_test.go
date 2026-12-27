@@ -167,7 +167,7 @@ func TestConversationMessageRepositoryListGroupMessageReaders(t *testing.T) {
 	groupStore := repository.NewConversationGroupStore(db)
 	send := func(conversationID int64) int64 {
 		t.Helper()
-		message, _, err := store.Create(ctx, conversationID, authorID, "message", newTestClientMessageID(t))
+		message, _, err := store.Create(ctx, conversationID, authorID, "message", newTestClientMessageID(t), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
