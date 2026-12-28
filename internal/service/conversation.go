@@ -25,6 +25,7 @@ type ConversationUsers interface {
 
 type ConversationRepository interface {
 	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
+	ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error)
 	ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error)
 	GetByIDForUser(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
 	GetDirectByUsers(ctx context.Context, firstUserID, secondUserID int64) (*conversation.Conversation, error)
@@ -100,6 +101,27 @@ func (s *ConversationService) ListByUser(ctx context.Context, currentUserID int6
 	}
 
 	return conversations, nil
+}
+
+func (s *ConversationService) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if currentUserID <= 0 {
+		return nil, user.ErrNotFound
+	}
+
+	if before != nil && (before.ID <= 0 || before.ActivityAt.IsZero()) {
+		return nil, conversation.ErrInvalidListCursor
+	}
+
+	page, err := s.repository.ListPageByUser(ctx, currentUserID, before)
+	if err != nil {
+		return nil, fmt.Errorf("list user conversations page: %w", err)
+	}
+
+	return page, nil
 }
 
 func (s *ConversationService) GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error) {
