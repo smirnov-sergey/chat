@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import AuthForm from './AuthForm.vue'
-import ConversationList from './ConversationList.vue'
-import GroupInvitations from './GroupInvitations.vue'
-import JoinGroupInvitation from './JoinGroupInvitation.vue'
-import NotificationList from './NotificationList.vue'
-import ProfilePhoto from './ProfilePhoto.vue'
+import AuthForm from './modules/auth/AuthForm.vue'
+import ConversationList from './modules/conversations/ConversationList.vue'
+import GroupInvitations from './modules/groups/GroupInvitations.vue'
+import JoinGroupInvitation from './modules/groups/JoinGroupInvitation.vue'
+import NotificationList from './modules/notifications/NotificationList.vue'
+import ProfilePhoto from './modules/profile/ProfilePhoto.vue'
 import { getCurrentUser, logout, type CurrentUser } from './api/auth'
 import { getHealth } from './api/health'
 
