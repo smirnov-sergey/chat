@@ -40,6 +40,36 @@ test('searches only after submitting the trimmed query and displays the result',
   expect(wrapper.get('.search-result-text mark').text()).toBe('Привет')
 })
 
+test('finds an image by caption and opens it in the history fragment', async () => {
+  const file = { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } }
+  const image = { ...message, text: 'Привет с прогулки', file }
+  const text = { ...message, id: 11 }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [image, text], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [text], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [image], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  const result = wrapper.get('[data-search-result-id="12"]')
+  expect(result.get('.search-result-file').text()).toBe('Фото')
+  expect(result.get('.search-result-text').element.textContent).toBe(image.text)
+  expect(result.get('mark').text()).toBe('Привет')
+  expect(wrapper.get('[data-search-result-id="11"]').find('.search-result-file').exists()).toBe(false)
+  expect(result.find('img, a').exists()).toBe(false)
+
+  await result.trigger('click')
+  await flushPromises()
+  const selected = wrapper.get('.context-message-selected')
+  expect(selected.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(selected.get('.message-image-download').attributes('download')).toBe(file.filename)
+  expect(selected.get('.context-message-text').text()).toBe(image.text)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
 test('shows the edit indicator and original time for edited search results', async () => {
   const edited = { ...message, id: 13, text: 'Привет ещё раз!', edited_at: '2026-12-15T10:05:00Z' }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ messages: [edited, message], next_cursor: null })))
@@ -444,6 +474,34 @@ test('refreshes an empty search and removes its only match after a later edit', 
   await flushPromises()
   expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
   expect(document.activeElement).toBe(wrapper.get('input').element)
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+test('updates image caption matches following editing signals', async () => {
+  const file = { id: 21, filename: 'photo.jpg', size: 128, mime_type: 'image/jpeg', metadata: { image_width: 256, image_height: 128 } }
+  const image = { ...message, text: 'Привет с прогулки', file }
+  const edited = { ...image, text: 'Ещё один привет', edited_at: '2026-12-15T10:05:00Z' }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ messages: [image], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [edited], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = openSearch()
+  await wrapper.get('input').setValue('Привет')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  await wrapper.setProps({ editingRevision: 1 })
+  await flushPromises()
+  const result = wrapper.get('[data-search-result-id="12"]')
+  expect(result.get('.search-result-file').text()).toBe('Фото')
+  expect(result.get('.search-result-text').element.textContent).toBe(edited.text)
+  expect(result.get('mark').text()).toBe('привет')
+  expect(result.get('.message-edited-indicator').text()).toBe('изменено')
+
+  await wrapper.setProps({ editingRevision: 2 })
+  await flushPromises()
+  expect(wrapper.get('[role="status"]').text()).toBe('Сообщения не найдены.')
   expect(fetchMock).toHaveBeenCalledTimes(3)
 })
 

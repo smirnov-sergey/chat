@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
+import MessageImage from './MessageImage.vue'
 import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from './api/conversations'
 
 type ContextState =
@@ -98,7 +99,7 @@ async function reconcileContext() {
       const byId = new Map(messages.map((message) => [message.id, message]))
       const hasEdits = result.messages.some((message) => {
         const previous = byId.get(message.id)
-        return previous?.text !== message.text || previous?.edited_at !== message.edited_at
+        return previous?.text !== message.text || previous?.edited_at !== message.edited_at || previous?.file?.id !== message.file?.id
       })
       if (deletedIds.length > 0 || hasEdits) {
         const removedIds = new Set(deletedIds)
@@ -162,7 +163,13 @@ onUnmounted(() => activeRequest?.abort())
               <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
             </span>
           </div>
-          <p>{{ message.text }}</p>
+          <MessageImage
+            v-if="message.kind === 'sent' && message.file"
+            :conversation-id="message.conversation_id"
+            :message-id="message.id"
+            :file="message.file"
+          />
+          <p v-if="message.text !== ''" class="context-message-text">{{ message.text }}</p>
         </li>
       </ul>
     </div>
@@ -239,5 +246,9 @@ onUnmounted(() => activeRequest?.abort())
 
 .message-context-list p {
   white-space: pre-wrap;
+}
+
+.message-image + .context-message-text {
+  margin-block-start: 0.375rem;
 }
 </style>

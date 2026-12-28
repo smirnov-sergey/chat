@@ -367,6 +367,10 @@ onUnmounted(() => activeRequest?.abort())
                   <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
                 </span>
               </span>
+              <span
+                v-if="message.kind === 'sent' && (message.file?.mime_type === 'image/jpeg' || message.file?.mime_type === 'image/png')"
+                class="search-result-file"
+              >Фото</span>
               <span class="search-result-text">
                 <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">
                   <mark v-if="index % 2 !== 0">{{ part }}</mark>
@@ -468,6 +472,12 @@ onUnmounted(() => activeRequest?.abort())
 .search-result-author {
   font-weight: 600;
   color: var(--color-accent-strong);
+}
+
+.search-result-file {
+  display: block;
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
 }
 
 .search-result-text {
