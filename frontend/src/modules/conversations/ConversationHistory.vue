@@ -12,8 +12,8 @@ import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
 import { getMessagesForDisplay } from './messageDisplay'
 import { useMessageSend } from './useMessageSend'
+import { useReadMarker } from './useReadMarker'
 import {
-  advanceConversationReadMarker,
   deleteConversationMessage,
   editConversationMessage,
   reconcileConversationMessages,
@@ -94,12 +94,6 @@ let events: EventSource | null = null
 const lastHistoryId = ref(0)
 let latestIdAtOpen = 0
 let initialScrollMessageId: number | undefined
-const isPageVisible = ref(document.visibilityState !== 'hidden')
-const readMarkerFailed = ref(false)
-let confirmedReadId = 0
-let visibleReadId = 0
-let readFrame: number | undefined
-let savingReadMarker = false
 let newMessagesRequested = false
 let reconciliationRequested = false
 let reconcileAfterOpen = false
@@ -123,6 +117,12 @@ const { draft, selectedFile, hasDraft, isSending, sendError, sendRecovered, send
   onSessionExpired: () => emit('session-expired'),
 })
 const isBusy = computed(() => isSending.value || isLoadingOlder.value)
+const { readMarkerFailed, scheduleVisibleReadMarker, saveReadMarker, resumeReadMarker } = useReadMarker({
+  conversationId: props.conversationId,
+  historyBody,
+  isVisible: () => props.isVisible && !searchOpen.value,
+  onSessionExpired: () => emit('session-expired'),
+})
 
 watch(followLatest, (followsLatest) => {
   if (followsLatest) {
@@ -165,10 +165,7 @@ async function closeSearch() {
   }
   positionHistory()
   searchButton.value?.focus({ preventScroll: true })
-  scheduleVisibleReadMarker()
-  if (!readMarkerFailed.value && visibleReadId > confirmedReadId) {
-    void saveReadMarker()
-  }
+  resumeReadMarker()
 }
 
 function toggleSearch() {
@@ -741,80 +738,7 @@ async function refreshMessages() {
   return history.status === 'ready' ? history.messages : undefined
 }
 
-function updatePageVisibility() {
-  isPageVisible.value = document.visibilityState !== 'hidden'
-}
-
-function scheduleVisibleReadMarker() {
-  if (readFrame !== undefined || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
-    return
-  }
-
-  readFrame = window.requestAnimationFrame(() => {
-    readFrame = undefined
-    const history = historyBody.value
-    if (!history || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
-      return
-    }
-
-    const bounds = history.getBoundingClientRect()
-    const top = Math.max(bounds.top + history.clientTop, 0)
-    const bottom = Math.min(bounds.top + history.clientTop + history.clientHeight, window.innerHeight)
-    if (bottom <= top) {
-      return
-    }
-
-    let latestVisibleId = visibleReadId
-    for (const message of history.querySelectorAll<HTMLElement>('[data-readable-message-id]')) {
-      const id = Number(message.dataset.readableMessageId)
-      if (id <= latestVisibleId) {
-        continue
-      }
-      const rect = message.getBoundingClientRect()
-      if (rect.top >= bottom) {
-        break
-      }
-      if (rect.height > 0 && rect.bottom > top) {
-        latestVisibleId = id
-      }
-    }
-    if (latestVisibleId > visibleReadId) {
-      visibleReadId = latestVisibleId
-      void saveReadMarker()
-    }
-  })
-}
-
-async function saveReadMarker() {
-  if (savingReadMarker || searchOpen.value || !props.isVisible || !isPageVisible.value || controller.signal.aborted) {
-    return
-  }
-
-  savingReadMarker = true
-  readMarkerFailed.value = false
-  try {
-    while (!searchOpen.value && props.isVisible && isPageVisible.value && visibleReadId > confirmedReadId) {
-      const messageId = visibleReadId
-      const result = await advanceConversationReadMarker(props.conversationId, messageId, controller.signal)
-      if (controller.signal.aborted) {
-        return
-      }
-      if (result === 'session-expired') {
-        emit('session-expired')
-        return
-      }
-      confirmedReadId = messageId
-    }
-  } catch {
-    if (!controller.signal.aborted) {
-      readMarkerFailed.value = true
-    }
-  } finally {
-    savingReadMarker = false
-  }
-}
-
-watch([messagesForDisplay, () => props.isVisible, isPageVisible], scheduleVisibleReadMarker, { flush: 'post' })
+watch([messagesForDisplay, () => props.isVisible], scheduleVisibleReadMarker, { flush: 'post' })
 
 async function loadOlder() {
   const history = state.value
@@ -937,21 +861,12 @@ function connectToEvents() {
 }
 
 onMounted(() => {
-  document.addEventListener('visibilitychange', updatePageVisibility)
-  window.addEventListener('scroll', scheduleVisibleReadMarker, { passive: true })
-  window.addEventListener('resize', scheduleVisibleReadMarker)
   window.addEventListener('resize', resizeComposer)
   connectToEvents()
   void load()
 })
 onUnmounted(() => {
-  document.removeEventListener('visibilitychange', updatePageVisibility)
-  window.removeEventListener('scroll', scheduleVisibleReadMarker)
-  window.removeEventListener('resize', scheduleVisibleReadMarker)
   window.removeEventListener('resize', resizeComposer)
-  if (readFrame !== undefined) {
-    window.cancelAnimationFrame(readFrame)
-  }
   events?.close()
   editingRequest?.abort()
   controller.abort()
