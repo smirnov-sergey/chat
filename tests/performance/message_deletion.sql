@@ -158,41 +158,55 @@ SELECT format($query$
 FROM benchmark_variants
 \gexec
 
+-- Keep the deletion baseline and compare identical visibility filters
+-- with literal and bound conversation types and message kind.
+WITH list_variants AS (
+    SELECT name, list_filter, 'BIGINT' AS parameter_types,
+           quote_literal('personal') AS personal_type,
+           quote_literal('direct') AS direct_type,
+           quote_literal('group') AS group_type,
+           quote_literal('sent') AS sent_kind
+    FROM benchmark_variants
+    UNION ALL
+    SELECT 'visible_bind', list_filter, 'BIGINT, TEXT, TEXT, TEXT, TEXT',
+           '$3', '$4', '$5', '$2'
+    FROM benchmark_variants WHERE name = 'visible'
+)
 SELECT format($query$
-    PREPARE conversation_list_%s(BIGINT) AS
+    PREPARE conversation_list_%1$s(%2$s) AS
     SELECT c.id, c.type, c.created_at,
-           CASE c.type WHEN 'personal' THEN 'Избранное' WHEN 'direct' THEN u.name WHEN 'group' THEN g.name END AS title,
+           CASE c.type WHEN %3$s THEN 'Избранное' WHEN %4$s THEN u.name WHEN %5$s THEN g.name END AS title,
            last_message.id, last_message.sender_user_id, last_message.client_message_id::text,
            last_message.kind, last_message.text, last_message.created_at, first_unread.id,
            peer.last_read_message_id, group_read.max_read_message_id
     FROM conversations c
         JOIN conversations_members m ON m.conversation_id = c.id
-        LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
+        LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = %4$s
         LEFT JOIN users u ON u.id = CASE WHEN d.low_user_id = $1 THEN d.high_user_id ELSE d.low_user_id END
         LEFT JOIN conversations_members peer ON peer.conversation_id = d.conversation_id AND peer.user_id = u.id
-        LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
+        LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = %5$s
         LEFT JOIN LATERAL (
             SELECT MAX(other_member.last_read_message_id) AS max_read_message_id
             FROM conversations_members other_member
-            WHERE c.type = 'group' AND other_member.conversation_id = c.id AND other_member.user_id <> m.user_id
+            WHERE c.type = %5$s AND other_member.conversation_id = c.id AND other_member.user_id <> m.user_id
         ) group_read ON true
         LEFT JOIN LATERAL (
             SELECT cm.id, cm.sender_user_id, cm.client_message_id, cm.kind, cm.text, cm.created_at
             FROM conversations_messages cm
-            WHERE cm.conversation_id = c.id %s
+            WHERE cm.conversation_id = c.id %7$s
             ORDER BY cm.id DESC LIMIT 1
         ) last_message ON true
         LEFT JOIN LATERAL (
             SELECT cm.id FROM conversations_messages cm
-            WHERE c.type <> 'personal' AND cm.conversation_id = c.id
+            WHERE c.type <> %3$s AND cm.conversation_id = c.id
               AND cm.id > COALESCE(m.last_read_message_id, 0)
-              AND cm.sender_user_id <> m.user_id AND cm.kind = 'sent' %s
+              AND cm.sender_user_id <> m.user_id AND cm.kind = %6$s %7$s
             ORDER BY cm.id LIMIT 1
         ) first_unread ON true
     WHERE m.user_id = $1
     ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC;
-    $query$, name, list_filter, list_filter)
-FROM benchmark_variants
+    $query$, name, parameter_types, personal_type, direct_type, group_type, sent_kind, list_filter)
+FROM list_variants
 \gexec
 
 CREATE TEMP TABLE benchmark_cases (position INTEGER, label TEXT, query_name TEXT, arguments TEXT);
@@ -226,6 +240,12 @@ CROSS JOIN (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
 ORDER BY mode, position, name
 \gexec
 
+SELECT format('SET LOCAL plan_cache_mode = %s; SELECT %L AS scenario; EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) EXECUTE conversation_list_visible_bind(1, ''sent'', ''personal'', ''direct'', ''group'');',
+              mode, 'clean / ' || mode || ' / visible_bind / conversation list')
+FROM (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
+ORDER BY mode
+\gexec
+
 -- Spread global deletions and author-only deletions across all groups.
 UPDATE conversations_messages SET deleted_at = now(), text = NULL WHERE id % 19 = 0;
 INSERT INTO conversations_messages_deletions (conversation_message_id, user_id, deleted_at)
@@ -246,6 +266,12 @@ CROSS JOIN (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
 ORDER BY mode, position
 \gexec
 
+SELECT format('SET LOCAL plan_cache_mode = %s; SELECT %L AS scenario; EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) EXECUTE conversation_list_visible_bind(1, ''sent'', ''personal'', ''direct'', ''group'');',
+              mode, 'with deletions / ' || mode || ' / visible_bind / conversation list')
+FROM (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
+ORDER BY mode
+\gexec
+
 -- All 500 unread messages in the largest group are now globally deleted.
 -- The latest visible message requires skipping that entire range.
 UPDATE conversations_messages SET deleted_at = now(), text = NULL
@@ -260,6 +286,12 @@ FROM benchmark_cases
 CROSS JOIN (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
 WHERE position IN (2, 6, 8, 9)
 ORDER BY mode, position
+\gexec
+
+SELECT format('SET LOCAL plan_cache_mode = %s; SELECT %L AS scenario; EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) EXECUTE conversation_list_visible_bind(1, ''sent'', ''personal'', ''direct'', ''group'');',
+              mode, 'deleted tail / ' || mode || ' / visible_bind / conversation list')
+FROM (VALUES ('force_custom_plan'), ('force_generic_plan')) AS modes(mode)
+ORDER BY mode
 \gexec
 
 DEALLOCATE ALL;
