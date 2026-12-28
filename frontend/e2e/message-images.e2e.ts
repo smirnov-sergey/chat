@@ -149,3 +149,110 @@ test('shares images in a direct conversation and synchronizes caption edits and 
     await borisContext.close().finally(() => proxy.close())
   }
 })
+
+test('recovers and retries an image whose saved HTTP response was lost', async ({ page: alice, browser, baseURL }) => {
+  test.setTimeout(60_000)
+  const suffix = randomBytes(8).toString('hex')
+  const borisUsername = `boris_${suffix}`
+  const borisContext = await browser.newContext({ baseURL })
+
+  try {
+    const boris = await borisContext.newPage()
+    await registerUser(alice, `alice_${suffix}`, 'Алиса')
+    await registerUser(boris, borisUsername, 'Борис')
+    const created = await alice.request.post('/api/conversations/direct', { data: { recipient_username: borisUsername } })
+    expect(created.status()).toBe(200)
+    const { id: conversationId }: { id: number } = await created.json()
+    const messagesPath = `/api/conversations/${conversationId}/messages`
+
+    // Keep recovery explicit while forwarding every upload to the real backend.
+    await alice.route(`**/api/conversations/${conversationId}/events`, (route) => route.fulfill({ status: 204 }))
+    const attempts: ConversationMessage[] = []
+    let dropNextResponse = true
+    await alice.route((url) => url.pathname === messagesPath, async (route) => {
+      if (route.request().method() !== 'POST') {
+        return route.fallback()
+      }
+      expect(route.request().headers()['content-type']).toMatch(/^multipart\/form-data; boundary=/)
+      const response = await route.fetch()
+      expect(response.status()).toBe(201)
+      const message: ConversationMessage = await response.json()
+      expect(message.client_message_id).toBeTruthy()
+      expect(message.file?.filename).toBe(filename)
+      expect(message.file?.size).toBe(photo.length)
+      attempts.push(message)
+      if (dropNextResponse) {
+        dropNextResponse = false
+        return route.abort('failed')
+      }
+      return route.fulfill({ response })
+    })
+
+    await alice.reload()
+    await alice.getByRole('region', { name: 'Переписки', exact: true }).getByRole('button', { name: 'Борис', exact: true }).click()
+    const conversation = alice.getByRole('region', { name: 'Борис', exact: true })
+    const history = conversation.getByRole('region', { name: 'История сообщений', exact: true })
+    const composer = conversation.getByRole('textbox', { name: 'Подпись (необязательно)', exact: true })
+    const emptyComposer = conversation.getByRole('textbox', { name: 'Сообщение', exact: true })
+    const send = conversation.getByRole('button', { name: 'Отправить', exact: true })
+    const refresh = conversation.getByRole('button', { name: 'Обновить историю', exact: true })
+    const sendError = conversation.getByRole('alert').filter({ hasText: 'Не удалось подтвердить отправку.' })
+    const caption = 'Фото с потерянным ответом\nВторая строка'
+    const wireCaption = caption.replace('\n', '\r\n')
+
+    await selectPhoto(conversation)
+    await composer.fill(caption)
+    await send.click()
+    await expect(sendError).toBeVisible()
+    await expect(composer).toHaveValue(caption)
+    await expect(conversation.locator('.message-file-name')).toHaveText(filename)
+    expect(attempts).toHaveLength(1)
+    const first = attempts[0]
+    expect(first.text).toBe(wireCaption)
+
+    await refresh.click()
+    await expect(emptyComposer).toHaveValue('')
+    await expect(conversation.locator('.message-file-selection')).toHaveCount(0)
+    await expect(sendError).toHaveCount(0)
+    expect(attempts).toHaveLength(2)
+    expect(attempts[1]).toMatchObject(first)
+    await expect(history.locator('.message-image')).toHaveCount(1)
+    await expectLoadedImage(history.locator(`[data-message-id="${first.id}"]`), `${messagesPath}/${first.id}/files/${first.file!.id}`)
+
+    // An intentional new send gets a new UUID, even with identical content.
+    dropNextResponse = true
+    await selectPhoto(conversation)
+    await composer.fill(caption)
+    await send.click()
+    await expect(sendError).toBeVisible()
+    await expect(composer).toHaveValue(caption)
+    await expect(conversation.locator('.message-file-name')).toHaveText(filename)
+    expect(attempts).toHaveLength(3)
+    const second = attempts[2]
+    expect(second.client_message_id).not.toBe(first.client_message_id)
+    expect(second.id).not.toBe(first.id)
+    expect(second.file!.id).not.toBe(first.file!.id)
+
+    await send.click()
+    await expect(emptyComposer).toHaveValue('')
+    await expect(conversation.locator('.message-file-selection')).toHaveCount(0)
+    await expect(sendError).toHaveCount(0)
+    expect(attempts).toHaveLength(4)
+    expect(attempts[3]).toMatchObject(second)
+    await expect(history.locator('.message-image')).toHaveCount(2)
+    await expectLoadedImage(history.locator(`[data-message-id="${second.id}"]`), `${messagesPath}/${second.id}/files/${second.file!.id}`)
+
+    const response = await boris.request.get(messagesPath)
+    expect(response.ok()).toBe(true)
+    const page = await response.json()
+    expect(page.next_cursor).toBeNull()
+    expect(page.messages).toEqual([expect.objectContaining(second), expect.objectContaining(first)])
+    for (const message of [first, second]) {
+      const fileResponse = await boris.request.get(`${messagesPath}/${message.id}/files/${message.file!.id}`)
+      expect(fileResponse.ok()).toBe(true)
+      expect(await fileResponse.body()).toEqual(photo)
+    }
+  } finally {
+    await borisContext.close()
+  }
+})
