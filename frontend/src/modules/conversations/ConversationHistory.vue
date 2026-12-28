@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { getCurrentUser } from '../auth/api'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from '../groups/GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
@@ -11,22 +10,15 @@ import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
 import { getMessagesForDisplay } from './messageDisplay'
+import { useConversationHistory } from './useConversationHistory'
 import { useMessageSend } from './useMessageSend'
 import { useReadMarker } from './useReadMarker'
 import {
   deleteConversationMessage,
   editConversationMessage,
-  reconcileConversationMessages,
-  listConversationMessages,
-  openConversationEvents,
   type ConversationMessage,
   type MessageDeletionScope,
-  type MessageHistoryCursor,
 } from './messagesApi'
-
-type HistoryState =
-  | { status: 'loading' | 'error' }
-  | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
 
 const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -50,8 +42,6 @@ const readMarker = computed(() => props.conversationType === 'group'
 const historyBody = useTemplateRef('historyBody')
 const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
-const deletionRevision = ref(0)
-const editingRevision = ref(0)
 let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
 const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
@@ -61,12 +51,24 @@ const editingMessage = ref<{ id: number; text: string; hasFile: boolean } | null
 const editingPending = ref(false)
 const editingError = ref('')
 let editingRequest: AbortController | undefined
-const editedMessageRevisions = new Map<number, number>()
-const deletedMessageIds = new Set<number>()
 const composer = useTemplateRef('composer')
-const state = ref<HistoryState>({ status: 'loading' })
-const openedUnreadMessageId = ref<number>()
-const newMessages = ref<{ firstId: number; count: number } | null>(null)
+const controller = new AbortController()
+const followLatest = ref(true)
+const {
+  state, openedUnreadMessageId, initialScrollMessageId, newMessages, deletionRevision, editingRevision,
+  isLoadingOlder, olderLoadFailed, newLoadFailed, isLoadingNew, isReconcilingHistory, reconciliationFailed, streamStopped,
+  getRevision, resetUnreadBoundary, clearInitialScrollMessage, applyLocalDeletion, applyLocalEdit, applyMessageEdits,
+  mergeMessages, refreshMessages, reconcileLoadedHistory, load: loadHistory, loadOlder: loadOlderMessages, connectToEvents,
+} = useConversationHistory({
+  conversationId: props.conversationId,
+  currentUserId: props.currentUserId,
+  firstUnreadId: () => props.firstUnreadMessageId,
+  followLatest,
+  onSessionExpired: () => emit('session-expired'),
+  captureMessageAnchor,
+  captureOlderAnchor,
+  onMessagesRemoved,
+})
 const newMessageCount = computed(() => newMessages.value?.count ?? 0)
 const messagesForDisplay = computed(() => {
   if (state.value.status !== 'ready') {
@@ -81,39 +83,16 @@ const messagesForDisplay = computed(() => {
     firstUnreadId: openedUnreadMessageId.value,
   })
 })
-const controller = new AbortController()
-const isLoadingOlder = ref(false)
-const olderLoadFailed = ref(false)
-const newLoadFailed = ref(false)
-const isLoadingNew = ref(false)
-const isReconcilingHistory = ref(false)
-const reconciliationFailed = ref(false)
-const streamStopped = ref(false)
-let events: EventSource | null = null
-// Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
-const lastHistoryId = ref(0)
-let latestIdAtOpen = 0
-let initialScrollMessageId: number | undefined
-let newMessagesRequested = false
-let reconciliationRequested = false
-let reconcileAfterOpen = false
-let reconciliationTask: Promise<boolean | undefined> | undefined
-let reconciliationRevision = 0
-let checkingSession = false
-const followLatest = ref(true)
 const { draft, selectedFile, hasDraft, isSending, sendError, sendRecovered, send, refreshHistory } = useMessageSend({
   conversationId: props.conversationId,
   currentUserId: props.currentUserId,
   signal: controller.signal,
   canSend: () => state.value.status === 'ready' && !isLoadingOlder.value,
   refreshMessages,
-  getRevision: () => reconciliationRevision,
+  getRevision,
   applySentMessage,
   reconcileHistory: () => { void reconcileLoadedHistory() },
-  removeDeletedMessage: async (messageId) => {
-    await removeDeletedMessages([messageId])
-    deletionRevision.value++
-  },
+  removeDeletedMessage: applyLocalDeletion,
   onSessionExpired: () => emit('session-expired'),
 })
 const isBusy = computed(() => isSending.value || isLoadingOlder.value)
@@ -123,12 +102,6 @@ const { readMarkerFailed, scheduleVisibleReadMarker, saveReadMarker, resumeReadM
   isVisible: () => props.isVisible && !searchOpen.value,
   onSessionExpired: () => emit('session-expired'),
 })
-
-watch(followLatest, (followsLatest) => {
-  if (followsLatest) {
-    newMessages.value = null
-  }
-}, { flush: 'sync' })
 
 watch(() => props.isVisible, (visible) => {
   if (!visible) {
@@ -240,7 +213,7 @@ async function confirmMessageEditing(text: string) {
     return
   }
   const request = new AbortController()
-  const revision = reconciliationRevision
+  const revision = getRevision()
   editingRequest = request
   editingPending.value = true
   editingError.value = ''
@@ -251,8 +224,7 @@ async function confirmMessageEditing(text: string) {
     }
     switch (result.status) {
       case 'edited': {
-        editingRevision.value++
-        const stale = await applyMessageEdits([result.message], revision)
+        const stale = await applyLocalEdit(result.message, revision)
         if (!request.signal.aborted && !controller.signal.aborted) {
           editingRequest = undefined
           await closeMessageEditing()
@@ -287,48 +259,22 @@ async function confirmMessageEditing(text: string) {
   }
 }
 
-function messageContentChanged(current: ConversationMessage, updated: ConversationMessage) {
-  return current.text !== updated.text || current.edited_at !== updated.edited_at || current.file?.id !== updated.file?.id
-}
-
-async function applyMessageEdits(messages: ConversationMessage[], revision: number) {
-  const history = state.value
-  if (history.status !== 'ready') {
-    return false
-  }
-  const updates = new Map(messages.map((message) => [message.id, message]))
-  let changed = false
-  let stale = false
-  const updatedMessages = history.messages.map((message) => {
-    const updated = updates.get(message.id)
-    if (!updated || !messageContentChanged(message, updated)) {
-      return message
-    }
-    if (revision < (editedMessageRevisions.get(message.id) ?? 0)) {
-      stale = true
-      return message
-    }
-    changed = true
-    editedMessageRevisions.set(message.id, ++reconciliationRevision)
-    return updated
-  })
-  if (!changed) {
-    return stale
-  }
-
+function captureMessageAnchor(removedIds?: ReadonlySet<number>) {
   const scroller = historyBody.value
   const anchor = scroller && props.isVisible && !searchOpen.value && !followLatest.value
     ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
+      !removedIds?.has(Number(element.dataset.messageId)) &&
       element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
     : undefined
   const anchorTop = anchor?.getBoundingClientRect().top
-  state.value = { ...history, messages: updatedMessages }
-  await nextTick()
-  if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
-    props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
-    scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
+  if (!scroller || !anchor || anchorTop === undefined) {
+    return
   }
-  return stale
+  return () => {
+    if (scroller.contains(anchor) && props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
+      scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
+    }
+  }
 }
 
 async function closeMessageDeletion() {
@@ -359,8 +305,7 @@ async function confirmMessageDeletion(scope: MessageDeletionScope) {
     }
     switch (result) {
       case 'deleted': {
-        await removeDeletedMessages([messageId])
-        deletionRevision.value++
+        await applyLocalDeletion(messageId)
         break
       }
       case 'session-expired':
@@ -383,51 +328,7 @@ async function confirmMessageDeletion(scope: MessageDeletionScope) {
   }
 }
 
-async function removeDeletedMessages(messageIds: number[]) {
-  if (messageIds.length === 0) {
-    return
-  }
-  const removedIds = new Set(messageIds)
-  // A history request started before deletion may still return a deleted message.
-  for (const id of removedIds) {
-    deletedMessageIds.add(id)
-    editedMessageRevisions.delete(id)
-  }
-  const history = state.value
-  if (history.status !== 'ready') {
-    return
-  }
-
-  const remaining = history.messages.filter((message) => !removedIds.has(message.id))
-  if (remaining.length === history.messages.length) {
-    return
-  }
-
-  const scroller = historyBody.value
-  const anchor = scroller && props.isVisible && !searchOpen.value && !followLatest.value
-    ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
-      !removedIds.has(Number(element.dataset.messageId)) &&
-      element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
-    : undefined
-  const anchorTop = anchor?.getBoundingClientRect().top
-
-  const firstUnreadId = openedUnreadMessageId.value
-  if (firstUnreadId !== undefined && removedIds.has(firstUnreadId)) {
-    const nextUnreadId = remaining.find((message) => message.id > firstUnreadId &&
-      message.kind === 'sent' && message.sender_user_id !== props.currentUserId)?.id
-    openedUnreadMessageId.value = nextUnreadId
-    if (initialScrollMessageId === firstUnreadId) {
-      initialScrollMessageId = nextUnreadId
-    }
-  }
-  const firstNewId = newMessages.value?.firstId
-  if (firstNewId !== undefined) {
-    const remainingNew = remaining.filter((message) => message.id >= firstNewId &&
-      message.kind === 'sent' && message.sender_user_id !== props.currentUserId)
-    newMessages.value = remainingNew.length > 0
-      ? { firstId: remainingNew[0].id, count: remainingNew.length }
-      : null
-  }
+async function onMessagesRemoved(removedIds: ReadonlySet<number>, remaining: readonly ConversationMessage[]) {
   if (searchScrollPosition?.anchorId && removedIds.has(Number(searchScrollPosition.anchorId))) {
     const anchorId = Number(searchScrollPosition.anchorId)
     const nextAnchor = remaining.find((message) => message.id > anchorId) ?? remaining.at(-1)
@@ -436,19 +337,12 @@ async function removeDeletedMessages(messageIds: number[]) {
   if (readersMessageId.value !== null && removedIds.has(readersMessageId.value)) {
     readersMessageId.value = null
   }
-
-  state.value = { ...history, messages: remaining }
   if (deletionMessageId.value !== null && removedIds.has(deletionMessageId.value)) {
     await closeMessageDeletion()
   } else if (editingMessage.value !== null && removedIds.has(editingMessage.value.id)) {
     await closeMessageEditing()
   } else {
     await nextTick()
-  }
-
-  if (scroller && anchor && anchorTop !== undefined && scroller.contains(anchor) &&
-    props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
-    scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
   }
 }
 
@@ -483,7 +377,7 @@ function resizeComposer() {
   }
 
   const history = historyBody.value
-  if (history && followLatest.value && initialScrollMessageId === undefined && field.offsetHeight !== previousHeight) {
+  if (history && followLatest.value && initialScrollMessageId.value === undefined && field.offsetHeight !== previousHeight) {
     history.scrollTop = history.scrollHeight
   }
   scheduleVisibleReadMarker()
@@ -496,10 +390,10 @@ function positionHistory() {
   if (!history || !props.isVisible || searchOpen.value) {
     return
   }
-  if (initialScrollMessageId !== undefined) {
-    const firstUnread = history.querySelector(`[data-unread-message-id="${initialScrollMessageId}"]`)
+  if (initialScrollMessageId.value !== undefined) {
+    const firstUnread = history.querySelector(`[data-unread-message-id="${initialScrollMessageId.value}"]`)
     if (firstUnread) {
-      initialScrollMessageId = undefined
+      clearInitialScrollMessage()
       history.scrollTop += firstUnread.getBoundingClientRect().top - history.getBoundingClientRect().top - 8
       updateFollowLatest()
       return
@@ -514,9 +408,8 @@ watch([messagesForDisplay, () => props.isVisible, selectedFile], ([, visible], [
   if (!visible || searchOpen.value) {
     return
   }
-  if (!wasVisible && initialScrollMessageId === undefined && state.value.status === 'ready') {
-    initialScrollMessageId = props.firstUnreadMessageId
-    openedUnreadMessageId.value = initialScrollMessageId
+  if (!wasVisible && initialScrollMessageId.value === undefined && state.value.status === 'ready') {
+    resetUnreadBoundary()
   }
   positionHistory()
 }, { flush: 'post' })
@@ -531,255 +424,33 @@ const sendErrors = {
   unconfirmed: 'Не удалось подтвердить отправку. Перед повтором обновите историю.',
 }
 
-async function requestPage(cursor?: MessageHistoryCursor) {
-  const page = await listConversationMessages(props.conversationId, controller.signal, cursor)
-  if (controller.signal.aborted) {
-    return null
+function load() {
+  if (!isSending.value) {
+    return loadHistory()
   }
-  if (page === null) {
-    emit('session-expired')
-  }
-
-  return page
-}
-
-async function load() {
-  if (isBusy.value) {
-    return
-  }
-
-  state.value = { status: 'loading' }
-  olderLoadFailed.value = false
-  const firstUnreadId = props.firstUnreadMessageId
-  initialScrollMessageId = undefined
-  openedUnreadMessageId.value = undefined
-  try {
-    const page = await requestPage()
-    if (page !== null) {
-      latestIdAtOpen = page.messages[0]?.id ?? 0
-      let messages = [...page.messages].reverse()
-      let olderCursor = page.next_cursor
-      let needsCatchUp = false
-      if (firstUnreadId !== undefined && firstUnreadId <= latestIdAtOpen &&
-        !messages.some((message) => message.id === firstUnreadId)) {
-        const unreadPage = await requestPage({ after_id: firstUnreadId - 1 })
-        if (unreadPage === null) {
-          return
-        }
-        if (unreadPage.messages[0]?.id === firstUnreadId) {
-          messages = unreadPage.messages
-          olderCursor = firstUnreadId
-          needsCatchUp = unreadPage.next_cursor !== null
-        }
-      }
-      if (messages.some((message) => message.id === firstUnreadId)) {
-        initialScrollMessageId = firstUnreadId
-        openedUnreadMessageId.value = firstUnreadId
-      }
-      lastHistoryId.value = messages.at(-1)?.id ?? 0
-      state.value = { status: 'ready', messages, nextCursor: olderCursor }
-      if (newMessagesRequested || needsCatchUp) {
-        if (await loadNewMessages() === false) {
-          return
-        }
-      }
-      if (reconciliationRequested && !isReconcilingHistory.value) {
-        void reconcileLoadedHistory()
-      }
-    }
-  } catch {
-    if (!controller.signal.aborted) {
-      state.value = { status: 'error' }
-    }
-  }
-}
-
-function mergeMessages(messages: ConversationMessage[], revision: number) {
-  const history = state.value
-  if (history.status !== 'ready' || messages.length === 0) {
-    return
-  }
-
-  const byId = new Map(history.messages.map((message) => [message.id, message]))
-  let pendingNewMessages = newMessages.value
-  for (const message of messages) {
-    if (deletedMessageIds.has(message.id)) {
-      continue
-    }
-    // A request started before a confirmed edit may still contain the original text.
-    if (revision < (editedMessageRevisions.get(message.id) ?? 0)) {
-      continue
-    }
-    const current = byId.get(message.id)
-    if (current && messageContentChanged(current, message)) {
-      editedMessageRevisions.set(message.id, ++reconciliationRevision)
-    }
-    if (!followLatest.value && message.id > latestIdAtOpen && message.kind === 'sent' &&
-      message.sender_user_id !== props.currentUserId && !byId.has(message.id)) {
-      pendingNewMessages = {
-        firstId: Math.min(pendingNewMessages?.firstId ?? message.id, message.id),
-        count: (pendingNewMessages?.count ?? 0) + 1,
-      }
-    }
-    byId.set(message.id, message)
-  }
-  newMessages.value = pendingNewMessages
-  state.value = { ...history, messages: [...byId.values()].sort((a, b) => a.id - b.id) }
-}
-
-async function loadNewMessages() {
-  newMessagesRequested = true
-  if (isLoadingNew.value || state.value.status !== 'ready' || controller.signal.aborted) {
-    return
-  }
-
-  isLoadingNew.value = true
-  newLoadFailed.value = false
-  try {
-    while (newMessagesRequested) {
-      newMessagesRequested = false
-      const revision = reconciliationRevision
-      const page = await requestPage({ after_id: lastHistoryId.value })
-      if (page === null) {
-        reconcileAfterOpen = false
-        return false
-      }
-
-      if (page.next_cursor !== null && page.next_cursor <= lastHistoryId.value) {
-        throw new Error('Message history cursor did not advance')
-      }
-      lastHistoryId.value = page.next_cursor ?? page.messages.at(-1)?.id ?? lastHistoryId.value
-      const needsReconciliation = page.messages.length > 0 && revision !== reconciliationRevision
-      mergeMessages(page.messages, revision)
-      if (needsReconciliation) {
-        void reconcileLoadedHistory()
-      }
-
-      if (page.next_cursor !== null) {
-        newMessagesRequested = true
-      }
-    }
-    return true
-  } catch {
-    if (!controller.signal.aborted) {
-      newLoadFailed.value = true
-    }
-  } finally {
-    isLoadingNew.value = false
-    if (reconcileAfterOpen) {
-      reconcileAfterOpen = false
-      void reconcileLoadedHistory()
-    }
-  }
-}
-
-function reconcileLoadedHistory() {
-  reconciliationRequested = true
-  if (state.value.status !== 'ready' || controller.signal.aborted) {
-    return
-  }
-  if (reconciliationTask) {
-    return reconciliationTask
-  }
-
-  isReconcilingHistory.value = true
-  reconciliationFailed.value = false
-  reconciliationTask = runHistoryReconciliation()
-  return reconciliationTask
-}
-
-async function runHistoryReconciliation() {
-  try {
-    while (reconciliationRequested) {
-      reconciliationRequested = false
-      const history = state.value
-      if (history.status !== 'ready') {
-        return
-      }
-      const revision = ++reconciliationRevision
-      const checkedIds = new Set(history.messages.map((message) => message.id))
-      const result = await reconcileConversationMessages(props.conversationId, [...checkedIds], controller.signal)
-      if (controller.signal.aborted) {
-        return
-      }
-      if (result === null) {
-        emit('session-expired')
-        return
-      }
-      await removeDeletedMessages(result.deletedIds)
-      if (controller.signal.aborted) {
-        return
-      }
-      if (await applyMessageEdits(result.messages, revision)) {
-        reconciliationRequested = true
-      }
-      const current = state.value
-      if (current.status === 'ready' && current.messages.some((message) => !checkedIds.has(message.id))) {
-        reconciliationRequested = true
-      }
-    }
-    return true
-  } catch {
-    if (!controller.signal.aborted) {
-      reconciliationFailed.value = true
-    }
-  } finally {
-    reconciliationTask = undefined
-    isReconcilingHistory.value = false
-  }
-}
-
-async function refreshMessages() {
-  const refreshed = await loadNewMessages()
-  if (!refreshed || !(await (reconciliationTask ?? reconcileLoadedHistory()))) {
-    return
-  }
-  const history = state.value
-  return history.status === 'ready' ? history.messages : undefined
 }
 
 watch([messagesForDisplay, () => props.isVisible], scheduleVisibleReadMarker, { flush: 'post' })
 
-async function loadOlder() {
-  const history = state.value
-  if (history.status !== 'ready' || history.nextCursor === null || isBusy.value) {
+function captureOlderAnchor(firstMessageId: number | undefined) {
+  const scroller = historyBody.value
+  // The author label can move to an older message when the two pages join.
+  const firstMessage = scroller?.querySelector(`[data-message-id="${firstMessageId}"]`)
+  const firstContent = firstMessage?.querySelector('.message-image, .message-text')
+  const previousTop = props.isVisible && !searchOpen.value ? firstContent?.getBoundingClientRect().top : undefined
+  if (!scroller || !firstContent || previousTop === undefined) {
     return
   }
+  return () => {
+    if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
+      scroller.scrollTop += firstContent.getBoundingClientRect().top - previousTop
+    }
+  }
+}
 
-  isLoadingOlder.value = true
-  olderLoadFailed.value = false
-  try {
-    const revision = reconciliationRevision
-    const page = await requestPage({ before_id: history.nextCursor })
-    const current = state.value
-    if (page !== null && current.status === 'ready') {
-      const scroller = historyBody.value
-      // The author label can move to an older message when the two pages join.
-      const firstMessage = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"]`)
-      const firstContent = firstMessage?.querySelector('.message-image, .message-text')
-      const previousTop = props.isVisible && !searchOpen.value ? firstContent?.getBoundingClientRect().top : undefined
-      const olderMessages = page.messages.filter((message) => !deletedMessageIds.has(message.id)).reverse()
-      state.value = {
-        status: 'ready',
-        messages: [...olderMessages, ...current.messages],
-        nextCursor: page.next_cursor,
-      }
-      if (scroller && firstContent && previousTop !== undefined) {
-        await nextTick()
-        if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
-          scroller.scrollTop += firstContent.getBoundingClientRect().top - previousTop
-        }
-      }
-      if (olderMessages.length > 0 && revision !== reconciliationRevision) {
-        void reconcileLoadedHistory()
-      }
-    }
-  } catch {
-    if (!controller.signal.aborted) {
-      olderLoadFailed.value = true
-    }
-  } finally {
-    isLoadingOlder.value = false
+function loadOlder() {
+  if (!isSending.value) {
+    return loadOlderMessages()
   }
 }
 
@@ -794,7 +465,7 @@ function handleEnter(event: KeyboardEvent) {
 }
 
 function applySentMessage(message: ConversationMessage, revision: number, recovered: boolean) {
-  const needsReconciliation = revision !== reconciliationRevision
+  const needsReconciliation = revision !== getRevision()
   if (!recovered) {
     followLatest.value = true
     mergeMessages([message], revision)
@@ -803,62 +474,7 @@ function applySentMessage(message: ConversationMessage, revision: number, recove
   return applyMessageEdits([message], revision).then((stale) => needsReconciliation || stale)
 }
 
-async function handleStreamError() {
-  if (controller.signal.aborted) {
-    return
-  }
 
-  streamStopped.value = events?.readyState === EventSource.CLOSED
-  if (checkingSession) {
-    return
-  }
-
-  checkingSession = true
-  try {
-    const user = await getCurrentUser(controller.signal)
-    if (user === null && !controller.signal.aborted) {
-      events?.close()
-      emit('session-expired')
-    }
-  } catch {
-    // Keep the session until the server confirms that it expired.
-  } finally {
-    checkingSession = false
-  }
-}
-
-function handleStreamOpen() {
-  streamStopped.value = false
-  // The stream does not replay changes from before it opened.
-  deletionRevision.value++
-  editingRevision.value++
-  reconcileAfterOpen = true
-  void loadNewMessages()
-}
-
-function handleMessagesDeleted() {
-  deletionRevision.value++
-  void reconcileLoadedHistory()
-}
-
-function handleMessagesEdited() {
-  editingRevision.value++
-  void reconcileLoadedHistory()
-}
-
-function connectToEvents() {
-  if (events && events.readyState !== EventSource.CLOSED) {
-    return
-  }
-
-  streamStopped.value = false
-  events = openConversationEvents(props.conversationId)
-  events?.addEventListener('open', handleStreamOpen)
-  events?.addEventListener('messages_changed', loadNewMessages)
-  events?.addEventListener('messages_deleted', handleMessagesDeleted)
-  events?.addEventListener('messages_edited', handleMessagesEdited)
-  events?.addEventListener('error', handleStreamError)
-}
 
 onMounted(() => {
   window.addEventListener('resize', resizeComposer)
@@ -867,7 +483,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   window.removeEventListener('resize', resizeComposer)
-  events?.close()
   editingRequest?.abort()
   controller.abort()
 })
