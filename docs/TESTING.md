@@ -300,7 +300,7 @@ Race detector выявляет конфликты обращения к памя
 Для подготовленной тестовой PostgreSQL выбери нужный сценарий.
 
 ```powershell
-$scenario = 'message_search' # message_deletion или user_search
+$scenario = 'message_search' # message_deletion, user_search или notification_indexes
 Get-Content -Raw "tests/performance/$scenario.sql" |
     docker compose --env-file .env -f docker/docker-compose.dev.yml exec -T postgres psql -X -U chat -d chat_test
 ```
@@ -362,3 +362,11 @@ Get-Content -Raw "tests/performance/$scenario.sql" |
 и отсутствующий префикс с индивидуальным и общим планами.
 
 Результаты измерений пока не зафиксированы.
+
+### Частичные индексы уведомлений
+
+[notification_indexes.sql](../tests/performance/notification_indexes.sql) создаёт
+150 000 уведомлений с действующими индексами и сравнивает поиск и удаление
+упоминаний с литералом и параметром при `force_custom_plan` и `force_generic_plan`.
+Удаления откатываются между проверками. Для `ON CONFLICT` проверяется выбор
+частичного уникального индекса и ожидаемая ошибка `42P10` с параметром в общем плане.
