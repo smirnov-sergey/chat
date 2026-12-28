@@ -4,6 +4,8 @@ import { expect, test, vi } from 'vitest'
 import type { ConversationMessage, sendConversationMessage } from './messagesApi'
 import { useMessageSend } from './useMessageSend'
 
+vi.mock('./messagesApi', () => ({ sendConversationMessage: vi.fn() }))
+
 type SendResult = Awaited<ReturnType<typeof sendConversationMessage>>
 
 function savedMessage(clientMessageId: string, text: string): ConversationMessage {
