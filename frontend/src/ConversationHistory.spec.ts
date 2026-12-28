@@ -1,3 +1,4 @@
+import { File } from 'node:buffer'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
@@ -82,6 +83,9 @@ async function openHistory(isVisible = true, conversationType: ConversationSumma
 }
 
 async function selectMessageFile(wrapper: Awaited<ReturnType<typeof openHistory>>, file: File) {
+  // Use native FormData with the native File and Request used by fetch in these tests.
+  const nativeForm = await new Response('', { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }).formData()
+  vi.stubGlobal('FormData', nativeForm.constructor)
   const input = wrapper.get<HTMLInputElement>('.message-file-picker input[type="file"]')
   Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
   await input.trigger('change')
@@ -1529,7 +1533,10 @@ test('submits the draft only on an unmodified Enter outside IME composition', as
   expect(field.element.value).toBe('')
 })
 
-test.each(['', '  Фото с прогулки  '])('sends an image with caption %j and clears the composer after confirmation', async (text) => {
+test.each([
+  { text: '', expectedText: '' },
+  { text: '  Фото\nс прогулки  ', expectedText: '  Фото\r\nс прогулки  ' },
+])('sends an image with caption $text and clears the composer after confirmation', async ({ text, expectedText }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
   const fileMetadata = { ...messageImageFile, filename: file.name, size: file.size }
   let confirmSend!: (response: Response) => void
@@ -1553,7 +1560,7 @@ test.each(['', '  Фото с прогулки  '])('sends an image with caption
   const clientMessageId = body.get('client_message_id')
   expect(request.method).toBe('POST')
   expect(request.headers.get('Content-Type')).toMatch(/^multipart\/form-data; boundary=/)
-  expect(body.get('text')).toBe(text)
+  expect(body.get('text')).toBe(expectedText)
   expect(clientMessageId).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/))
   if (uploaded === null || typeof uploaded === 'string') {
     throw new Error('Expected uploaded image')
@@ -1565,7 +1572,7 @@ test.each(['', '  Фото с прогулки  '])('sends an image with caption
   expect(wrapper.get('[aria-label="Убрать изображение"]').attributes('disabled')).toBeDefined()
   expect(field.attributes('disabled')).toBeDefined()
 
-  confirmSend(Response.json({ ...savedMessage, text, client_message_id: clientMessageId, file: fileMetadata }, { status: 201 }))
+  confirmSend(Response.json({ ...savedMessage, text: expectedText, client_message_id: clientMessageId, file: fileMetadata }, { status: 201 }))
   await flushPromises()
 
   expect(field.element.value).toBe('')
@@ -1875,7 +1882,7 @@ function stubUnconfirmedImageSend(file: File, text: string, editedAt?: string) {
   let clientMessageId: string
   const stored = (): ConversationMessage => ({
     ...savedMessage,
-    text,
+    text: editedAt === undefined ? text.replace(/\r\n|\r|\n/g, '\r\n') : text,
     client_message_id: clientMessageId,
     edited_at: editedAt,
     file: { ...messageImageFile, filename: file.name, size: file.size },
@@ -1918,7 +1925,7 @@ test.each([
   expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET', 'GET', 'POST'])
   const original = await imageSendBody(fetchMock.mock.calls[1][0])
   expect(await imageSendBody(fetchMock.mock.calls[4][0])).toEqual(original)
-  expect(original.text).toBe(caption)
+  expect(original.text).toBe(caption.replace(/\n/g, '\r\n'))
   expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined()
 
   finishVerification(Response.json(stored(), { status: 201 }))

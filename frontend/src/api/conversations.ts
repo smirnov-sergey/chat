@@ -563,7 +563,9 @@ export async function sendConversationMessage(
   signal: AbortSignal,
   file?: File,
 ): Promise<SendMessageResult> {
-  const body = { text, client_message_id: clientMessageId }
+  // FormData serializes line breaks in text fields as CRLF.
+  const requestText = file === undefined ? text : text.replace(/\r\n|\r|\n/g, '\r\n')
+  const body = { text: requestText, client_message_id: clientMessageId }
   const { data, response } = await apiClient.POST('/conversations/{id}/messages', {
     params: { path: { id: conversationId } },
     ...(file === undefined ? { body } : createMessageFileUploadBody(body, file)),
@@ -593,7 +595,7 @@ export async function sendConversationMessage(
   }
   if (response.status !== 201 || data?.kind !== 'sent' || data.conversation_id !== conversationId ||
     data.client_message_id !== clientMessageId || typeof data.text !== 'string' ||
-    (data.edited_at === undefined && data.text !== text) ||
+    (data.edited_at === undefined && data.text !== body.text) ||
     (data.edited_at !== undefined && (typeof data.edited_at !== 'string' || Number.isNaN(Date.parse(data.edited_at))))) {
     throw new Error(`Unexpected message response (HTTP ${response.status})`)
   }

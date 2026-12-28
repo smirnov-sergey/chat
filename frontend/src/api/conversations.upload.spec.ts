@@ -31,10 +31,10 @@ const message: ConversationMessage = {
 }
 
 test.each([
-  { file: image, text: '  Фото 👋\n' },
-  { file: jpeg, text: '' },
-])('sends $file.name with caption $text', async ({ file, text }) => {
-  const saved = { ...message, text, file: { ...message.file!, filename: file.name, size: file.size, mime_type: file.type } }
+  { file: image, text: '  Фото 👋\n', expectedText: '  Фото 👋\r\n' },
+  { file: jpeg, text: '', expectedText: '' },
+])('sends $file.name with caption $text', async ({ file, text, expectedText }) => {
+  const saved = { ...message, text: expectedText, file: { ...message.file!, filename: file.name, size: file.size, mime_type: file.type } }
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
     .mockResolvedValueOnce(Response.json(saved, { status: 201 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -50,7 +50,7 @@ test.each([
   const form = await request.formData()
   expect([...form.keys()].sort()).toEqual(['client_message_id', 'file', 'text'])
   expect(form.get('client_message_id')).toBe(clientMessageId)
-  expect(form.get('text')).toBe(text)
+  expect(form.get('text')).toBe(expectedText)
   const uploaded = form.get('file')
   expect(uploaded).toBeInstanceOf(File)
   if (!(uploaded instanceof File)) {
