@@ -134,14 +134,14 @@ func (repo *ConversationMessageRepository) ListGroupMessageReaders(ctx context.C
 		WHERE m.conversation_id = $1
 		  AND m.sender_user_id = $2
 		  AND m.id = $3
-		  AND m.kind = 'sent'
+		  AND m.kind = $4
 		  AND m.deleted_at IS NULL
 		  AND NOT EXISTS (
 		      SELECT 1 FROM conversations_messages_deletions d
 		      WHERE d.conversation_message_id = m.id
 		        AND d.user_id = $2
 		  )
-		ORDER BY u.username`, conversationID, currentUserID, messageID)
+		ORDER BY u.username`, conversationID, currentUserID, messageID, conversation.MessageKindSent)
 	if err != nil {
 		return nil, fmt.Errorf("list group message readers: %w", err)
 	}

@@ -206,9 +206,9 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   c.type,
 			   c.created_at,
 			   CASE c.type
-				   WHEN 'personal' THEN 'Избранное'
-				   WHEN 'direct' THEN u.name
-				   WHEN 'group' THEN g.name
+				   WHEN $3 THEN 'Избранное'
+				   WHEN $4 THEN u.name
+				   WHEN $5 THEN g.name
 				   END AS title,
 			   last_message.id,
 			   last_message.sender_user_id,
@@ -224,17 +224,17 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			   f.id, f.conversation_message_id, f.storage_key::text, f.filename, f.size, f.mime_type, f.file_sha256, f.metadata
 		FROM conversations c
 			JOIN conversations_members m ON m.conversation_id = c.id
-			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = 'direct'
+			LEFT JOIN conversations_direct d ON d.conversation_id = c.id AND c.type = $4
 			LEFT JOIN users u ON u.id = CASE
 				WHEN d.low_user_id = $1 THEN d.high_user_id
 				ELSE d.low_user_id
 			END
 			LEFT JOIN conversations_members peer ON peer.conversation_id = d.conversation_id AND peer.user_id = u.id
-			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = 'group'
+			LEFT JOIN conversations_group g ON g.conversation_id = c.id AND c.type = $5
 			LEFT JOIN LATERAL (
 				SELECT MAX(other_member.last_read_message_id) AS max_read_message_id
 				FROM conversations_members other_member
-				WHERE c.type = 'group'
+				WHERE c.type = $5
 				  AND other_member.conversation_id = c.id
 				  AND other_member.user_id <> m.user_id
 			) group_read ON true
@@ -255,11 +255,11 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 			LEFT JOIN LATERAL (
 				SELECT cm.id
 				FROM conversations_messages cm
-				WHERE c.type <> 'personal'
+				WHERE c.type <> $3
 				  AND cm.conversation_id = c.id
 				  AND cm.id > COALESCE(m.last_read_message_id, 0)
 				  AND cm.sender_user_id <> m.user_id
-				  AND cm.kind = 'sent'
+				  AND cm.kind = $2
 				  AND cm.deleted_at IS NULL
 				  AND NOT EXISTS (
 				      SELECT 1 FROM conversations_messages_deletions deletion
@@ -273,6 +273,9 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
 		currentUserID,
 		conversation.MessageKindSent,
+		conversation.TypePersonal,
+		conversation.TypeDirect,
+		conversation.TypeGroup,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("list user conversations: %w", err)
