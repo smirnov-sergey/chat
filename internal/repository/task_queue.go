@@ -54,6 +54,7 @@ func (repo *TaskQueueRepository) LockNextUserMention(ctx context.Context, now ti
 
 // CompleteUserMention удаляет заблокированную задачу и сообщает, создано ли уведомление.
 func (repo *TaskQueueRepository) CompleteUserMention(ctx context.Context, taskID int64) (bool, error) {
+	// Предикат ON CONFLICT совпадает с условием частичного индекса notifications_user_mention_unique.
 	result, err := repo.tx.ExecContext(ctx, `
 		INSERT INTO notifications (conversation_id, recipient_user_id, kind, conversation_message_id, created_at)
 		SELECT conversations_messages.conversation_id, task_queue_user_mentions.recipient_user_id,
@@ -156,6 +157,7 @@ func (repo *TaskQueueRepository) EnqueueUserMentions(ctx context.Context, conver
 }
 
 func (repo *TaskQueueRepository) listMentionRecipientUserIDs(ctx context.Context, conversationID, messageID int64, usernames []string) ([]int64, error) {
+	// Литерал n.kind позволяет использовать notifications_user_mention_unique в общем плане.
 	rows, err := repo.tx.QueryContext(ctx, `
 		SELECT group_member.user_id
 		FROM conversations_messages original_message

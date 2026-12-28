@@ -32,15 +32,17 @@ func NewNotificationRepository(db notificationQueryer) *NotificationRepository {
 }
 
 func (repo *NotificationRepository) deleteUserMentionNotifications(ctx context.Context, messageID int64, retainedUsernames []string) error {
+	// Литерал kind позволяет использовать notifications_user_mention_unique в общем плане.
 	if _, err := repo.db.ExecContext(ctx, `
 		DELETE FROM notifications
 		WHERE conversation_message_id = $1
-		  AND kind = $2
+		  AND kind = 'user_mention'
 		  AND NOT EXISTS (
-		      SELECT 1 FROM users recipient
+		      SELECT 1
+		      FROM users recipient
 		      WHERE recipient.id = notifications.recipient_user_id
-		        AND recipient.username = ANY($3::text[])
-		  )`, messageID, notification.KindUserMention, retainedUsernames); err != nil {
+		        AND recipient.username = ANY($2::text[])
+		  )`, messageID, retainedUsernames); err != nil {
 		return fmt.Errorf("delete message mention notifications: %w", err)
 	}
 
