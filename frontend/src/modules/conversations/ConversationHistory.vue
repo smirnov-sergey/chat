@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from '../auth/api'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from '../groups/GroupMessageReaders.vue'
@@ -11,6 +11,7 @@ import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
 import { getMessagesForDisplay } from './messageDisplay'
+import { useMessageSend } from './useMessageSend'
 import {
   advanceConversationReadMarker,
   deleteConversationMessage,
@@ -18,7 +19,6 @@ import {
   reconcileConversationMessages,
   listConversationMessages,
   openConversationEvents,
-  sendConversationMessage,
   type ConversationMessage,
   type MessageDeletionScope,
   type MessageHistoryCursor,
@@ -27,7 +27,6 @@ import {
 type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
-type SendAttempt = { text: string; file: File | null; clientMessageId: string }
 
 const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -83,19 +82,13 @@ const messagesForDisplay = computed(() => {
   })
 })
 const controller = new AbortController()
-const draft = ref('')
-const selectedFile = shallowRef<File | null>(null)
-const hasDraft = computed(() => draft.value !== '' || selectedFile.value !== null)
-const pendingAction = ref<'sending' | 'loading-older' | null>(null)
+const isLoadingOlder = ref(false)
 const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
 const isLoadingNew = ref(false)
 const isReconcilingHistory = ref(false)
 const reconciliationFailed = ref(false)
 const streamStopped = ref(false)
-const sendError = ref<'invalid-message' | 'invalid-file' | 'too-large' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
-const sendRecovered = ref(false)
-let unconfirmedSend: SendAttempt | null = null
 let events: EventSource | null = null
 // Only history reads advance this cursor. A send can return a higher ID before earlier messages arrive.
 const lastHistoryId = ref(0)
@@ -114,6 +107,22 @@ let reconciliationTask: Promise<boolean | undefined> | undefined
 let reconciliationRevision = 0
 let checkingSession = false
 const followLatest = ref(true)
+const { draft, selectedFile, hasDraft, isSending, sendError, sendRecovered, send, refreshHistory } = useMessageSend({
+  conversationId: props.conversationId,
+  currentUserId: props.currentUserId,
+  signal: controller.signal,
+  canSend: () => state.value.status === 'ready' && !isLoadingOlder.value,
+  refreshMessages,
+  getRevision: () => reconciliationRevision,
+  applySentMessage,
+  reconcileHistory: () => { void reconcileLoadedHistory() },
+  removeDeletedMessage: async (messageId) => {
+    await removeDeletedMessages([messageId])
+    deletionRevision.value++
+  },
+  onSessionExpired: () => emit('session-expired'),
+})
+const isBusy = computed(() => isSending.value || isLoadingOlder.value)
 
 watch(followLatest, (followsLatest) => {
   if (followsLatest) {
@@ -499,7 +508,7 @@ function positionHistory() {
       return
     }
   }
-  if (followLatest.value && pendingAction.value !== 'loading-older') {
+  if (followLatest.value && !isLoadingOlder.value) {
     history.scrollTop = history.scrollHeight
   }
 }
@@ -538,7 +547,7 @@ async function requestPage(cursor?: MessageHistoryCursor) {
 }
 
 async function load() {
-  if (pendingAction.value !== null) {
+  if (isBusy.value) {
     return
   }
 
@@ -723,42 +732,13 @@ async function runHistoryReconciliation() {
   }
 }
 
-async function refreshHistory() {
-  if (pendingAction.value === 'sending') {
-    return
-  }
-  const attempt = unconfirmedSend
+async function refreshMessages() {
   const refreshed = await loadNewMessages()
   if (!refreshed || !(await (reconciliationTask ?? reconcileLoadedHistory()))) {
     return
   }
   const history = state.value
-  if (!attempt || attempt !== unconfirmedSend || history.status !== 'ready') {
-    return
-  }
-  const message = history.messages.find((message) => message.kind === 'sent' &&
-    message.conversation_id === props.conversationId && message.sender_user_id === props.currentUserId &&
-    message.client_message_id === attempt.clientMessageId)
-  if (!message) {
-    return
-  }
-  if (attempt.file !== null || message.file || message.edited_at) {
-    // History metadata is insufficient to confirm the original file checksum.
-    // Repeating the original attempt also verifies a caption edited since sending.
-    await submitMessage(attempt, message.id)
-  } else if (message.text === attempt.text) {
-    confirmSendAttempt(attempt, true)
-  }
-}
-
-function confirmSendAttempt(attempt: SendAttempt, recovered: boolean) {
-  unconfirmedSend = null
-  sendError.value = null
-  sendRecovered.value = recovered
-  if (draft.value === attempt.text && selectedFile.value === attempt.file) {
-    draft.value = ''
-    selectedFile.value = null
-  }
+  return history.status === 'ready' ? history.messages : undefined
 }
 
 function updatePageVisibility() {
@@ -838,11 +818,11 @@ watch([messagesForDisplay, () => props.isVisible, isPageVisible], scheduleVisibl
 
 async function loadOlder() {
   const history = state.value
-  if (history.status !== 'ready' || history.nextCursor === null || pendingAction.value !== null) {
+  if (history.status !== 'ready' || history.nextCursor === null || isBusy.value) {
     return
   }
 
-  pendingAction.value = 'loading-older'
+  isLoadingOlder.value = true
   olderLoadFailed.value = false
   try {
     const revision = reconciliationRevision
@@ -875,7 +855,7 @@ async function loadOlder() {
       olderLoadFailed.value = true
     }
   } finally {
-    pendingAction.value = null
+    isLoadingOlder.value = false
   }
 }
 
@@ -889,73 +869,14 @@ function handleEnter(event: KeyboardEvent) {
   }
 }
 
-async function send() {
-  const history = state.value
-  if (history.status !== 'ready' || !hasDraft.value || pendingAction.value !== null) {
-    return
+function applySentMessage(message: ConversationMessage, revision: number, recovered: boolean) {
+  const needsReconciliation = revision !== reconciliationRevision
+  if (!recovered) {
+    followLatest.value = true
+    mergeMessages([message], revision)
+    return needsReconciliation
   }
-
-  const attempt = unconfirmedSend?.text === draft.value && unconfirmedSend.file === selectedFile.value
-    ? unconfirmedSend
-    : { text: draft.value, file: selectedFile.value, clientMessageId: crypto.randomUUID() }
-  await submitMessage(attempt)
-}
-
-async function submitMessage(attempt: SendAttempt, recoveredMessageId?: number) {
-  if (pendingAction.value !== null) {
-    return
-  }
-  pendingAction.value = 'sending'
-  sendError.value = null
-  sendRecovered.value = false
-  unconfirmedSend = null
-  try {
-    const revision = reconciliationRevision
-    const result = await sendConversationMessage(
-      props.conversationId, attempt.text, attempt.clientMessageId, controller.signal, attempt.file ?? undefined,
-    )
-    if (controller.signal.aborted) {
-      return
-    }
-    if (result.status === 'session-expired') {
-      emit('session-expired')
-      return
-    }
-    if (result.status === 'sent') {
-      if (result.message.sender_user_id !== props.currentUserId ||
-        (recoveredMessageId !== undefined && result.message.id !== recoveredMessageId)) {
-        throw new Error('Unexpected message sender or ID')
-      }
-      let needsReconciliation = revision !== reconciliationRevision
-      if (recoveredMessageId === undefined) {
-        followLatest.value = true
-        mergeMessages([result.message], revision)
-      } else {
-        const stale = await applyMessageEdits([result.message], revision)
-        needsReconciliation = needsReconciliation || stale
-        if (controller.signal.aborted) {
-          return
-        }
-      }
-      confirmSendAttempt(attempt, recoveredMessageId !== undefined)
-      if (needsReconciliation) {
-        void reconcileLoadedHistory()
-      }
-    } else {
-      sendError.value = result.status
-      if (result.status === 'deleted' && recoveredMessageId !== undefined) {
-        await removeDeletedMessages([recoveredMessageId])
-        deletionRevision.value++
-      }
-    }
-  } catch {
-    if (!controller.signal.aborted) {
-      unconfirmedSend = attempt
-      sendError.value = 'unconfirmed'
-    }
-  } finally {
-    pendingAction.value = null
-  }
+  return applyMessageEdits([message], revision).then((stale) => needsReconciliation || stale)
 }
 
 async function handleStreamError() {
@@ -1082,10 +1003,10 @@ onUnmounted(() => {
           v-if="state.nextCursor !== null"
           class="button load-older-messages"
           type="button"
-          :disabled="pendingAction !== null"
+          :disabled="isBusy"
           @click="loadOlder"
         >
-          {{ pendingAction === 'loading-older' ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
+          {{ isLoadingOlder ? 'Загружаем…' : 'Загрузить более ранние сообщения' }}
         </button>
         <p v-if="olderLoadFailed" role="alert">Не удалось загрузить более ранние сообщения.</p>
         <p v-if="newLoadFailed" role="alert">Не удалось загрузить новые сообщения.</p>
@@ -1206,7 +1127,7 @@ onUnmounted(() => {
         <MessageFilePicker
           v-model:file="selectedFile"
           class="composer-file-picker"
-          :disabled="pendingAction === 'sending'"
+          :disabled="isSending"
         />
         <label class="field-label" for="message-draft">{{ selectedFile ? 'Подпись (необязательно)' : 'Сообщение' }}</label>
         <textarea
@@ -1216,19 +1137,19 @@ onUnmounted(() => {
           class="field"
           :placeholder="selectedFile ? 'Добавить подпись…' : 'Написать сообщение…'"
           rows="1"
-          :disabled="pendingAction === 'sending'"
+          :disabled="isSending"
           @keydown.enter="handleEnter"
           :required="selectedFile === null"
         ></textarea>
-        <button class="button button--primary" type="submit" :disabled="pendingAction !== null || !hasDraft">
-          {{ pendingAction === 'sending' ? 'Отправляем…' : 'Отправить' }}
+        <button class="button button--primary" type="submit" :disabled="isBusy || !hasDraft">
+          {{ isSending ? 'Отправляем…' : 'Отправить' }}
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
         <button
           v-if="sendError === 'unconfirmed' || sendRecovered || newLoadFailed || reconciliationFailed"
           class="button refresh-history-button"
           type="button"
-          :disabled="isLoadingNew || isReconcilingHistory || pendingAction === 'sending'"
+          :disabled="isLoadingNew || isReconcilingHistory || isSending"
           @click="refreshHistory"
         >
           Обновить историю
