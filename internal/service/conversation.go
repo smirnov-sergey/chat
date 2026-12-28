@@ -24,7 +24,6 @@ type ConversationUsers interface {
 }
 
 type ConversationRepository interface {
-	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
 	ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error)
 	ListPendingGroupInvitations(ctx context.Context, currentUserID int64) ([]conversation.GroupInvitation, error)
 	GetByIDForUser(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
@@ -84,23 +83,6 @@ func NewConversationService(
 		groupStore:    groupStore,
 		subscriptions: subscriptions,
 	}
-}
-
-func (s *ConversationService) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	if currentUserID <= 0 {
-		return nil, user.ErrNotFound
-	}
-
-	conversations, err := s.repository.ListByUser(ctx, currentUserID)
-	if err != nil {
-		return nil, fmt.Errorf("list user conversations: %w", err)
-	}
-
-	return conversations, nil
 }
 
 func (s *ConversationService) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {

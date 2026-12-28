@@ -60,7 +60,7 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 	if err != nil || common == nil || common.ID != first.ID || common.Type != conversation.TypeGroup {
 		t.Fatalf("common lookup = (%+v, %v)", common, err)
 	}
-	ownerList, err := repo.ListByUser(ctx, ids[0])
+	ownerList, err := listRepositoryConversations(ctx, repo, ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestConversationGroupStoreCreate(t *testing.T) {
 			t.Fatalf("lookup = (%+v, %v), want nil and not found", got, err)
 		}
 	}
-	list, err := repo.ListByUser(ctx, ids[2])
+	list, err := listRepositoryConversations(ctx, repo, ids[2])
 	if err != nil || len(list) != 0 {
 		t.Fatalf("outsider list = (%+v, %v), want empty list", list, err)
 	}
@@ -143,7 +143,7 @@ func TestConversationGroupStoreRename(t *testing.T) {
 		!slices.Equal(renamed.UserIDs, ids[:2]) {
 		t.Fatalf("rename = (%+v, %v), want updated name and member IDs %v", renamed, err, ids[:2])
 	}
-	list, err := repo.ListByUser(ctx, ids[1])
+	list, err := listRepositoryConversations(ctx, repo, ids[1])
 	if err != nil {
 		t.Fatal(err)
 	}

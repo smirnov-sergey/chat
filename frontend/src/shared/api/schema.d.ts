@@ -962,7 +962,7 @@ export interface paths {
         };
         /**
          * Список собственных переписок
-         * @description Возвращает все переписки текущего пользователя, определённого по сессии.
+         * @description Возвращает до 50 переписок текущего пользователя, определённого по сессии.
          *     Каждый элемент содержит id, type, title, created_at, last_message и has_unread.
          *     При наличии непрочитанных сообщений также возвращается first_unread_message_id.
          *     Для direct возвращается peer_last_read_message_id, если у собеседника есть отметка чтения.
@@ -973,11 +973,15 @@ export interface paths {
          *     с метаданными файла при его наличии,
          *     либо null, если видимых сообщений нет. Удалённые сообщения исключаются
          *     и из расчёта непрочитанных. Поле sender_username возвращается при чтении истории сообщений.
-         *     Пагинации нет. Список отсортирован по убыванию времени последнего
+         *     Список отсортирован по убыванию времени последнего
          *     видимого сообщения (с наибольшим ID внутри переписки). Для переписки без видимых сообщений
          *     используется её дата создания. При одинаковом времени первыми идут
          *     переписки с большим ID.
-         *     Пустой список возвращается как [], а не null. Чужие переписки не включаются.
+         *     Без курсора возвращается первая страница. Для продолжения передайте
+         *     `next_cursor.id` как `before_id`, `next_cursor.activity_at` как `before_activity_at`.
+         *     Граница курсора исключается. `next_cursor: null` означает конец списка.
+         *     Порядок может измениться между запросами при новой активности или удалении.
+         *     Пустая страница содержит `conversations: []`. Чужие переписки не включаются.
          *     Параметры query и заголовки не позволяют выбрать другого пользователя.
          *     Чтение не продлевает сессию и не выдаёт Set-Cookie.
          */
@@ -1303,6 +1307,19 @@ export interface components {
              * @example 2026-11-21T12:00:00Z
              */
             created_at: string;
+        };
+        ConversationListCursorResponse: {
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: date-time
+             * @description Время последнего видимого сообщения или создания пустой переписки.
+             */
+            activity_at: string;
+        };
+        ConversationListPageResponse: {
+            conversations: components["schemas"]["ConversationListItemResponse"][];
+            next_cursor: components["schemas"]["ConversationListCursorResponse"] | null;
         };
         ConversationListItemResponse: {
             /**
@@ -4054,21 +4071,40 @@ export interface operations {
     };
     listUserConversations: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description ID из курсора предыдущей страницы. Передаётся один раз вместе с before_activity_at. */
+                before_id?: number;
+                /** @description Время активности из курсора предыдущей страницы в формате RFC 3339 с дробной частью секунды. Передаётся один раз вместе с before_id. */
+                before_activity_at?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Полный список переписок, включая пустой. */
+            /** @description Страница переписок пользователя. */
             200: {
                 headers: {
                     "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ConversationListItemResponse"][];
+                    "application/json": components["schemas"]["ConversationListPageResponse"];
+                };
+            };
+            /** @description Некорректный курсор или кодирование query-параметров. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": "invalid conversation list cursor"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             401: components["responses"]["ConversationUnauthorized"];

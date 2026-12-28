@@ -34,7 +34,6 @@ type fakeConversationRepository struct {
 
 	getGroupByIDForUser func(context.Context, int64, int64) (*conversation.Group, error)
 	getPersonalByUser   func(context.Context, int64) (*conversation.Conversation, error)
-	listByUser          func(context.Context, int64) ([]conversation.ListItem, error)
 	listPageByUser      func(context.Context, int64, *conversation.ListCursor) (*conversation.ListPage, error)
 	getDirectByUsers    func(context.Context, int64, int64) (*conversation.Conversation, error)
 	getByIDForUser      func(context.Context, int64, int64) (*conversation.Conversation, error)
@@ -54,10 +53,6 @@ func (fakeConversationRepository) ListGroupMembersForOwner(context.Context, int6
 
 func (fake fakeConversationRepository) GetPersonalByUser(ctx context.Context, userID int64) (*conversation.Conversation, error) {
 	return fake.getPersonalByUser(ctx, userID)
-}
-
-func (fake fakeConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
-	return fake.listByUser(ctx, currentUserID)
 }
 
 func (fake fakeConversationRepository) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {

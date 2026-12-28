@@ -28,12 +28,12 @@ func TestConversationListRoute(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
-			conversations := fakeConversationService{listByUser: func(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
+			conversations := fakeConversationService{listPageByUser: func(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
 				calls++
-				if currentUserID != 42 {
+				if currentUserID != 42 || before != nil {
 					t.Fatal("route must use the verified user ID")
 				}
-				return []conversation.ListItem{}, nil
+				return &conversation.ListPage{Conversations: []conversation.ListItem{}}, nil
 			}}
 			sessions := fakeSessionAuthenticator(func(_ context.Context, token string) (*session.Session, error) {
 				if token != "valid" {
@@ -53,8 +53,8 @@ func TestConversationListRoute(t *testing.T) {
 			if rec.Code != tt.status || calls != tt.calls {
 				t.Fatalf("status=%d, calls=%d; want %d and %d", rec.Code, calls, tt.status, tt.calls)
 			}
-			if tt.status == http.StatusOK && strings.TrimSpace(rec.Body.String()) != "[]" {
-				t.Fatalf("body=%q, want []", rec.Body.String())
+			if tt.status == http.StatusOK && strings.TrimSpace(rec.Body.String()) != `{"conversations":[],"next_cursor":null}` {
+				t.Fatalf("body=%q, want empty page", rec.Body.String())
 			}
 			if tt.status == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != "GET, HEAD" {
 				t.Fatalf("Allow=%q, want GET, HEAD", rec.Header().Get("Allow"))

@@ -24,7 +24,7 @@ type fakeConversationService struct {
 	removeMember      func(context.Context, int64, int64, int64) error
 	createGroup       func(context.Context, int64, string, []string) (*conversation.Group, error)
 	createPersonal    func(context.Context, int64) (*conversation.Conversation, error)
-	listByUser        func(context.Context, int64) ([]conversation.ListItem, error)
+	listPageByUser    func(context.Context, int64, *conversation.ListCursor) (*conversation.ListPage, error)
 	createDirect      func(context.Context, int64, string) (*conversation.Conversation, error)
 	getByID           func(context.Context, int64, int64) (*conversation.Conversation, error)
 	getGroupByID      func(context.Context, int64, int64) (*conversation.Group, error)
@@ -68,8 +68,8 @@ func (fake fakeConversationService) CreatePersonal(ctx context.Context, currentU
 	return fake.createPersonal(ctx, currentUserID)
 }
 
-func (fake fakeConversationService) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
-	return fake.listByUser(ctx, currentUserID)
+func (fake fakeConversationService) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
+	return fake.listPageByUser(ctx, currentUserID, before)
 }
 
 func (fake fakeConversationService) CreateDirect(ctx context.Context, currentUserID int64, recipientUsername string) (*conversation.Conversation, error) {

@@ -41,9 +41,10 @@ func testAppConversationPersonal(t *testing.T, ctx context.Context, db *sql.DB, 
 	}
 	list := func(cookie *http.Cookie) []dto.ConversationResponse {
 		t.Helper()
-		var got []dto.ConversationResponse
-		if err := json.Unmarshal(request(http.MethodGet, "/conversations", cookie, false, http.StatusOK), &got); err != nil {
-			t.Fatal(err)
+		items := decodeAppConversationList(t, request(http.MethodGet, "/conversations", cookie, false, http.StatusOK))
+		got := make([]dto.ConversationResponse, len(items))
+		for i, item := range items {
+			got[i] = dto.ConversationResponse{ID: item.ID, Type: item.Type, CreatedAt: item.CreatedAt}
 		}
 		return got
 	}

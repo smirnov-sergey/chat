@@ -3,6 +3,8 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"time"
 
 	"chat/internal/dto"
 	"chat/internal/model/conversation"
@@ -17,7 +19,7 @@ const maxConversationJoinBodyBytes = 4 << 10
 type ConversationService interface {
 	CreateInvitations(ctx context.Context, conversationID, currentUserID int64, usernames []string) error
 	RemoveMember(ctx context.Context, conversationID, currentUserID, memberUserID int64) error
-	ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error)
+	ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error)
 	GetByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Conversation, error)
 	GetGroupByID(ctx context.Context, conversationID, currentUserID int64) (*conversation.Group, error)
 	ListGroupMembers(ctx context.Context, conversationID, currentUserID int64) ([]conversation.GroupMember, error)
@@ -50,18 +52,47 @@ func (h *ConversationHandler) ListByUser(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	conversations, err := h.conversationService.ListByUser(r.Context(), currentUserID)
+	before, err := parseConversationListCursor(r.URL.RawQuery)
+	if err != nil {
+		handleError(w, err)
+		return
+	}
+	page, err := h.conversationService.ListPageByUser(r.Context(), currentUserID, before)
 	if err != nil {
 		handleError(w, err)
 		return
 	}
 
-	response := make([]dto.ConversationListItemResponse, len(conversations))
-	for i := range conversations {
-		response[i] = dto.ToConversationListItemResponse(conversations[i])
+	writeJSON(w, http.StatusOK, dto.ToConversationListPageResponse(page))
+}
+
+func parseConversationListCursor(rawQuery string) (*conversation.ListCursor, error) {
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, conversation.ErrInvalidListCursor
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	ids, hasID := query["before_id"]
+	timestamps, hasTimestamp := query["before_activity_at"]
+	if !hasID && !hasTimestamp {
+		return nil, nil
+	}
+
+	if len(ids) != 1 || len(timestamps) != 1 {
+		return nil, conversation.ErrInvalidListCursor
+	}
+
+	id, ok := parsePositiveID(ids[0])
+	if !ok {
+		return nil, conversation.ErrInvalidListCursor
+	}
+
+	activityAt, err := time.Parse(time.RFC3339Nano, timestamps[0])
+	if err != nil || activityAt.IsZero() {
+		return nil, conversation.ErrInvalidListCursor
+	}
+
+	return &conversation.ListCursor{ID: id, ActivityAt: activityAt.UTC()}, nil
 }
 
 func (h *ConversationHandler) GetByID(w http.ResponseWriter, r *http.Request) {

@@ -85,7 +85,7 @@ func TestConversationMessageFileInHistorySearchAndPreview(t *testing.T) {
 			t.Fatalf("search = (%+v, %v)", found, err)
 		}
 		assertFile(&found.Messages[0])
-		items, err := conversations.ListByUser(ctx, userID)
+		items, err := listRepositoryConversations(ctx, conversations, userID)
 		if err != nil || len(items) != 1 {
 			t.Fatalf("conversations = (%+v, %v)", items, err)
 		}
@@ -110,13 +110,13 @@ func TestConversationMessageFileInHistorySearchAndPreview(t *testing.T) {
 		if err != nil || len(found.Messages) != 0 {
 			t.Fatalf("search after deletion = (%+v, %v)", found, err)
 		}
-		items, err := conversations.ListByUser(ctx, userID)
+		items, err := listRepositoryConversations(ctx, conversations, userID)
 		if err != nil || len(items) != 1 || items[0].LastMessage == nil || items[0].LastMessage.ID != plain.Message.ID || items[0].LastMessage.File != nil {
 			t.Fatalf("preview after deletion = (%+v, %v)", items, err)
 		}
 	}
 	assertHidden(ids[0])
-	items, err := conversations.ListByUser(ctx, ids[1])
+	items, err := listRepositoryConversations(ctx, conversations, ids[1])
 	if err != nil || len(items) != 1 {
 		t.Fatalf("peer conversations = (%+v, %v)", items, err)
 	}

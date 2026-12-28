@@ -93,7 +93,7 @@ test('searches and opens older messages while preserving live conversation histo
     await expect(conversation.locator('.history-body .message-text').filter({ hasText: incomingText })).toHaveCount(1)
     const list = await alice.request.get('/api/conversations')
     expect(list.ok()).toBe(true)
-    expect(await list.json()).toContainEqual(expect.objectContaining({ id: conversationId, first_unread_message_id: incoming.id }))
+    expect((await list.json()).conversations).toContainEqual(expect.objectContaining({ id: conversationId, first_unread_message_id: incoming.id }))
 
     await search.getByRole('button', { name: 'К результатам', exact: true }).click()
     await expect(results).toHaveCount(52)

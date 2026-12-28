@@ -5,6 +5,7 @@ import GroupLeaveAction from '../groups/GroupLeaveAction.vue'
 import type { ConversationMessage } from './messagesApi'
 import { stubEventSource } from '../../test/stubEventSource'
 import { setupListTests, mountList, aliceConversation, groupConversation, message } from './listTestSupport'
+import { conversationListResponse } from '../../test/conversationListResponse'
 
 setupListTests()
 
@@ -15,11 +16,11 @@ test('updates and resets group read receipts from list events without reloading 
     text: 'Привет группе!', created_at: '2026-12-15T10:00:00Z',
   } satisfies ConversationMessage
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
-    .mockResolvedValueOnce(Response.json([{ ...groupConversation, group_max_read_message_id: message.id }]))
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([{ ...groupConversation, group_max_read_message_id: message.id }]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -48,17 +49,17 @@ test('refreshes open readers even when the group marker is unchanged, and stops 
   const anna = { user_id: 2, username: 'anna' }
   const petr = { user_id: 3, username: 'petr' }
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(conversationListResponse([group]))
     .mockResolvedValueOnce(Response.json({ messages: [sent], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 1 }))
     .mockResolvedValueOnce(Response.json([anna]))
-    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(conversationListResponse([group]))
     .mockResolvedValueOnce(Response.json([anna, petr]))
-    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(conversationListResponse([group]))
     .mockResolvedValueOnce(Response.json([petr]))
-    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(conversationListResponse([group]))
     .mockResolvedValueOnce(new Response(null, { status: 404 }))
-    .mockResolvedValueOnce(Response.json([group]))
+    .mockResolvedValueOnce(conversationListResponse([group]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -96,7 +97,7 @@ test('refreshes open readers even when the group marker is unchanged, and stops 
 test.each([204, 404])('closes the group after the leave request returns HTTP %i', async (status) => {
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([groupConversation, aliceConversation]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation, aliceConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
     .mockResolvedValueOnce(new Response(null, { status }))
@@ -125,11 +126,11 @@ test('closes an open group when SSE refreshes the list without it', async () => 
   const streams = stubEventSource()
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
-    .mockResolvedValueOnce(Response.json([]))
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -147,6 +148,32 @@ test('closes an open group when SSE refreshes the list without it', async () => 
   expect(wrapper.findComponent(ConversationHistory).exists()).toBe(false)
 })
 
+test('preserves an open group while an invalidated list refresh omits it', async () => {
+  const streams = stubEventSource()
+  let finishRefresh!: (response: Response) => void
+  const pending = new Promise<Response>((resolve) => { finishRefresh = resolve })
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ type: 'group', owner_user_id: 2 }))
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
+  vi.stubGlobal('fetch', fetchMock)
+  const wrapper = mountList()
+  await flushPromises()
+  await wrapper.get('li button').trigger('click')
+  await flushPromises()
+  await wrapper.getComponent(ConversationHistory).get('textarea').setValue('Черновик группы')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  finishRefresh(conversationListResponse([]))
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(5)
+  expect(wrapper.getComponent(ConversationHistory).get('textarea').element.value).toBe('Черновик группы')
+})
+
 test('refreshes both group titles after renaming and preserves the message draft', async () => {
   const renamedGroup = { ...groupConversation, title: 'Наша команда' }
   const details = {
@@ -158,11 +185,11 @@ test('refreshes both group titles after renaming and preserves the message draft
   }
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockResolvedValueOnce(Response.json(details))
     .mockResolvedValueOnce(Response.json({ ...details, name: renamedGroup.title }))
-    .mockResolvedValueOnce(Response.json([renamedGroup]))
+    .mockResolvedValueOnce(conversationListResponse([renamedGroup]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()

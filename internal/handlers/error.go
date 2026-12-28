@@ -81,6 +81,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, notification.ErrInvalidCursor)
 	case errors.Is(err, conversation.ErrInvalidCursor):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidCursor)
+	case errors.Is(err, conversation.ErrInvalidListCursor):
+		writeError(w, http.StatusBadRequest, conversation.ErrInvalidListCursor)
 	case errors.Is(err, conversation.ErrInvalidAfterCursor):
 		writeError(w, http.StatusBadRequest, conversation.ErrInvalidAfterCursor)
 	case errors.Is(err, errConflictingMessageCursors):

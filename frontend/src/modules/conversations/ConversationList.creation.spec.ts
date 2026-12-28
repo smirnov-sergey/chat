@@ -5,6 +5,7 @@ import UserAutocomplete from '../users/UserAutocomplete.vue'
 import UserMultiSelect from '../users/UserMultiSelect.vue'
 import type { UserSearchResult } from '../users/api'
 import { setupListTests, mountList, aliceConversation, favoritesConversation, groupConversation } from './listTestSupport'
+import { conversationListResponse } from '../../test/conversationListResponse'
 
 setupListTests()
 
@@ -22,9 +23,9 @@ test('starts a direct dialogue by username and reloads the list', async () => {
   const { id, type, created_at } = aliceConversation
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(Response.json({ id, type, created_at }))
-    .mockResolvedValueOnce(Response.json([aliceConversation]))
+    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = await submitDirectDialog()
@@ -46,10 +47,10 @@ test('starts a direct dialogue with the user selected from autocomplete', async 
   const conversation = { ...aliceConversation, title: 'Борис' }
   const { id, type, created_at } = conversation
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(Response.json([{ id: 2, username: 'boris', name: 'Борис' }]))
     .mockResolvedValueOnce(Response.json({ id, type, created_at }))
-    .mockResolvedValueOnce(Response.json([conversation]))
+    .mockResolvedValueOnce(conversationListResponse([conversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -86,7 +87,7 @@ test('starts a direct dialogue with the user selected from autocomplete', async 
 test('reports an expired session from the direct dialogue user search', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -109,7 +110,7 @@ test.each([
 ])('keeps the form open after HTTP $status', async ({ status, message }) => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(new Response(null, { status }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -124,7 +125,7 @@ test.each([
 test('reports an expired session when starting a direct dialogue returns HTTP 401', async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -137,9 +138,9 @@ test('creates favorites on demand and opens its history after refreshing the lis
   const { id, type, created_at } = favoritesConversation
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(Response.json({ id, type, created_at }))
-    .mockResolvedValueOnce(Response.json([favoritesConversation]))
+    .mockResolvedValueOnce(conversationListResponse([favoritesConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -168,7 +169,7 @@ test('creates favorites on demand and opens its history after refreshing the lis
 test('opens existing favorites from the list without creating another conversation', async () => {
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([favoritesConversation]))
+    .mockResolvedValueOnce(conversationListResponse([favoritesConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -186,7 +187,7 @@ test('opens existing favorites from the list without creating another conversati
 test('allows retrying when favorites cannot be opened', async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -228,9 +229,9 @@ test('creates a group with invitations and opens its history after refreshing th
   })
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockReturnValueOnce(pendingResponse)
-    .mockResolvedValueOnce(Response.json([groupConversation]))
+    .mockResolvedValueOnce(conversationListResponse([groupConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockResolvedValueOnce(Response.json({ id: 9, type: 'group', owner_user_id: 1 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -261,7 +262,7 @@ test('creates a group with invitations and opens its history after refreshing th
 })
 
 test('requires at least one invitee before sending a group creation request', async () => {
-  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json([]))
+  const fetchMock = vi.fn().mockResolvedValueOnce(conversationListResponse([]))
   vi.stubGlobal('fetch', fetchMock)
   const { form } = await fillGroupForm([])
 
@@ -281,7 +282,7 @@ test.each([
 ])('keeps the group form after HTTP $status', async ({ status, message }) => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(conversationListResponse([]))
     .mockResolvedValueOnce(new Response(null, { status }))
   vi.stubGlobal('fetch', fetchMock)
   const { form } = await fillGroupForm([groupInvitees[0]])
