@@ -63,6 +63,13 @@ func TestConversationMessageEditRoute(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
+			var file *conversation.MessageFile
+			if tt.status == http.StatusOK && tt.wantText == "" {
+				file = &conversation.MessageFile{
+					ID: 11, ConversationMessageID: 50, Filename: "photo.png", Size: 128, MimeType: "image/png",
+					Metadata: conversation.FileMetadata{ImageWidth: 32, ImageHeight: 16},
+				}
+			}
 			type traceKey struct{}
 			ctx := context.WithValue(t.Context(), traceKey{}, "trace")
 			messages := fakeConversationMessageService{edit: func(gotCtx context.Context, conversationID, userID, messageID int64, gotText string) (*conversation.Message, error) {
@@ -75,7 +82,7 @@ func TestConversationMessageEditRoute(t *testing.T) {
 				}
 				message := &conversation.Message{
 					ID: messageID, ConversationID: conversationID, SenderUserID: userID, SenderUsername: "ivan",
-					Kind: conversation.MessageKindSent, ClientMessageID: &clientID, Text: gotText, CreatedAt: createdAt,
+					Kind: conversation.MessageKindSent, ClientMessageID: &clientID, Text: gotText, CreatedAt: createdAt, File: file,
 				}
 				if tt.edited {
 					message.EditedAt = &editedAt
@@ -116,11 +123,19 @@ func TestConversationMessageEditRoute(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if got.ID != 50 || got.ConversationID != 7 || got.SenderUserID != 42 || got.SenderUsername != "ivan" || got.Text != text ||
+			if got.ID != 50 || got.ConversationID != 7 || got.SenderUserID != 42 || got.SenderUsername != "ivan" || got.Text != tt.wantText ||
 				got.Kind != conversation.MessageKindSent || got.ClientMessageID != clientID || !got.CreatedAt.Equal(createdAt) ||
 				(tt.edited && (got.EditedAt == nil || !got.EditedAt.Equal(editedAt))) || (!tt.edited && got.EditedAt != nil) ||
 				strings.Contains(rec.Body.String(), "original_text_hash") || (strings.Contains(rec.Body.String(), "edited_at") != tt.edited) {
 				t.Fatalf("unexpected edited message: %s", rec.Body.String())
+			}
+			if file == nil {
+				if got.File != nil {
+					t.Fatalf("unexpected message file: %+v", got.File)
+				}
+			} else if got.File == nil || got.File.ID != file.ID || got.File.Filename != file.Filename ||
+				got.File.Size != file.Size || got.File.MimeType != file.MimeType || got.File.Metadata != file.Metadata {
+				t.Fatalf("message file was not preserved: %s", rec.Body.String())
 			}
 			if rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Set-Cookie") != "" {
 				t.Fatalf("unexpected headers: %v", rec.Header())
