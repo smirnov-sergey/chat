@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from
 
 const props = defineProps<{
   initialText: string
+  hasFile?: boolean
   pending?: boolean
   error?: string
 }>()
@@ -15,8 +16,8 @@ const hintId = useId()
 const errorId = useId()
 const draft = ref(props.initialText)
 const characterCount = computed(() => Array.from(draft.value).length)
-const invalidText = computed(() => characterCount.value > 4000 ||
-  /^\p{White_Space}*$/u.test(draft.value) || draft.value.includes('\0'))
+const invalidText = computed(() => characterCount.value > 4000 || draft.value.includes('\0') ||
+  (/^\p{White_Space}*$/u.test(draft.value) && !(props.hasFile && draft.value === '')))
 const canSave = computed(() => !props.pending && !invalidText.value && draft.value !== props.initialText)
 
 function confirm() {
@@ -49,7 +50,7 @@ onBeforeUnmount(() => dialog.value?.close())
     <form class="message-editing-form" @submit.prevent="confirm">
       <h2 :id="titleId">Редактировать сообщение</h2>
       <div class="message-editing-field">
-        <label class="field-label" :for="textId">Текст сообщения</label>
+        <label class="field-label" :for="textId">{{ hasFile ? 'Подпись (необязательно)' : 'Текст сообщения' }}</label>
         <textarea
           :id="textId"
           ref="textField"
@@ -63,7 +64,7 @@ onBeforeUnmount(() => dialog.value?.close())
         />
         <p :id="hintId" class="field-hint">{{ characterCount }} / 4000 символов</p>
       </div>
-      <p v-if="invalidText" :id="errorId" role="alert">Введите от 1 до 4000 символов. Сообщение должно содержать текст без нулевых символов.</p>
+      <p v-if="invalidText" :id="errorId" role="alert">{{ hasFile ? 'Введите до 4000 символов. Подпись должна содержать текст без нулевых символов или быть пустой.' : 'Введите от 1 до 4000 символов. Сообщение должно содержать текст без нулевых символов.' }}</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
       <div class="message-editing-actions">
         <button class="button" type="button" :disabled="pending" @click="cancel">Отмена</button>

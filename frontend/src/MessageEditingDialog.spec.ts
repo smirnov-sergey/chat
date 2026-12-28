@@ -67,6 +67,30 @@ test('counts Unicode code points and accepts a message at the limit', async () =
   expect(wrapper.emitted('confirm')).toEqual([[text]])
 })
 
+test.each([
+  { initialText: '', caption: 'Новая подпись' },
+  { initialText: 'Старая подпись', caption: 'Новая подпись' },
+  { initialText: 'Старая подпись', caption: '' },
+])('allows changing an image caption from "$initialText" to "$caption"', async ({ initialText, caption }) => {
+  const wrapper = mount(MessageEditingDialog, { props: { initialText, hasFile: true } })
+  expect(wrapper.get('label').text()).toBe('Подпись (необязательно)')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await wrapper.get('textarea').setValue(caption)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.emitted('confirm')).toEqual([[caption]])
+})
+
+test.each([' \t\n', '\u0085', 'text\0', 'я'.repeat(4001)])('rejects invalid image captions', async (caption) => {
+  const wrapper = mount(MessageEditingDialog, { props: { initialText, hasFile: true } })
+  await wrapper.get('textarea').setValue(caption)
+  expect(wrapper.get('textarea').attributes('aria-invalid')).toBe('true')
+  expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+  await wrapper.get('form').trigger('submit')
+  expect(wrapper.emitted('confirm')).toBeUndefined()
+})
+
 test('cancels the dialog using the cancel button or Escape', async () => {
   const wrapper = mount(MessageEditingDialog, { props: { initialText } })
   await wrapper.get('textarea').setValue('Несохранённое изменение')

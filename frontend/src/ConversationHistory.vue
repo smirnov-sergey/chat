@@ -69,7 +69,7 @@ const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
 const deletionPending = ref(false)
 const deletionError = ref('')
-const editingMessage = ref<{ id: number; text: string } | null>(null)
+const editingMessage = ref<{ id: number; text: string; hasFile: boolean } | null>(null)
 const editingPending = ref(false)
 const editingError = ref('')
 let editingRequest: AbortController | undefined
@@ -240,7 +240,7 @@ function openMessageEditing(message: ConversationMessage) {
     editingMessage.value !== null || deletionMessageId.value !== null || deletionPending.value) {
     return
   }
-  editingMessage.value = { id: message.id, text: message.text }
+  editingMessage.value = { id: message.id, text: message.text, hasFile: Boolean(message.file) }
   editingError.value = ''
 }
 
@@ -292,7 +292,9 @@ async function confirmMessageEditing(text: string) {
         emit('session-expired')
         break
       case 'invalid-message':
-        editingError.value = 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.'
+        editingError.value = message.hasFile
+          ? 'Введите до 4000 символов или оставьте подпись пустой.'
+          : 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.'
         break
       case 'not-found':
       case 'forbidden':
@@ -1276,6 +1278,7 @@ onUnmounted(() => {
     <MessageEditingDialog
       v-if="editingMessage !== null"
       :initial-text="editingMessage.text"
+      :has-file="editingMessage.hasFile"
       :pending="editingPending"
       :error="editingError"
       @confirm="confirmMessageEditing"

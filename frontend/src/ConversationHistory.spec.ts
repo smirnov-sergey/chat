@@ -498,6 +498,42 @@ test.each(['direct', 'group', 'personal'] as const)('updates the existing messag
   expect(wrapper.get('textarea').element.value).toBe('Черновик')
 })
 
+test.each([
+  { original: '', caption: 'Новая подпись' },
+  { original: 'Старая подпись', caption: 'Новая подпись' },
+  { original: 'Старая подпись', caption: '' },
+])('edits an image caption from "$original" to "$caption"', async ({ original, caption }) => {
+  const imageMessage = { ...savedMessage, text: original, file: messageImageFile }
+  const edited = { ...editedMessage, text: caption, file: messageImageFile }
+  const fetchMock = stubFetch([imageMessage]).mockResolvedValueOnce(Response.json(edited))
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue('Черновик')
+  const message = wrapper.get('[data-message-id="12"]')
+  const image = message.get('.message-image').element
+  await message.get('.message-edit-button').trigger('click')
+  expect(wrapper.get('dialog label').text()).toBe('Подпись (необязательно)')
+  expect(wrapper.get<HTMLTextAreaElement>('dialog textarea').element.value).toBe(original)
+  await wrapper.get('dialog textarea').setValue(caption)
+  await wrapper.get('dialog form').trigger('submit')
+  await flushPromises()
+
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.method).toBe('PATCH')
+  expect(new URL(request.url).pathname).toBe('/api/conversations/8/messages/12')
+  expect(await request.json()).toEqual({ text: caption })
+  expect(wrapper.find('dialog').exists()).toBe(false)
+  expect(wrapper.get('[data-message-id="12"] .message-image').element).toBe(image)
+  expect(wrapper.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(wrapper.find('.message-text').exists()).toBe(caption !== '')
+  if (caption !== '') {
+    expect(wrapper.get('.message-text').text()).toBe(caption)
+  }
+  expect(wrapper.get('.message-edited-indicator').text()).toBe('изменено')
+  expect(wrapper.get('[data-message-id="12"] .message-timestamp time').attributes('datetime')).toBe(savedMessage.created_at)
+  expect(wrapper.get('textarea').element.value).toBe('Черновик')
+})
+
 test.each([400, 413, 403, 404, 503])('retains the edit draft and allows retrying after HTTP %s', async (status) => {
   const fetchMock = stubFetch([savedMessage])
     .mockResolvedValueOnce(new Response(null, { status }))
