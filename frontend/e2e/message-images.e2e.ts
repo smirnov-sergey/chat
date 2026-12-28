@@ -256,3 +256,149 @@ test('recovers and retries an image whose saved HTTP response was lost', async (
     await borisContext.close()
   }
 })
+
+test('shares an image without a caption in a group and preserves it after deletion for self', async ({ page: owner, browser, baseURL }) => {
+  test.setTimeout(60_000)
+  const suffix = randomBytes(8).toString('hex')
+  const ownerUsername = `alice_${suffix}`
+  const memberUsername = `boris_${suffix}`
+  const groupName = 'Обмен фотографиями'
+  const memberContext = await browser.newContext({ baseURL, viewport: { width: 1280, height: 800 } })
+
+  try {
+    const member = await memberContext.newPage()
+    await registerUser(owner, ownerUsername, 'Алиса')
+    await registerUser(member, memberUsername, 'Борис')
+    await owner.getByText('Новая группа', { exact: true }).click()
+    const groupForm = owner.getByRole('form', { name: 'Новая группа', exact: true })
+    await groupForm.getByLabel('Название группы').fill(groupName)
+    await groupForm.getByLabel('Имена пользователей для приглашения').fill(memberUsername)
+    await groupForm.getByRole('option').getByText(memberUsername, { exact: true }).click()
+    await groupForm.getByRole('button', { name: 'Создать группу' }).click()
+    const ownerHistory = owner.getByRole('region', { name: groupName, exact: true })
+    await expect(ownerHistory).toBeVisible()
+
+    await member.reload()
+    const invitation = member.getByRole('button', { name: `Принять приглашение в «${groupName}»`, exact: true })
+    await invitation.click()
+    await expect(invitation).toHaveCount(0)
+    const ownerRow = owner.getByRole('region', { name: 'Переписки', exact: true }).getByRole('button', { name: groupName, exact: true })
+    const memberRow = member.getByRole('region', { name: 'Переписки', exact: true }).getByRole('button', { name: groupName, exact: true })
+    await memberRow.click()
+    const memberHistory = member.getByRole('region', { name: groupName, exact: true })
+    await expect(memberHistory.getByRole('textbox', { name: 'Сообщение', exact: true })).toBeVisible()
+
+    await selectPhoto(ownerHistory)
+    await expect(ownerHistory.getByRole('textbox', { name: 'Подпись (необязательно)', exact: true })).toHaveValue('')
+    const [sent] = await Promise.all([
+      owner.waitForResponse((response) => response.request().method() === 'POST' && /^\/api\/conversations\/\d+\/messages$/.test(new URL(response.url()).pathname)),
+      ownerHistory.getByRole('button', { name: 'Отправить', exact: true }).click(),
+    ])
+    expect(sent.status()).toBe(201)
+    const message: ConversationMessage = await sent.json()
+    expect(message.text).toBe('')
+    const fileUrl = `/api/conversations/${message.conversation_id}/messages/${message.id}/files/${message.file!.id}`
+    const ownerMessage = ownerHistory.locator(`[data-message-id="${message.id}"]`)
+    const memberMessage = memberHistory.locator(`[data-message-id="${message.id}"]`)
+    await expectLoadedImage(ownerMessage, fileUrl)
+    await expectLoadedImage(memberMessage, fileUrl)
+    await expect(memberMessage.getByText(ownerUsername, { exact: true })).toBeVisible()
+    await expect(memberMessage.locator('.message-text')).toHaveCount(0)
+    await expect(memberMessage.getByRole('button', { name: 'Редактировать сообщение', exact: true })).toHaveCount(0)
+    await expect(ownerRow.locator('.conversation-preview')).toHaveText('Фото')
+    await expect(memberRow.locator('.conversation-preview')).toHaveText('Фото')
+
+    const caption = 'Фотография для команды'
+    await editCaption(ownerMessage, ownerHistory, caption)
+    await expect(memberMessage.locator('.message-text')).toHaveText(caption)
+    await expect(memberMessage.locator('.message-edited-indicator')).toHaveText('изменено')
+    await expect(memberRow.locator('.conversation-preview')).toHaveText(`Фото: ${caption}`)
+
+    await ownerMessage.getByRole('button', { name: 'Удалить сообщение', exact: true }).click()
+    const dialog = ownerHistory.getByRole('dialog', { name: 'Удалить сообщение?' })
+    await dialog.getByRole('radio', { name: 'У себя', exact: true }).check()
+    await dialog.getByRole('button', { name: 'Удалить', exact: true }).click()
+    await expect(ownerMessage).toHaveCount(0)
+    expect((await owner.request.get(fileUrl)).status()).toBe(404)
+
+    await member.reload()
+    await memberRow.click()
+    await expectLoadedImage(memberMessage, fileUrl)
+    await expect(memberMessage.locator('.message-text')).toHaveText(caption)
+    const fileResponse = await member.request.get(fileUrl)
+    expect(fileResponse.ok()).toBe(true)
+    expect(await fileResponse.body()).toEqual(photo)
+  } finally {
+    await memberContext.close()
+  }
+})
+
+test('saves and edits a wide image in favorites on a 320 px screen', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 })
+  await registerUser(page, `saved_${randomBytes(8).toString('hex')}`, 'Алиса')
+  await page.getByRole('button', { name: 'Открыть «Избранное»', exact: true }).click()
+  const conversation = page.getByRole('region', { name: 'Избранное', exact: true })
+  const longFilename = `photo-${'wide-image-'.repeat(12)}.png`
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 800
+    canvas.height = 400
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#467b55'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/png').split(',')[1]
+  })
+  const input = conversation.locator('input[type="file"]')
+  const upload = { name: longFilename, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }
+  const attach = conversation.getByRole('button', { name: 'Прикрепить фото', exact: true })
+  await expect(attach).toHaveCSS('min-height', '44px')
+  await input.setInputFiles(upload)
+  await expect(conversation.locator('.message-file-name')).toHaveText(longFilename)
+  const remove = conversation.getByRole('button', { name: 'Убрать изображение', exact: true })
+  await expect(remove).toHaveCSS('min-height', '44px')
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await remove.click()
+  await expect(conversation.locator('.message-file-selection')).toHaveCount(0)
+  const send = conversation.getByRole('button', { name: 'Отправить', exact: true })
+  await expect(send).toBeDisabled()
+
+  await input.setInputFiles(upload)
+  await expect(conversation.locator('.message-file-preview')).toBeVisible()
+  const [sent] = await Promise.all([
+    page.waitForResponse((response) => response.request().method() === 'POST' && /^\/api\/conversations\/\d+\/messages$/.test(new URL(response.url()).pathname)),
+    send.click(),
+  ])
+  expect(sent.status()).toBe(201)
+  const message: ConversationMessage = await sent.json()
+  expect(message.file?.metadata).toMatchObject({ image_width: 800, image_height: 400 })
+  const fileUrl = `/api/conversations/${message.conversation_id}/messages/${message.id}/files/${message.file!.id}`
+  const saved = conversation.locator(`[data-message-id="${message.id}"]`)
+  const image = saved.getByRole('img', { name: longFilename, exact: true })
+  await expect(image).toBeVisible()
+  await expect(image).toHaveAttribute('src', fileUrl)
+  await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(800)
+  await expect.poll(() => image.evaluate((element) => {
+    const history = element.closest<HTMLElement>('.history-body')!
+    return element.getBoundingClientRect().width <= history.clientWidth && history.scrollWidth <= history.clientWidth
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+
+  const caption = 'Личная фотография'
+  await editCaption(saved, conversation, caption)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await conversation.getByRole('button', { name: 'К списку переписок', exact: true }).click()
+  const row = page.getByRole('button', { name: 'Избранное', exact: true })
+  await expect(row.locator('.conversation-preview')).toHaveText(`Фото: ${caption}`)
+  await page.reload()
+  await row.click()
+  await expect(image).toBeVisible()
+  await expect(image).toHaveAttribute('src', fileUrl)
+  await expect(saved.locator('.message-text')).toHaveText(caption)
+
+  await saved.getByRole('button', { name: 'Удалить сообщение', exact: true }).click()
+  const dialog = conversation.getByRole('dialog', { name: 'Удалить сообщение?' })
+  await expect(dialog.getByRole('radio')).toHaveCount(0)
+  await dialog.getByRole('button', { name: 'Удалить', exact: true }).click()
+  await expect(saved).toHaveCount(0)
+  expect((await page.request.get(fileUrl)).status()).toBe(404)
+})
