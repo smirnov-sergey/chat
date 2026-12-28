@@ -10,6 +10,7 @@ import MessageFilePicker from './MessageFilePicker.vue'
 import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
+import { getMessagesForDisplay } from './messageDisplay'
 import {
   advanceConversationReadMarker,
   deleteConversationMessage,
@@ -30,18 +31,6 @@ type SendAttempt = { text: string; file: File | null; clientMessageId: string }
 
 const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
-
-function localDay(date: Date) {
-  const year = String(date.getFullYear()).padStart(4, '0')
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-function belongsToSameSeries(message: ConversationMessage, neighbor?: ConversationMessage) {
-  return message.kind === 'sent' && neighbor?.kind === 'sent' &&
-    neighbor.sender_user_id === message.sender_user_id
-}
 
 const props = defineProps<{
   conversationId: number
@@ -85,33 +74,12 @@ const messagesForDisplay = computed(() => {
     return []
   }
 
-  const messages = state.value.messages.map((message) => {
-    const date = new Date(message.created_at)
-    return { message, date, day: localDay(date) }
-  })
-  const isPersonal = props.conversationType === 'personal'
-  const firstNewId = newMessages.value?.firstId
-  const firstUnreadId = openedUnreadMessageId.value
-  let authorShown = false
-  return messages.map(({ message, date, day }, index) => {
-    const previous = messages[index - 1]
-    const next = messages[index + 1]
-    const startsDay = previous?.day !== day
-    const startsNewMessages = message.id === firstNewId
-    const startsUnreadMessages = message.id === firstUnreadId
-    const continuesSeries = !isPersonal && !startsDay && !startsNewMessages && !startsUnreadMessages &&
-      belongsToSameSeries(message, previous?.message)
-    const hasNextInSeries = !isPersonal && next?.day === day &&
-      next.message.id !== firstNewId && next.message.id !== firstUnreadId &&
-      belongsToSameSeries(message, next.message)
-    if (!continuesSeries) {
-      authorShown = false
-    }
-    const author = !isPersonal && message.kind === 'sent' && !authorShown
-      ? message.sender_username || (message.sender_user_id === props.currentUserId ? props.currentUsername : undefined)
-      : undefined
-    authorShown ||= Boolean(author)
-    return { message, date, day, startsDay, startsNewMessages, startsUnreadMessages, author, continuesSeries, hasNextInSeries }
+  return getMessagesForDisplay(state.value.messages, {
+    conversationType: props.conversationType,
+    currentUserId: props.currentUserId,
+    currentUsername: props.currentUsername,
+    firstNewId: newMessages.value?.firstId,
+    firstUnreadId: openedUnreadMessageId.value,
   })
 })
 const controller = new AbortController()
