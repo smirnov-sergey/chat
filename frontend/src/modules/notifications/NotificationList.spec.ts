@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import NotificationList from './NotificationList.vue'
-import type { Notification } from '../../api/notifications'
+import type { Notification } from './api'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())

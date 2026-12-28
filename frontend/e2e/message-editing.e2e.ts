@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, test, type Locator } from '@playwright/test'
-import type { ConversationMessage, ConversationMessagePage } from '../src/api/conversations'
+import type { ConversationMessage, ConversationMessagePage } from '../src/modules/conversations/messagesApi'
 import { registerUser, sendMessage } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 

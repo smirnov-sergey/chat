@@ -6,16 +6,16 @@ import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import UserAutocomplete from '../users/UserAutocomplete.vue'
 import UserMultiSelect from '../users/UserMultiSelect.vue'
-import type { UserSearchResult } from '../../api/users'
+import type { UserSearchResult } from '../users/api'
+import { createGroupConversation } from '../groups/api'
+import type { ConversationMessage } from './messagesApi'
 import {
   createDirectConversation,
-  createGroupConversation,
   createPersonalConversation,
   listConversations,
   openConversationListEvents,
-  type ConversationMessage,
   type ConversationSummary,
-} from '../../api/conversations'
+} from './api'
 
 type ListState =
   | { status: 'loading' | 'error' }

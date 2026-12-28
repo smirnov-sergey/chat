@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { createGroupInvite, revokeGroupInvite } from '../../api/conversations'
+import { createGroupInvite, revokeGroupInvite } from './api'
 
 const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ 'session-expired': []; forbidden: [] }>()

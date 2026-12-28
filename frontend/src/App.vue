@@ -6,8 +6,8 @@ import GroupInvitations from './modules/groups/GroupInvitations.vue'
 import JoinGroupInvitation from './modules/groups/JoinGroupInvitation.vue'
 import NotificationList from './modules/notifications/NotificationList.vue'
 import ProfilePhoto from './modules/profile/ProfilePhoto.vue'
-import { getCurrentUser, logout, type CurrentUser } from './api/auth'
-import { getHealth } from './api/health'
+import { getCurrentUser, logout, type CurrentUser } from './modules/auth/api'
+import { getHealth } from './app/health'
 
 type SessionState =
   | { status: 'loading' | 'guest' | 'error' }

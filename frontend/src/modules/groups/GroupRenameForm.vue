@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref, watch } from 'vue'
-import { renameGroup } from '../../api/conversations'
+import { renameGroup } from './api'
 
 const props = defineProps<{ conversationId: number; name: string }>()
 const emit = defineEmits<{ renamed: []; 'session-expired': []; forbidden: [] }>()

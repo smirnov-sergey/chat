@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { joinGroupByInvite } from '../../api/conversations'
+import { joinGroupByInvite } from './api'
 
 const props = defineProps<{ token: string }>()
 const emit = defineEmits<{ joined: [conversationId: number]; dismiss: []; 'session-expired': [] }>()

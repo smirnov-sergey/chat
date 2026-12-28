@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { login, register, type CurrentUser } from '../../api/auth'
+import { login, register, type CurrentUser } from './api'
 
 const emit = defineEmits<{ 'signed-in': [user: CurrentUser] }>()
 const mode = ref<'login' | 'register'>('login')

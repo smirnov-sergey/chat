@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test, type Locator } from '@playwright/test'
-import type { NotificationPage } from '../src/api/notifications'
+import type { NotificationPage } from '../src/modules/notifications/api'
 import { registerUser, sendMessage } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 

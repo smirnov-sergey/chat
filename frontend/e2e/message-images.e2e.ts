@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Locator } from '@playwright/test'
-import type { ConversationMessage } from '../src/api/conversations'
+import type { ConversationMessage } from '../src/modules/conversations/messagesApi'
 import { registerUser, sendMessage } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 

@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import GroupInvitations from './GroupInvitations.vue'
-import type { GroupInvitation } from '../../api/conversations'
+import type { GroupInvitation } from './api'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())

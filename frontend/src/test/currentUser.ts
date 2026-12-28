@@ -1,4 +1,4 @@
-import type { CurrentUser } from '../api/auth'
+import type { CurrentUser } from '../modules/auth/api'
 
 export const currentUser = {
   id: 1,

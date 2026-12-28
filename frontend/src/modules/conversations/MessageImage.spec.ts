@@ -1,7 +1,7 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, expect, test } from 'vitest'
 import MessageImage from './MessageImage.vue'
-import type { ConversationMessageFile } from '../../api/conversations'
+import type { ConversationMessageFile } from './messagesApi'
 
 enableAutoUnmount(afterEach)
 

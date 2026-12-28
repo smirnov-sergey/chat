@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, useTemplateRef } from 'vue'
-import type { ConversationSummary, MessageDeletionScope } from '../../api/conversations'
+import type { ConversationSummary } from './api'
+import type { MessageDeletionScope } from './messagesApi'
 
 const props = defineProps<{
   conversationType: ConversationSummary['type']

@@ -1,4 +1,4 @@
-import { apiClient } from './client'
+import { apiClient } from '../shared/api/client'
 
 export async function getHealth(): Promise<'ok'> {
   const { data, response } = await apiClient.GET('/health')

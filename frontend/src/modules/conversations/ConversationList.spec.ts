@@ -5,8 +5,9 @@ import ConversationList from './ConversationList.vue'
 import GroupLeaveAction from '../groups/GroupLeaveAction.vue'
 import UserAutocomplete from '../users/UserAutocomplete.vue'
 import UserMultiSelect from '../users/UserMultiSelect.vue'
-import type { ConversationMessage, ConversationSummary } from '../../api/conversations'
-import type { UserSearchResult } from '../../api/users'
+import type { ConversationSummary } from './api'
+import type { ConversationMessage } from './messagesApi'
+import type { UserSearchResult } from '../users/api'
 import { stubEventSource } from '../../test/stubEventSource'
 
 enableAutoUnmount(afterEach)

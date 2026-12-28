@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import { listGroupMessageReaders, type GroupMember } from '../../api/conversations'
+import { listGroupMessageReaders, type GroupMember } from './api'
 
 type ReadersState =
   | { status: 'loading' }

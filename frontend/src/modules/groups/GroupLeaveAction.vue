@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onUnmounted, ref } from 'vue'
-import { removeGroupMember } from '../../api/conversations'
+import { removeGroupMember } from './api'
 
 const props = defineProps<{ conversationId: number; currentUserId: number }>()
 const emit = defineEmits<{ left: [conversationId: number]; 'session-expired': [] }>()

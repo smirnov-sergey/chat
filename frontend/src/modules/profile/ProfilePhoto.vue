@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, useTemplateRef } from 'vue'
-import { deleteUserPhoto, getUserPhoto, uploadUserPhoto } from '../../api/profile'
+import { deleteUserPhoto, getUserPhoto, uploadUserPhoto } from './api'
 
 type PhotoState =
   | { status: 'loading' | 'missing' | 'error' }

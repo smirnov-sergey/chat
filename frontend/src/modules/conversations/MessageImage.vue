@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { getConversationMessageFileUrl, type ConversationMessageFile } from '../../api/conversations'
+import { getConversationMessageFileUrl, type ConversationMessageFile } from './messagesApi'
 
 const props = defineProps<{
   conversationId: number

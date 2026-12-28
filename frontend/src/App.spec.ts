@@ -6,8 +6,8 @@ import ConversationHistory from './modules/conversations/ConversationHistory.vue
 import ConversationList from './modules/conversations/ConversationList.vue'
 import GroupInvitations from './modules/groups/GroupInvitations.vue'
 import JoinGroupInvitation from './modules/groups/JoinGroupInvitation.vue'
-import type { ConversationMessage } from './api/conversations'
-import type { Notification } from './api/notifications'
+import type { ConversationMessage } from './modules/conversations/messagesApi'
+import type { Notification } from './modules/notifications/api'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
 

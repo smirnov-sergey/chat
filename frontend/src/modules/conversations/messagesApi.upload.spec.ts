@@ -1,11 +1,11 @@
 // @vitest-environment node
 
 import { afterEach, expect, test, vi } from 'vitest'
-import type { ConversationMessage } from './conversations'
+import type { ConversationMessage } from './messagesApi'
 
 // Use native Request and FormData to verify the transmitted filename and bytes.
 vi.stubGlobal('window', { location: new URL('http://localhost:3000') })
-const { sendConversationMessage } = await import('./conversations')
+const { sendConversationMessage } = await import('./messagesApi')
 
 afterEach(() => vi.unstubAllGlobals())
 

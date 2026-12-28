@@ -5,7 +5,7 @@ import {
   removeGroupMember,
   transferGroupOwnership,
   type GroupMember,
-} from '../../api/conversations'
+} from './api'
 
 type MembersState =
   | { status: 'idle' | 'loading' }

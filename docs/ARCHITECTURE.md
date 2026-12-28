@@ -46,7 +46,7 @@ Vue обращается к API текущего origin через `/api/*`. П�
 `webui` раздаёт `index.html` и `/assets/`, а остальные запросы передаёт в общую
 цепочку API. При пустом `FRONTEND_DIR` работает только обработчик API.
 
-Типы клиента [`frontend/src/api/schema.d.ts`](../frontend/src/api/schema.d.ts)
+Типы клиента [`frontend/src/shared/api/schema.d.ts`](../frontend/src/shared/api/schema.d.ts)
 генерируются из [OpenAPI](openapi.yaml). [Frontend Design](FRONTEND_DESIGN.md)
 
 ## Композиция приложения

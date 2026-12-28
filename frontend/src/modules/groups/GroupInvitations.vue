@@ -5,7 +5,7 @@ import {
   respondToGroupInvitation,
   type GroupInvitation,
   type GroupInvitationAnswer,
-} from '../../api/conversations'
+} from './api'
 
 type InvitationsState =
   | { status: 'loading' | 'error' }

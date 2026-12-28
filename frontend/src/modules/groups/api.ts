@@ -1,0 +1,318 @@
+import { apiClient } from '../../shared/api/client'
+import type { components } from '../../shared/api/schema'
+
+export type GroupInvitation = components['schemas']['ConversationGroupInvitationResponse']
+export type GroupMember = components['schemas']['ConversationGroupMemberResponse']
+export type GroupInvitationAnswer =
+  components['schemas']['ConversationGroupInvitationUpdateRequest']['status']
+
+export async function listPendingGroupInvitations(
+  signal: AbortSignal,
+): Promise<GroupInvitation[] | null> {
+  const { data, response } = await apiClient.GET('/conversations/invitations', { signal })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok) {
+    throw new Error(`Group invitations request failed with HTTP ${response.status}`)
+  }
+  if (!Array.isArray(data)) {
+    throw new Error('Unexpected group invitations response')
+  }
+
+  return data
+}
+
+export async function respondToGroupInvitation(
+  conversationId: number,
+  answer: GroupInvitationAnswer,
+  signal: AbortSignal,
+): Promise<'saved' | 'session-expired' | 'not-found' | 'conflict'> {
+  const { response } = await apiClient.PATCH('/conversations/invitations/{id}', {
+    params: { path: { id: conversationId } },
+    body: { status: answer },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status === 409) {
+    return 'conflict'
+  }
+  if (response.status !== 204) {
+    throw new Error(`Group invitation response failed with HTTP ${response.status}`)
+  }
+
+  return 'saved'
+}
+
+export async function createGroupConversation(
+  body: components['schemas']['ConversationGroupRequest'],
+  signal: AbortSignal,
+): Promise<number | null | 'invalid-group' | 'invitee-not-found'> {
+  const { data, response } = await apiClient.POST('/conversations/group', { body, signal })
+
+  if (response.status === 401) {
+    return null
+  }
+  if (response.status === 400 || response.status === 413) {
+    return 'invalid-group'
+  }
+  if (response.status === 404) {
+    return 'invitee-not-found'
+  }
+  if (response.status !== 201 || data?.type !== 'group' || typeof data.id !== 'number') {
+    throw new Error(`Unexpected group conversation response (HTTP ${response.status})`)
+  }
+
+  return data.id
+}
+
+export async function getGroupOwnerId(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<number | null> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/group', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+  if (response.status === 401) {
+    return null
+  }
+  if (!response.ok || data?.type !== 'group' || typeof data.owner_user_id !== 'number') {
+    throw new Error(`Group details request failed with HTTP ${response.status}`)
+  }
+
+  return data.owner_user_id
+}
+
+export async function listGroupMembers(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<GroupMember[] | 'session-expired' | 'not-found'> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/group/members', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status !== 200 || !Array.isArray(data)) {
+    throw new Error(`Group members request failed with HTTP ${response.status}`)
+  }
+
+  return data
+}
+
+export async function removeGroupMember(
+  conversationId: number,
+  memberId: number,
+  signal: AbortSignal,
+): Promise<'removed' | 'not-found' | 'session-expired' | 'forbidden' | 'owner-cannot-leave'> {
+  const { response } = await apiClient.DELETE('/conversations/{id}/members/{user_id}', {
+    params: { path: { id: conversationId, user_id: memberId } },
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'removed'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+    case 409:
+      return 'owner-cannot-leave'
+    default:
+      throw new Error(`Group member removal failed with HTTP ${response.status}`)
+  }
+}
+
+export async function transferGroupOwnership(
+  conversationId: number,
+  newOwnerId: number,
+  signal: AbortSignal,
+): Promise<'transferred' | 'session-expired' | 'forbidden' | 'not-found'> {
+  const { data, response } = await apiClient.PUT('/conversations/{id}/group/owner', {
+    params: { path: { id: conversationId } },
+    body: { user_id: newOwnerId },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+  }
+  if (response.status !== 200 || data?.type !== 'group' || data.owner_user_id !== newOwnerId) {
+    throw new Error(`Unexpected group ownership transfer response (HTTP ${response.status})`)
+  }
+
+  return 'transferred'
+}
+
+type RenameGroupResult =
+  | { status: 'renamed'; name: string }
+  | { status: 'session-expired' | 'forbidden' | 'not-found' | 'invalid-name' }
+
+export async function renameGroup(
+  conversationId: number,
+  name: string,
+  signal: AbortSignal,
+): Promise<RenameGroupResult> {
+  const { data, response } = await apiClient.PATCH('/conversations/{id}/group/name', {
+    params: { path: { id: conversationId } },
+    body: { name },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return { status: 'session-expired' }
+    case 403:
+      return { status: 'forbidden' }
+    case 404:
+      return { status: 'not-found' }
+    case 400:
+    case 413:
+      return { status: 'invalid-name' }
+  }
+  if (response.status !== 200 || data?.type !== 'group' || typeof data.name !== 'string') {
+    throw new Error(`Unexpected group rename response (HTTP ${response.status})`)
+  }
+
+  return { status: 'renamed', name: data.name }
+}
+
+export async function inviteGroupUsers(
+  conversationId: number,
+  usernames: string[],
+  signal: AbortSignal,
+): Promise<'processed' | 'session-expired' | 'forbidden' | 'not-found' | 'invalid'> {
+  const { response } = await apiClient.POST('/conversations/{id}/invitations', {
+    params: { path: { id: conversationId } },
+    body: { usernames },
+    signal,
+  })
+  switch (response.status) {
+    case 204:
+      return 'processed'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    case 404:
+      return 'not-found'
+    case 400:
+    case 413:
+      return 'invalid'
+    default:
+      throw new Error(`Group invitations request failed with HTTP ${response.status}`)
+  }
+}
+
+export async function createGroupInvite(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<{ status: 'created'; token: string } | { status: 'session-expired' | 'forbidden' }> {
+  const { data, response } = await apiClient.POST('/conversations/{id}/invite', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return { status: 'session-expired' }
+  }
+  if (response.status === 403) {
+    return { status: 'forbidden' }
+  }
+  if (!response.ok || typeof data?.token !== 'string' || data.token === '') {
+    throw new Error(`Group invite link request failed with HTTP ${response.status}`)
+  }
+
+  return { status: 'created', token: data.token }
+}
+
+export async function revokeGroupInvite(
+  conversationId: number,
+  signal: AbortSignal,
+): Promise<'revoked' | 'session-expired' | 'forbidden'> {
+  const { response } = await apiClient.DELETE('/conversations/{id}/invite', {
+    params: { path: { id: conversationId } },
+    signal,
+  })
+
+  switch (response.status) {
+    case 204:
+      return 'revoked'
+    case 401:
+      return 'session-expired'
+    case 403:
+      return 'forbidden'
+    default:
+      throw new Error(`Group invite revocation failed with HTTP ${response.status}`)
+  }
+}
+
+export async function joinGroupByInvite(
+  token: string,
+  signal: AbortSignal,
+): Promise<{ status: 'joined'; conversationId: number } | { status: 'session-expired' | 'invalid-link' | 'full' }> {
+  const { data, response } = await apiClient.POST('/conversations/join', {
+    body: { token },
+    signal,
+  })
+
+  switch (response.status) {
+    case 401:
+      return { status: 'session-expired' }
+    case 400:
+    case 404:
+    case 413:
+      return { status: 'invalid-link' }
+    case 409:
+      return { status: 'full' }
+  }
+  if (response.status !== 200 || data?.type !== 'group' || typeof data.id !== 'number') {
+    throw new Error(`Unexpected group join response (HTTP ${response.status})`)
+  }
+
+  return { status: 'joined', conversationId: data.id }
+}
+
+export async function listGroupMessageReaders(
+  conversationId: number,
+  messageId: number,
+  signal: AbortSignal,
+): Promise<GroupMember[] | 'session-expired' | 'not-found'> {
+  const { data, response } = await apiClient.GET('/conversations/{id}/messages/{message_id}/readers', {
+    params: { path: { id: conversationId, message_id: messageId } },
+    signal,
+  })
+
+  if (response.status === 401) {
+    return 'session-expired'
+  }
+  if (response.status === 404) {
+    return 'not-found'
+  }
+  if (response.status !== 200 || !Array.isArray(data)) {
+    throw new Error(`Group message readers request failed with HTTP ${response.status}`)
+  }
+
+  return data
+}

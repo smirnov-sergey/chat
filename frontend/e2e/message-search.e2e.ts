@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import type { ConversationMessage } from '../src/api/conversations'
+import type { ConversationMessage } from '../src/modules/conversations/messagesApi'
 import { narrowViewport, registerUser, sendMessage } from './support/chat'
 
 async function postMessage(page: Page, conversationId: number, text: string): Promise<ConversationMessage> {

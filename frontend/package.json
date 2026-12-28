@@ -12,8 +12,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "build": "npm run type-check && vite build",
-    "api:generate": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts",
-    "api:check": "openapi-typescript ../docs/openapi.yaml -o src/api/schema.d.ts --check"
+    "api:generate": "openapi-typescript ../docs/openapi.yaml -o src/shared/api/schema.d.ts",
+    "api:check": "openapi-typescript ../docs/openapi.yaml -o src/shared/api/schema.d.ts --check"
   },
   "dependencies": {
     "openapi-fetch": "0.17.0",

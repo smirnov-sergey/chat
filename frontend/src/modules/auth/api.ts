@@ -1,5 +1,5 @@
-import { apiClient } from './client'
-import type { components } from './schema'
+import { apiClient } from '../../shared/api/client'
+import type { components } from '../../shared/api/schema'
 
 export type CurrentUser = Pick<components['schemas']['UserResponse'], 'id' | 'username' | 'name' | 'created_at'>
 type SignedIn = { status: 'signed-in'; user: CurrentUser }

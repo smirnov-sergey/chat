@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { getCurrentUser } from '../../api/auth'
+import { getCurrentUser } from '../auth/api'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from '../groups/GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
@@ -9,6 +9,7 @@ import MessageEditingDialog from './MessageEditingDialog.vue'
 import MessageFilePicker from './MessageFilePicker.vue'
 import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
+import type { ConversationSummary } from './api'
 import {
   advanceConversationReadMarker,
   deleteConversationMessage,
@@ -18,10 +19,9 @@ import {
   openConversationEvents,
   sendConversationMessage,
   type ConversationMessage,
-  type ConversationSummary,
   type MessageDeletionScope,
   type MessageHistoryCursor,
-} from '../../api/conversations'
+} from './messagesApi'
 
 type HistoryState =
   | { status: 'loading' | 'error' }

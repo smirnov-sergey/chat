@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { listNotifications, markNotificationRead, type Notification, type NotificationPage } from '../../api/notifications'
+import { listNotifications, markNotificationRead, type Notification, type NotificationPage } from './api'
 
 const props = defineProps<{ revision?: number }>()
 const emit = defineEmits<{ 'session-expired': [] }>()

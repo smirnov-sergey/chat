@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
-import type { Notification } from '../src/api/notifications'
+import type { Notification } from '../src/modules/notifications/api'
 import { registerUser } from './support/chat'
 
 const viewport = { width: 320, height: 800 }

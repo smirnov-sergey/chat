@@ -2,7 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageImage from './MessageImage.vue'
-import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from '../../api/conversations'
+import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from './messagesApi'
 
 type ContextState =
   | { status: 'loading' }

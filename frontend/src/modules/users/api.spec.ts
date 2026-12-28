@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { searchUsers, type UserSearchResult } from './users'
+import { searchUsers, type UserSearchResult } from './api'
 
 afterEach(() => vi.unstubAllGlobals())
 

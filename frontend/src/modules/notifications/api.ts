@@ -1,5 +1,5 @@
-import { apiClient } from './client'
-import type { components } from './schema'
+import { apiClient } from '../../shared/api/client'
+import type { components } from '../../shared/api/schema'
 
 export type Notification = components['schemas']['NotificationResponse']
 export type NotificationPage = components['schemas']['NotificationPageResponse']

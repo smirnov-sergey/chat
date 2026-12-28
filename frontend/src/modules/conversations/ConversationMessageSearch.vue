@@ -2,7 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
-import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from '../../api/conversations'
+import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from './messagesApi'
 
 type SearchState =
   | { status: 'idle' }

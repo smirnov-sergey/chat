@@ -1,7 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, test, vi } from 'vitest'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
-import type { ConversationMessage } from '../../api/conversations'
+import type { ConversationMessage } from './messagesApi'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())

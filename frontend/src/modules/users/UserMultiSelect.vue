@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import UserAutocomplete from './UserAutocomplete.vue'
-import type { UserSearchResult } from '../../api/users'
+import type { UserSearchResult } from './api'
 
 const props = defineProps<{
   id: string

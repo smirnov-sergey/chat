@@ -35,8 +35,11 @@ Vue 3, Composition API (`<script setup>`), TypeScript в strict-режиме, Vi
 
 ## REST API и состояния запросов
 
-Компоненты вызывают операции из [`src/api/`](../frontend/src/api), которые
-используют `openapi-fetch` на текущем origin (`/api`). Типы `schema.d.ts`
+Компоненты вызывают операции из `api.ts` своих предметных модулей.
+В модуле переписок история, отправка и действия над сообщениями выделены в
+`messagesApi.ts`. Общие клиент, SSE и схема находятся в
+[`src/shared/api/`](../frontend/src/shared/api). Используется `openapi-fetch`
+на текущем origin (`/api`). Типы `schema.d.ts`
 генерируются из [OpenAPI](openapi.yaml) через `npm run api:generate` и
 проверяются `npm run api:check` из `frontend/`.
 

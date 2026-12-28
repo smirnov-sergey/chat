@@ -5,8 +5,8 @@ import GroupLeaveAction from './GroupLeaveAction.vue'
 import GroupMembers from './GroupMembers.vue'
 import GroupRenameForm from './GroupRenameForm.vue'
 import UserMultiSelect from '../users/UserMultiSelect.vue'
-import { getGroupOwnerId, inviteGroupUsers, type GroupMember } from '../../api/conversations'
-import type { UserSearchResult } from '../../api/users'
+import { getGroupOwnerId, inviteGroupUsers, type GroupMember } from './api'
+import type { UserSearchResult } from '../users/api'
 
 const props = defineProps<{ conversationId: number; currentUserId: number; name: string }>()
 const emit = defineEmits<{ 'session-expired': []; renamed: []; left: [conversationId: number] }>()

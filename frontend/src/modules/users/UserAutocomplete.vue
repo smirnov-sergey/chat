@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
-import { searchUsers, type UserSearchResult } from '../../api/users'
+import { searchUsers, type UserSearchResult } from './api'
 
 type SearchState =
   | { status: 'idle' | 'loading' }
