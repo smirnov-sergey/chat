@@ -121,7 +121,7 @@ const isLoadingNew = ref(false)
 const isReconcilingHistory = ref(false)
 const reconciliationFailed = ref(false)
 const streamStopped = ref(false)
-const sendError = ref<'invalid-message' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
+const sendError = ref<'invalid-message' | 'invalid-file' | 'too-large' | 'unavailable' | 'conflict' | 'deleted' | 'unconfirmed' | null>(null)
 const sendRecovered = ref(false)
 let unconfirmedSend: SendAttempt | null = null
 let events: EventSource | null = null
@@ -543,6 +543,8 @@ watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible])
 
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
+  'invalid-file': 'Проверьте изображение JPEG или PNG и подпись.',
+  'too-large': 'Превышен допустимый размер файла или сообщения.',
   unavailable: 'Переписка недоступна.',
   conflict: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.',
   deleted: 'Сообщение уже было отправлено и удалено. Повторная отправка создаст новое сообщение.',

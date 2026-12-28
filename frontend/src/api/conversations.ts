@@ -14,7 +14,7 @@ export type MessageDeletionScope = operations['deleteConversationMessage']['para
 type DirectConversationStatus = 'ready' | 'session-expired' | 'invalid-recipient' | 'not-found'
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
-  | { status: 'session-expired' | 'invalid-message' | 'unavailable' | 'conflict' | 'deleted' }
+  | { status: 'session-expired' | 'invalid-message' | 'invalid-file' | 'too-large' | 'unavailable' | 'conflict' | 'deleted' }
 type EditMessageResult =
   | { status: 'edited'; message: ConversationMessage }
   | { status: 'session-expired' | 'invalid-message' | 'forbidden' | 'not-found' }
@@ -539,20 +539,40 @@ function openEventStream(path: string): EventSource | null {
   return typeof EventSource === 'undefined' ? null : new EventSource(path)
 }
 
+function createMessageFileUploadBody(body: components['schemas']['ConversationMessageRequest'], file: File) {
+  const formData = new FormData()
+  formData.append('client_message_id', body.client_message_id)
+  formData.append('text', body.text)
+  formData.append('file', file, file.name)
+
+  return {
+    body: { ...body, file: file.name },
+    bodySerializer: () => formData,
+  }
+}
+
 export async function sendConversationMessage(
   conversationId: number,
   text: string,
   clientMessageId: string,
   signal: AbortSignal,
+  file?: File,
 ): Promise<SendMessageResult> {
+  const body = { text, client_message_id: clientMessageId }
   const { data, response } = await apiClient.POST('/conversations/{id}/messages', {
     params: { path: { id: conversationId } },
-    body: { text, client_message_id: clientMessageId },
+    ...(file === undefined ? { body } : createMessageFileUploadBody(body, file)),
     signal,
   })
 
   if (response.status === 401) {
     return { status: 'session-expired' }
+  }
+  if (file !== undefined && response.status === 413) {
+    return { status: 'too-large' }
+  }
+  if (file !== undefined && (response.status === 400 || response.status === 415)) {
+    return { status: 'invalid-file' }
   }
   if (response.status === 400 || response.status === 413) {
     return { status: 'invalid-message' }
@@ -571,6 +591,20 @@ export async function sendConversationMessage(
     (data.edited_at === undefined && data.text !== text) ||
     (data.edited_at !== undefined && (typeof data.edited_at !== 'string' || Number.isNaN(Date.parse(data.edited_at))))) {
     throw new Error(`Unexpected message response (HTTP ${response.status})`)
+  }
+
+  if (file === undefined) {
+    if (data.file !== undefined) {
+      throw new Error('Unexpected file in text message response')
+    }
+  } else {
+    const uploadedFile = data.file
+    if (!uploadedFile || !Number.isInteger(uploadedFile.id) || uploadedFile.id <= 0 ||
+      uploadedFile.filename !== file.name || uploadedFile.size !== file.size ||
+      (uploadedFile.mime_type !== 'image/jpeg' && uploadedFile.mime_type !== 'image/png') ||
+      !uploadedFile.metadata) {
+      throw new Error('Unexpected message file response')
+    }
   }
 
   return { status: 'sent', message: data }
