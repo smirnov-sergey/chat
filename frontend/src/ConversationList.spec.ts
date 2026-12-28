@@ -37,6 +37,8 @@ const favoritesConversation = {
   has_unread: false,
 } satisfies ConversationSummary
 
+const imageFile = { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } }
+
 test('refreshes the conversation list when the stream opens and reopens', async () => {
   const streams = stubEventSource()
   const fetchMock = vi
@@ -218,6 +220,55 @@ test('shows a message preview and keeps the conversation forms collapsed by defa
     'Новый диалог',
     'Новая группа',
   ])
+})
+
+test('shows image previews with and without captions in all conversation types', async () => {
+  const direct = { ...aliceConversation, last_message: { ...message(12, 8, ''), file: imageFile }, peer_last_read_message_id: 12 }
+  const group = { ...groupConversation, last_message: { ...message(13, 9, 'С прогулки'), sender_user_id: 2, file: { ...imageFile, mime_type: 'image/jpeg', filename: 'photo.jpg' } }, has_unread: true }
+  const personal = { ...favoritesConversation, last_message: { ...message(14, 6, 'На память'), file: imageFile, edited_at: '2026-12-15T10:05:00Z' } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, personal])))
+
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.findAll('.conversation-preview').map((item) => item.text())).toEqual(['Фото', 'Фото: С прогулки', 'Фото: На память'])
+  expect(wrapper.get('#conversation-receipt-8').attributes('aria-label')).toBe('Прочитано')
+  expect(wrapper.get('#conversation-unread-9').text()).toBe('Непрочитано')
+  expect(wrapper.get('#conversation-edited-6').text()).toBe('изменено')
+  expect(wrapper.find('.conversation-list img').exists()).toBe(false)
+})
+
+test('refreshes an image preview on caption editing, reconnect and deletion', async () => {
+  const streams = stubEventSource()
+  const earlier = message(11, 8, 'Предыдущее сообщение')
+  const photo = { ...message(12, 8, 'Исходная подпись'), file: imageFile }
+  const edited = { ...photo, text: 'Новая подпись', edited_at: '2026-12-15T10:05:00Z' }
+  const cleared = { ...edited, text: '', edited_at: '2026-12-15T10:10:00Z' }
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: photo }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: edited }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: cleared }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: earlier }]))
+  vi.stubGlobal('fetch', fetchMock)
+
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe('Фото: Исходная подпись')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe('Фото: Новая подпись')
+  expect(wrapper.get('#conversation-edited-8').text()).toBe('изменено')
+
+  streams[0].dispatchEvent(new Event('open'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe('Фото')
+  expect(wrapper.get('#conversation-edited-8').text()).toBe('изменено')
+
+  streams[0].dispatchEvent(new Event('conversations_changed'))
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe(earlier.text)
+  expect(wrapper.find('#conversation-edited-8').exists()).toBe(false)
+  expect(fetchMock).toHaveBeenCalledTimes(4)
 })
 
 test('shows accessible edit indicators for ordinary edited previews', async () => {

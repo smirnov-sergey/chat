@@ -13,6 +13,7 @@ import {
   createPersonalConversation,
   listConversations,
   openConversationListEvents,
+  type ConversationMessage,
   type ConversationSummary,
 } from './api/conversations'
 
@@ -69,6 +70,13 @@ const groupErrors = {
 
 function conversationInitial(title: string) {
   return Array.from(title.trim())[0]?.toLocaleUpperCase('ru-RU') ?? ''
+}
+
+function messagePreview(message: ConversationMessage) {
+  if (message.kind === 'sent' && (message.file?.mime_type === 'image/jpeg' || message.file?.mime_type === 'image/png')) {
+    return message.text === '' ? 'Фото' : `Фото: ${message.text}`
+  }
+  return message.text
 }
 
 function hasPreviewReadReceipt(conversation: ConversationSummary) {
@@ -364,7 +372,7 @@ defineExpose({ refresh: load, openAfterRefresh })
                   {{ conversation.title }}
                 </span>
                 <span v-if="conversation.last_message" class="conversation-preview-line">
-                  <span class="conversation-preview">{{ conversation.last_message.text }}</span>
+                  <span class="conversation-preview">{{ messagePreview(conversation.last_message) }}</span>
                   <MessageEditedIndicator
                     v-if="hasPreviewEditedIndicator(conversation)"
                     :id="`conversation-edited-${conversation.id}`"
