@@ -60,7 +60,7 @@ TypeScript-проверку.
 Точечный прогон:
 
 ```powershell
-npm.cmd --prefix frontend test -- ConversationHistory.spec.ts
+npm.cmd --prefix frontend test -- ConversationHistory
 ```
 
 ## Подготовка integration-тестов
