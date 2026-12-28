@@ -1,6 +1,8 @@
 # Тестирование
 
-Команды выполняются в PowerShell из корня репозитория.
+Команды выполняются в PowerShell из корня репозитория. Правила выбора уровня
+и написания тестов описаны в [CONTRIBUTING.md](CONTRIBUTING.md#тестирование).
+Здесь собраны команды, изоляция тестовых данных и проверяемые сценарии.
 
 ## Полный локальный прогон одной командой
 
@@ -11,24 +13,28 @@
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
 ```
 
-В GoLand этот же скрипт запускается конфигурацией **All tests** из меню Run.
+В GoLand — конфигурация **All tests**. [Скрипт](../scripts/test-all.ps1)
+останавливается при первой ошибке, назначает свободные порты HTTP, PostgreSQL
+и Vite, создаёт изолированные Compose-проекты и тома. При любом завершении
+удаляет стенд и восстанавливает окружение.
 
-Скрипт проверяет форматирование, `go vet`, unit- и integration-тесты,
-типы OpenAPI, компонентные тесты, сборку, полный браузерный набор через
-Vite и сценарии диалога и удаления сообщений через production Compose.
-Docker автоматически назначает свободные порты HTTP и PostgreSQL, Vite
-также получает свободный порт. Для обоих стендов используются временные
-проекты Compose с отдельными томами. При завершении или ошибке скрипт
-удаляет созданный стенд и восстанавливает переменные окружения.
+| Проверка | Полный локальный прогон | CI |
+| --- | --- | --- |
+| Backend | gofmt, go vet, unit и integration | То же, тесты с `-race`, govulncheck |
+| Frontend | npm ci, api:check, Vitest, type-check и сборка | То же и аудит production-зависимостей |
+| Playwright через Vite | Все сценарии | Все сценарии |
+| Playwright через production Compose | Диалог и удаление сообщений | Диалог, проверка HTTP API и веб-сборки |
 
-Ручные команды для отдельных проверок приведены ниже. SQL-замеры
-производительности проводятся отдельно.
+[Workflow](../.github/workflows/ci.yml) · [Правила CI](CONTRIBUTING.md#ci)
+
+SQL-замеры, проверка резервной копии и ручные проверки интерфейса выполняются
+отдельно.
 
 ## Unit- и компонентные тесты
 
-Модульные и HTTP-тесты серверной части расположены рядом с кодом и запускаются
-без PostgreSQL. Они проверяют валидацию, бизнес-правила, HTTP-контракты,
-защиту запросов и обработку файлов.
+Go-тесты в `*_test.go` рядом с кодом запускаются без PostgreSQL. Проверяют
+изолированную логику, HTTP-контракты через `httptest`, защиту запросов,
+файлы и жизненный цикл приложения.
 
 ```powershell
 go test ./...
@@ -41,10 +47,18 @@ go test ./...
 npm.cmd --prefix frontend test
 ```
 
-Компонентные проверки охватывают состояние форм, диалоги, валидацию и ошибки.
-Для сообщений отдельно проверяются конкурентные PATCH, запросы истории и SSE,
-защита от устаревших ответов, отмена запросов, сохранение черновика, фокуса
-и прокрутки, обновление поиска, превью и уведомлений.
+Vitest и Vue Test Utils выполняют `src/**/*.spec.ts` в jsdom. Тесты проверяют
+наблюдаемое поведение компонентов при действиях пользователя, загрузке,
+пустом результате и ошибках. Для истории важны конкурентные PATCH и SSE,
+отмена устаревших запросов, сохранение черновика, фокуса и прокрутки,
+обновление поиска, превью и уведомлений. Тесты frontend входят в strict
+TypeScript-проверку.
+
+Точечный прогон:
+
+```powershell
+npm.cmd --prefix frontend test -- ConversationHistory.spec.ts
+```
 
 ## Подготовка integration-тестов
 
@@ -67,6 +81,7 @@ POSTGRES_SSLMODE=disable
 POSTGRES_TEST_DB=chat_test
 STORAGE_DIR=storage
 MAX_PHOTO_SIZE=5242880
+MAX_FILE_SIZE=10485760
 ```
 
 В существующий `.env` с настройками development достаточно добавить
@@ -88,7 +103,8 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml exec postgres cr
 
 Пользователю PostgreSQL нужно право создавать схемы в тестовой базе.
 Integration-тесты используют случайные схемы через `search_path` и удаляют
-их после завершения. Сценарии с фото используют временные каталоги.
+их после завершения. Фото и файлы сообщений, включая сценарии `app.Run`,
+используют временные каталоги.
 
 ## Запуск integration-тестов
 
@@ -98,35 +114,20 @@ Integration-тесты используют случайные схемы чер
 go test -tags=integration -v -count=1 ./tests/integration
 ```
 
-Набор проверяет репозитории, миграции, ограничения PostgreSQL, блокировки и
-откаты. Сквозные сценарии через `app.Run` используют реальный HTTP-сервер
-и PostgreSQL. Помимо [бизнес-правил](DOMAIN_MODEL.md) проверяются конкурентные
-сценарии и границы транзакций.
+Репозитории, миграции и HTTP через `app.Run` проверяются с PostgreSQL.
+Основные [бизнес-правила](DOMAIN_MODEL.md) и сквозные гарантии:
 
-- **Отправка.** Конкурентные повторы из нескольких сессий сохраняют одно
-  сообщение и одну задачу упоминания, включая повтор после обработки задачи.
-- **Чтение.** Независимые отметки диалога, максимум группы и список прочитавших,
-  устаревшие отметки, исключение и повторное вступление, отсутствие лишних SSE.
-- **Поиск.** Все типы переписок, права и видимость, буквальные метасимволы,
-  стабильность курсора при новых сообщениях, отсутствие отметок чтения и SSE.
-- **Удаление.** Оба режима, повтор и конкурентные операции, очистка упоминаний,
-  видимость истории, поиска и превью, непрочитанные и адресные SSE.
-- **Редактирование.** Неизменные ID, порядок, время создания и отметки чтения,
-  `edited_at`, хеш исходного текста, повтор отправки, откат и конкуренция с
-  удалением и обработкой упоминаний. Повтор с текущим текстом не рассылает SSE.
-- **Файлы сообщений.** Отправка JPEG и PNG, все типы переписок, GET/HEAD/Range,
-  метаданные в истории, поиске и превью, SSE, редактирование подписи, доступ и
-  удаление. Отклонённые загрузки и сбои хранилища проверяются по состоянию БД
-  и файлов. Два одновременных запроса из разных сессий с одним UUID сохраняют один файл.
+- **Отправка.** Конкурентный повтор, в том числе после обработки упоминаний: одно сообщение и одна задача.
+- **Чтение.** Независимость отметок, максимум группы, список прочитавших, смена состава и отсутствие лишних SSE.
+- **Поиск.** Права во всех типах переписок, буквальные метасимволы, устойчивость курсора, отсутствие изменений чтения и SSE.
+- **Удаление.** Оба режима, конкуренция, идемпотентность, очистка упоминаний, видимость и адресные SSE.
+- **Редактирование.** Неизменность ID, времени создания, порядка и чтения, хеш исходного текста, повтор без SSE, откат, конкуренция с удалением и worker.
+- **Файлы.** JPEG/PNG, GET/HEAD/Range, доступ, метаданные, SSE, редактирование и удаление, согласованность БД и хранилища при сбоях и конкурентных UUID.
+- **Worker/SSE.** Синхронизация активных сессий и reconnect; сигнал после commit нового уведомления, включая повтор задачи; без сигнала при дубле и откате.
 
-Проверка резервного копирования файлов выполняется через отдельный
-Compose-проект. Сверяются ID и метаданные контрольного сообщения, SHA-256
-изображения и аватара. [Сценарий восстановления](../docker/README.md#пробное-восстановление)
-- **Worker и переподключение.** Адресная синхронизация всех активных сессий,
-  восстановление пропущенных изменений, сигнал после commit нового уведомления
-  и после успешного повтора задачи. Дубликат и откат не дают сигнала.
+[Проверка резервной копии](../docker/README.md#пробное-восстановление) выполняется отдельно.
 
-Отдельный прогон сквозных сценариев.
+Пример запуска конкретного сквозного теста:
 
 ```powershell
 go test -tags=integration -run '^TestAppRunAuthentication$' -count=1 -v ./tests/integration
@@ -134,6 +135,163 @@ go test -tags=integration -run '^TestAppRunAuthentication$' -count=1 -v ./tests/
 
 Миграционные проверки включают сборку и повторный запуск CLI. Для них команда
 `go` должна быть в PATH. [Команда прогона миграционных сценариев](../migrations/README.md#тестирование)
+
+## Браузерный сценарий переписки
+
+### Какие сценарии обращаются к API
+
+| Файл в `frontend/e2e/` | Что проверяется |
+| --- | --- |
+| `direct-conversation.e2e.ts` | Реальный API: доставка, reconnect, прочтение, потеря ответа. Подмены: длинная история, ошибки и прокрутка. |
+| `group-conversation.e2e.ts` | Реальный API: приглашения, состав, прочтение и мобильный интерфейс. |
+| `saved-messages.e2e.ts` | Реальный API: «Избранное», перезагрузка. |
+| `message-search.e2e.ts` | Реальный API: поиск, переход к фрагменту, SSE и мобильная навигация. |
+| `message-deletion.e2e.ts` | Реальный API: оба режима удаления, синхронизация и мобильное подтверждение. |
+| `message-editing.e2e.ts` | Реальный API: редактирование, SSE, упоминания, восстановление отправки, клавиатура на 320 px. |
+| `user-search.e2e.ts` | Реальный API: автодополнение, группы и приглашения. |
+| `mobile-auth.e2e.ts` | Компоновка форм без отправки, без подмен. |
+| `mobile-profile.e2e.ts` | Реальный API: регистрация, фото и отмена удаления. |
+| `mobile-notifications.e2e.ts` | Реальная регистрация, подмены уведомлений. |
+
+Подробности поведения — в [Frontend Design](FRONTEND_DESIGN.md).
+Тестовый прокси обрывает только SSE истории или списка. Подготовка данных
+возможна через реальный API, ожидание SSE и worker — по наблюдаемому результату.
+Для проверки потери подтверждения Playwright обрывает запрос браузера после
+реального HTTP 201. Проверяются восстановление и повтор с тем же UUID (включая
+редактированное сообщение), новый UUID для нового сообщения и статусы исходящих.
+
+### Полный браузерный прогон
+
+Playwright выполняет `frontend/e2e/**/*.e2e.ts` в Chromium. Нужен
+[`.env` для development Compose](../docker/README.md#development).
+Перед первым прогоном устанавливаются зависимости и Chromium.
+
+```powershell
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend exec -- playwright install chromium
+```
+
+Для ручного прогона используется отдельный терминал и временный проект
+Compose со своими томами. Порты 18080, 15432 и 15173 должны быть свободны,
+`CHAT_E2E_BASE_URL` не должен быть задан.
+
+```powershell
+$e2eProject = "chat-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$env:CHAT_DEV_HTTP_PORT = '18080'
+$env:POSTGRES_PORT = '15432'
+$e2eCompose = @('--env-file', '.env', '-f', 'docker/docker-compose.dev.yml', '-p', $e2eProject)
+docker compose @e2eCompose up -d --build --wait
+docker compose @e2eCompose exec -T app go run ./cmd/migrate up
+```
+
+При незаданной `CHAT_E2E_BASE_URL` Playwright запускает Vite на порту
+`CHAT_E2E_VITE_PORT` (по умолчанию 15173) и ждёт ответа `/api/health`.
+Порт backend задаёт `CHAT_DEV_HTTP_PORT` (по умолчанию 18080).
+Проверка готовности нужна и при запуске отдельного сценария с подменой ответов.
+
+```powershell
+npm.cmd --prefix frontend run test:e2e
+```
+
+Сценарии редактирования можно запустить отдельно на том же стенде.
+
+```powershell
+npm.cmd --prefix frontend run test:e2e -- message-editing
+```
+
+Выполни очистку в том же терминале после успеха или ошибки, затем закрой
+терминал с тестовыми переменными.
+
+```powershell
+docker compose @e2eCompose down --volumes
+```
+
+### Проверка production Compose в браузере
+
+В режиме `CHAT_E2E_BASE_URL` Playwright использует уже запущенное приложение
+без Vite. В примере порт 18081 должен быть свободен. Нужны установленные
+frontend-зависимости, Chromium и [подготовленный `.env`](../docker/README.md#production).
+
+```powershell
+$prodTestProject = "chat-prod-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+$env:CHAT_PROD_HTTP_PORT = '18081'
+$env:CHAT_E2E_BASE_URL = "http://127.0.0.1:$env:CHAT_PROD_HTTP_PORT"
+$prodTestCompose = @('--env-file', '.env', '-f', 'docker/docker-compose.yml', '-p', $prodTestProject)
+docker compose @prodTestCompose up --build -d
+curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$env:CHAT_E2E_BASE_URL/api/health"
+npm.cmd --prefix frontend run test:e2e -- direct-conversation message-deletion
+```
+
+Это тот же набор, что в локальном полном прогоне. CI запускает
+`direct-conversation.e2e.ts` против production, включая сценарии с подменой
+ответов.
+
+Очистка после успеха или ошибки в том же терминале.
+
+```powershell
+docker compose @prodTestCompose down --volumes
+Remove-Item Env:CHAT_E2E_BASE_URL
+```
+
+### Диагностика ошибок Playwright
+
+При падении в `frontend/test-results/` сохраняются контекст ошибки и trace.
+Trace содержит действия, состояние DOM и сетевые запросы; его можно открыть
+после удаления тестового стенда. Используй абсолютный путь к trace.zip.
+
+```powershell
+npm.cmd --prefix frontend exec -- playwright show-trace "<путь к trace.zip>"
+```
+
+CI сохраняет результаты как артефакты и выводит логи backend. При ошибке
+полного локального прогона причину ищи в выводе упавшей проверки
+перед итоговой строкой о ненулевом коде завершения скрипта.
+
+## Измерение покрытия
+
+После подготовки тестовой PostgreSQL команды собирают покрытие серверного
+кода модульными, HTTP- и integration-тестами. Отчёт сохраняется во временный
+каталог.
+
+```powershell
+go test -tags=integration -count=1 '-coverpkg=./...' -coverprofile="$env:TEMP\chat-coverage.out" ./...
+go tool cover -func="$env:TEMP\chat-coverage.out"
+go tool cover -html="$env:TEMP\chat-coverage.out"
+```
+
+`-coverpkg` учитывает вызовы из других пакетов. Итоговый процент показывает
+строка `total`. CLI миграций запускается отдельным процессом и в этот
+`coverprofile` не попадает.
+
+## Форматирование и статические проверки
+
+Проверка форматирования и статический анализ:
+
+```powershell
+gofmt -l .
+go vet ./...
+go vet -tags=integration ./tests/integration
+npm.cmd --prefix frontend run api:check
+npm.cmd --prefix frontend run type-check
+```
+
+Исправление формата изменённых Go-файлов — `gofmt -w <файл>`.
+Проверка сборки — `npm.cmd --prefix frontend run build`.
+
+### Race detector
+
+[CI](CONTRIBUTING.md#ci) запускает оба серверных набора с `-race`.
+Для локального запуска на Windows необходим поддерживаемый C-компилятор
+и CGO. Integration-прогон требует подготовленной тестовой PostgreSQL.
+
+```powershell
+go test -race -count=1 -timeout=5m ./...
+go test -race -tags=integration -count=1 -timeout=5m ./tests/integration
+```
+
+Race detector выявляет конфликты обращения к памяти. Гарантии транзакций,
+отмены, завершения goroutines и отсутствия дублей проверяются отдельными
+конкурентными сценариями.
 
 ## SQL-сценарии производительности
 
@@ -204,130 +362,3 @@ Get-Content -Raw "tests/performance/$scenario.sql" |
 и отсутствующий префикс с индивидуальным и общим планами.
 
 Результаты измерений пока не зафиксированы.
-
-## Браузерный сценарий переписки
-
-### Какие сценарии обращаются к API
-
-| Файл в `frontend/e2e/` | Сценарии |
-| --- | --- |
-| `direct-conversation.e2e.ts` | Реальный API для доставки, переподключения, непрочитанных, подтверждения прочтения и потери HTTP-ответа. Подмены для длинной истории, ошибок и прокрутки. |
-| `group-conversation.e2e.ts` | Реальный API. Приглашения, состав группы, история, прочтение и мобильный интерфейс. |
-| `saved-messages.e2e.ts` | Реальный API. «Избранное» и перезагрузка. |
-| `message-search.e2e.ts` | Реальный API. Валидация, пагинация, подсветка, фрагмент истории, сохранение прокрутки и черновика, SSE и мобильная навигация. |
-| `message-deletion.e2e.ts` | Реальный API. Обе области удаления, история, поиск, превью, упоминания, переподключение, перезагрузка и мобильное подтверждение. |
-| `message-editing.e2e.ts` | Реальный API. Редактирование во всех типах переписок, поиск, превью, SSE, упоминания, повтор исходной отправки после потери ответа, сохранение черновика, прокрутки и прочтения, клавиатура на ширине 320 px. |
-| `user-search.e2e.ts` | Реальный API. Автодополнение, создание диалога и группы, приглашения и мобильный интерфейс. |
-| `mobile-auth.e2e.ts` | Компоновка форм без отправки, без подмен. |
-| `mobile-profile.e2e.ts` | Реальный API. Регистрация, фото и отмена удаления. |
-| `mobile-notifications.e2e.ts` | Реальная регистрация, подмены запросов уведомлений. |
-
-В сценариях переподключения тестовый прокси временно обрывает SSE истории или
-списка переписок. Остальные запросы продолжают передаваться серверу Chat.
-Подготовительные данные можно создать через реальный REST API, если сценарий
-проверяет другое действие пользователя. SSE и завершение фоновой обработки
-ожидаются по наблюдаемому результату.
-
-В сценариях потери ответа Playwright передаёт POST реальному API и после
-получения HTTP 201 обрывает запрос браузера. Проверяются обновление истории,
-повтор с прежним UUID, в том числе после изменения сохранённого сообщения,
-отправка того же текста как нового сообщения и статусы сохранённых исходящих
-сообщений.
-
-### Полный браузерный прогон
-
-Нужен [`.env` для development Compose](../docker/README.md#development).
-Перед первым прогоном устанавливаются зависимости и Chromium.
-
-```powershell
-npm.cmd --prefix frontend ci
-npm.cmd --prefix frontend exec -- playwright install chromium
-```
-
-Для каждого прогона используется отдельный терминал и временный проект
-Compose со своими томами, HTTP-портом 18080 и портом PostgreSQL 15432.
-
-```powershell
-$e2eProject = "chat-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-$env:CHAT_DEV_HTTP_PORT = '18080'
-$env:POSTGRES_PORT = '15432'
-$e2eCompose = @('--env-file', '.env', '-f', 'docker/docker-compose.dev.yml', '-p', $e2eProject)
-docker compose @e2eCompose up -d --build --wait
-docker compose @e2eCompose exec -T app go run ./cmd/migrate up
-```
-
-При незаданной `CHAT_E2E_BASE_URL` Playwright запускает Vite на порту
-`CHAT_E2E_VITE_PORT` (по умолчанию 15173) и ждёт ответа `/api/health`.
-Порт backend задаёт `CHAT_DEV_HTTP_PORT` (по умолчанию 18080).
-Проверка готовности нужна и при запуске отдельного сценария с подменой ответов.
-
-```powershell
-npm.cmd --prefix frontend run test:e2e
-```
-
-Сценарии редактирования можно запустить отдельно на том же стенде.
-
-```powershell
-npm.cmd --prefix frontend run test:e2e -- message-editing
-```
-
-Очистка в том же терминале удаляет только временный проект и его тома.
-
-```powershell
-docker compose @e2eCompose down --volumes
-```
-
-### Проверка production Compose в браузере
-
-В режиме `CHAT_E2E_BASE_URL` Playwright использует уже запущенное приложение
-без Vite. В примере порт 18081 должен быть свободен.
-[Подготовка `.env` для production Compose](../docker/README.md#production)
-
-```powershell
-$prodTestProject = "chat-prod-e2e-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
-$env:CHAT_PROD_HTTP_PORT = '18081'
-$env:CHAT_E2E_BASE_URL = "http://127.0.0.1:$env:CHAT_PROD_HTTP_PORT"
-$prodTestCompose = @('-f', 'docker/docker-compose.yml', '-p', $prodTestProject)
-docker compose @prodTestCompose up --build -d
-curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$env:CHAT_E2E_BASE_URL/api/health"
-npm.cmd --prefix frontend run test:e2e -- direct-conversation
-```
-
-GitHub Actions запускает полный набор через Vite в задаче **Frontend**.
-Задача **Production Compose** запускает весь `direct-conversation.e2e.ts`
-против собранного приложения, включая сценарии с подменой ответов.
-
-Очистка временного стенда в том же терминале.
-
-```powershell
-docker compose @prodTestCompose down --volumes
-Remove-Item Env:CHAT_E2E_BASE_URL
-```
-
-## Измерение покрытия
-
-После подготовки тестовой PostgreSQL команды собирают покрытие серверного
-кода модульными, HTTP- и integration-тестами. Отчёт сохраняется во временный
-каталог.
-
-```powershell
-go test -tags=integration -count=1 '-coverpkg=./...' -coverprofile="$env:TEMP\chat-coverage.out" ./...
-go tool cover -func="$env:TEMP\chat-coverage.out"
-go tool cover -html="$env:TEMP\chat-coverage.out"
-```
-
-`-coverpkg` учитывает вызовы из других пакетов. Итоговый процент показывает
-строка `total`. CLI миграций запускается отдельным процессом и в этот
-`coverprofile` не попадает.
-
-## Форматирование и статические проверки
-
-```powershell
-gofmt -w .
-go vet ./...
-go vet -tags=integration ./tests/integration
-```
-
-[CI](CONTRIBUTING.md#ci) проверяет оба серверных набора с `-race`. Для
-локального запуска race detector на Windows нужен поддерживаемый
-C-компилятор.

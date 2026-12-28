@@ -1,8 +1,45 @@
 # Docker
 
-Команды выполняются в PowerShell из корня репозитория. Подготовка `.env`,
-запуск сервера на хосте и запуск Vite описаны в
-[быстром запуске](../README.md#быстрый-запуск).
+PowerShell из корня репозитория, для backup и restore — 7.4+.
+[Подготовка `.env` и быстрый запуск](../README.md#быстрый-запуск).
+
+| Профиль | Compose-файл | Назначение |
+| --- | --- | --- |
+| Production (`chat`) | [`docker-compose.yml`](docker-compose.yml) | Готовое приложение с web-интерфейсом и автоматическими миграциями. |
+| Development (`chat-dev`) | [`docker-compose.dev.yml`](docker-compose.dev.yml) | Backend, PostgreSQL и Compose Watch. |
+| Тесты | [`docker-compose.test.yml`](docker-compose.test.yml) | Дополнение к development и production для изоляции тестовых портов. |
+| Swagger UI (`chat-swagger`) | [`docker-compose.swagger.yml`](docker-compose.swagger.yml) | Просмотр OpenAPI. |
+| Логи (`chat-logs`) | [`docker-compose.logs.yml`](docker-compose.logs.yml) | Vector, Elasticsearch и Kibana. |
+
+[Production](#production) · [Development](#development) ·
+[Резервное копирование](#резервное-копирование) ·
+[Восстановление](#пробное-восстановление) · [Обновление](#обновление-приложения) ·
+[Диагностика](#диагностика-запуска)
+
+## Production
+
+Порт 8080 используется по умолчанию. При одновременной работе с development
+можно задать другой порт через `CHAT_PROD_HTTP_PORT` в `.env` или перед
+запуском в терминале, например `$env:CHAT_PROD_HTTP_PORT = '8084'`.
+
+```powershell
+$prod = @('--env-file', '.env', '-f', 'docker/docker-compose.yml')
+docker compose @prod up --build -d
+docker compose @prod ps -a
+$prodUrl = "http://$(docker compose @prod port app 8080)"
+curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$prodUrl/api/health"
+```
+
+Ожидаются `healthy` у PostgreSQL, `Exited (0)` у `migrate`, `Up` у `app`
+и `{"status":"ok"}` от API. Интерфейс доступен по `$prodUrl`. Compose собирает
+`chat:local` с backend, миграциями и frontend. Веб-интерфейс и API работают
+на одном origin, для локального HTTP у cookie отключён `Secure`.
+
+Остановка стенда с сохранением томов.
+
+```powershell
+docker compose @prod down
+```
 
 ## Development
 
@@ -10,16 +47,16 @@
 Compose 2.23+. При подготовке `.env` для локального стенда используются
 `POSTGRES_SSLMODE=disable` и `SESSION_COOKIE_SECURE=false`.
 
-По умолчанию API публикуется на порту 8080. Если он занят, в терминале
-запуска задаётся другой порт, например `$env:CHAT_DEV_HTTP_PORT = '8083'`.
+По умолчанию API публикуется на порту 8080. Другой порт можно задать в
+`.env` или в терминале запуска, например `$env:CHAT_DEV_HTTP_PORT = '8083'`.
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.dev.yml up --build --watch
 ```
 
 Compose Watch пересобирает приложение при изменениях кода. Изменения `.env`
-применяются после остановки и повторного запуска. Из отдельного терминала
-можно проверить API и применить миграции.
+применяются после повторного запуска. В отдельном терминале проверьте API
+и примените миграции.
 
 ```powershell
 $dev = @('--env-file', '.env', '-f', 'docker/docker-compose.dev.yml')
@@ -38,13 +75,13 @@ docker compose @dev exec -T app go run ./cmd/migrate up
 
 | Настройка | Значение в Compose |
 | --- | --- |
-| `HTTP_ADDR` | `:8080` внутри контейнера. Публикация HTTP только на loopback |
-| `POSTGRES_HOST`, `POSTGRES_PORT` | `postgres:5432` внутри сети Compose |
-| `STORAGE_DIR` | `/app/storage`, том `storage`. Каталог `storage/` на хосте относится к запуску вне контейнера |
-| `stop_grace_period` | 15 секунд для остановки приложения |
+| HTTP | `:8080` в контейнере, публикация на loopback. |
+| PostgreSQL | `postgres:5432`, том `postgres_data`. |
+| Файлы | `/app/storage`, том `storage`; каталог `storage/` на хосте используется вне контейнера. |
+| Production | `chat:local`, пользователь `10001:10001`, frontend в `/app/frontend`. |
+| Остановка | `stop_grace_period` 15 секунд. |
 
-`.env` передаётся контейнерам при запуске. Общие параметры описаны в
-[конфигурации](../README.md#конфигурация).
+[Общие параметры](../README.md#конфигурация).
 
 ## База данных
 
@@ -53,11 +90,18 @@ docker compose @dev exec -T app go run ./cmd/migrate up
 подключается к `postgres:5432`. `POSTGRES_USER` получает права superuser
 при инициализации PostgreSQL в обоих стендах.
 
-Для подключения через `psql` значения `-U`, `-d` и пароль берутся из `.env`.
-В примере пользователь и база называются `chat`.
+Для диагностики через `psql` значения `-U`, `-d` и пароль берутся из `.env`.
+В примере пользователь и база называются `chat`. Для production используйте
+`docker-compose.yml`. Запросы к рабочим данным выполняйте в режиме чтения.
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.dev.yml exec postgres psql -h 127.0.0.1 -U chat -d chat -W
+```
+
+```sql
+BEGIN READ ONLY;
+-- диагностические SELECT
+ROLLBACK;
 ```
 
 ## Остановка и данные
@@ -69,10 +113,12 @@ docker compose --env-file .env -f docker/docker-compose.dev.yml exec postgres ps
 docker compose --env-file .env -f docker/docker-compose.dev.yml down
 ```
 
-Тома `postgres_data` и `storage` хранят базу и файлы между запусками.
-**`down --volumes` удаляет оба тома вместе с данными.** Параметры базы,
-пользователя и пароля применяются при первом создании пустого тома.
-Смена основной версии PostgreSQL требует миграции данных.
+Тома `postgres_data` и `storage` хранят базу и файлы между запусками,
+отдельно для production и development. **`down --volumes` удаляет оба тома
+вместе с данными выбранного проекта.** Перед сбросом сохраните проверенную
+резервную копию. Параметры базы, пользователя и пароля применяются при
+первом создании пустого тома. Смена основной версии PostgreSQL требует
+миграции данных.
 
 ## Переход на новую структуру хранилища
 
@@ -100,9 +146,10 @@ Move-Item -LiteralPath storage/files -Destination storage/users/photos
 $compose = @('--env-file', '.env', '-f', 'docker/docker-compose.yml')
 docker compose @compose stop app
 docker compose @compose build app
-docker compose @compose run --rm --no-deps -T --entrypoint sh app -ec 'cd /app/storage; mkdir -p users/photos; for file in *; do [ -f "$file" ] || continue; [ ! -e "users/photos/$file" ] || exit 1; mv -- "$file" users/photos/; done'
+docker compose @compose run --rm --no-deps -T --entrypoint sh app -ec 'cd /app/storage; mkdir -p users/photos; for file in *; do [ -f "$file" ] || continue; [ ! -e "users/photos/$file" ] || exit 1; done; for file in *; do [ -f "$file" ] || continue; mv -- "$file" users/photos/; done'
 ```
 
+Перед переносом команда проверяет конфликты имён для всех файлов.
 После успешного переноса запустите приложение обычным способом. Для старого
 архива фотографий также требуется перенос после распаковки в корень тома.
 
@@ -117,46 +164,19 @@ docker compose -f docker/docker-compose.swagger.yml up
 ```
 
 Спецификация доступна по адресу <http://localhost:8081/#/>. Остановка —
-`Ctrl+C`. Swagger UI и API работают на разных origin. CORS для API
+`Ctrl+C`, удаление контейнера —
+`docker compose -f docker/docker-compose.swagger.yml down`. Swagger UI и API работают на разных origin. CORS для API
 не настроен, поэтому **Try it out** может завершиться ошибкой браузера.
 Для запросов подходят интерфейс Chat и `curl.exe`.
 
-## Production
+## Резервное копирование
 
-Порт 8080 используется по умолчанию. При одновременной работе с development
-можно задать другой порт через `CHAT_PROD_HTTP_PORT` в `.env` или перед
-запуском в терминале, например `$env:CHAT_PROD_HTTP_PORT = '8084'`.
+Копия PostgreSQL (`chat.dump`) и всего тома (`storage.tar.gz`) хранится
+в защищённом каталоге вне Docker-томов.
 
-```powershell
-$prod = @('--env-file', '.env', '-f', 'docker/docker-compose.yml')
-docker compose @prod up --build -d
-docker compose @prod ps -a
-$prodUrl = "http://$(docker compose @prod port app 8080)"
-curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$prodUrl/api/health"
-```
+### Подготовка
 
-Ожидаются `healthy` у PostgreSQL, `Exited (0)` у `migrate`, `Up` у `app`
-и `{"status":"ok"}` от API. Интерфейс доступен по `$prodUrl`. Compose собирает
-`chat:local` с сервером, миграциями и фронтендом. У проектов `chat` и
-`chat-dev` отдельные тома. Для локального HTTP у cookie отключён `Secure`.
-
-Драйвер `local` ротирует логи `app`, `migrate` и `postgres`, до пяти
-файлов по 10 МБ на контейнер.
-
-```powershell
-docker inspect --format '{{json .HostConfig.LogConfig}}' (docker compose @prod ps -aq)
-docker compose @prod logs postgres migrate app
-```
-
-Остановка стенда с сохранением томов.
-
-```powershell
-docker compose @prod down
-```
-
-### Резервное копирование
-
-Нужны PowerShell 7.4+ и работающий production-стенд. В `$source` указывается
+Выполните команды на работающем production-стенде. В `$source` указывается
 имя исходного Compose-проекта, стандартное — `chat`.
 
 ```powershell
@@ -175,10 +195,13 @@ New-Item -ItemType Directory -Path $backupDir | Out-Null
 $keepAppStopped = $false
 ```
 
-Для пробного восстановления нужны пользователь с аватаром, доступная ему
-переписка и локальный JPEG или PNG. Следующий блок отправляет контрольное
-сообщение с изображением и сохраняет данные для проверки восстановления.
-Эти действия нужны только для пробного восстановления.
+### Контрольные данные для пробного восстановления
+
+Этот блок нужен для полной сквозной проверки после восстановления. Для
+обычного резервного копирования переходите к [созданию копии](#создание-копии).
+
+Нужны пользователь с аватаром, доступная ему переписка и локальный JPEG или PNG.
+Команды отправляют контрольное сообщение, сохраняют метаданные и хеши файлов.
 
 ```powershell
 $credential = Get-Credential -Message 'Пользователь Chat с контрольным сообщением и аватаром'
@@ -215,10 +238,11 @@ if ($fileHash -ne (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).
 $fileMetadata = $message.file | ConvertTo-Json -Depth 5 -Compress
 ```
 
+### Создание копии
+
 На время копирования `app` останавливается, PostgreSQL продолжает работать.
-`chat.dump` и `storage.tar.gz` сохраняются вместе в `$backupDir`.
-Архив содержит весь том `storage`, включая `users/photos` и
-`conversations/files`. Метаданные файлов сохраняются в дампе PostgreSQL.
+В это время не изменяйте данные напрямую в БД или томе. Метаданные файлов
+входят в дамп, аватары и оригиналы файлов сообщений — в архив storage.
 
 ```powershell
 docker compose @source stop app
@@ -232,6 +256,16 @@ try {
         --volume "${backupDir}:/backup" `
         --mount "type=volume,source=$storageVolume,target=/storage,readonly" `
         $appImage tar -czf /backup/storage.tar.gz -C /storage .
+    docker compose @source run --rm --no-deps -T --entrypoint pg_restore `
+        --volume "${backupDir}:/backup:ro" postgres --list /backup/chat.dump | Out-Null
+    docker run --rm --user 0:0 --volume "${backupDir}:/backup:ro" `
+        $appImage tar -tzf /backup/storage.tar.gz | Out-Null
+
+    @{
+        image_id = $appImage
+        database_sha256 = (Get-FileHash (Join-Path $backupDir 'chat.dump') -Algorithm SHA256).Hash
+        storage_sha256 = (Get-FileHash (Join-Path $backupDir 'storage.tar.gz') -Algorithm SHA256).Hash
+    } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $backupDir 'backup-info.json') -Encoding utf8
     $backupComplete = $true
 } finally {
     if (-not $keepAppStopped -or -not $backupComplete) {
@@ -240,11 +274,41 @@ try {
 }
 ```
 
-### Пробное восстановление
+Сценарий проверяет читаемость дампа и архива, сохраняет их SHA-256 и ID образа
+в `backup-info.json`. Храните эти три файла вместе. Полноценная проверка
+согласованности данных выполняется восстановлением в отдельном проекте.
 
-Используются та же сессия PowerShell, тот же `.env` и образ `chat:local`
-исходного приложения. Отдельный Compose-проект создаёт пустые тома.
-В примере используется свободный порт 8082.
+## Пробное восстановление
+
+Восстанавливайте данные в новый Compose-проект с пустыми томами и прежней
+версией приложения. Используйте конфигурацию PostgreSQL исходного стенда.
+В примере порт 8082 должен быть свободен.
+
+### Проверка копии
+
+В той же сессии доступен `$backupDir`. При восстановлении позднее задайте
+путь к сохранённому каталогу, включите обработку ошибок и загрузите метаданные.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+# $backupDir = (Resolve-Path '<каталог резервной копии>').Path
+$backupInfo = Get-Content -Raw (Join-Path $backupDir 'backup-info.json') | ConvertFrom-Json
+$appImage = $backupInfo.image_id
+if ((Get-FileHash (Join-Path $backupDir 'chat.dump') -Algorithm SHA256).Hash -ne $backupInfo.database_sha256 -or
+    (Get-FileHash (Join-Path $backupDir 'storage.tar.gz') -Algorithm SHA256).Hash -ne $backupInfo.storage_sha256) {
+    throw 'Контрольные суммы резервной копии не совпадают'
+}
+```
+
+Для старой копии без `backup-info.json` пропустите сверку хешей и укажите
+`$appImage` по исходному образу. Проверка данных выполняется восстановлением.
+
+Для восстановления после обновления сохраните прежний образ. В отдельном
+окружении его можно перенести через `docker image save` / `docker image load`
+и назначить тег `chat:local` по сохранённому `image_id`.
+
+### Развёртывание восстановленной копии
 
 ```powershell
 if ((docker image inspect --format '{{.Id}}' chat:local) -ne $appImage) {
@@ -265,7 +329,7 @@ docker compose @restore run --rm --no-deps -T --user 0:0 `
 $sourcePortSetting = $env:CHAT_PROD_HTTP_PORT
 try {
     $env:CHAT_PROD_HTTP_PORT = '8082'
-    docker compose @restore up -d
+    docker compose @restore up -d --no-build
     docker compose @restore ps -a
     $restoreUrl = "http://$(docker compose @restore port app 8080)"
     curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$restoreUrl/api/health"
@@ -274,10 +338,12 @@ try {
 }
 ```
 
-После запуска восстановленного проекта проверяются контрольное сообщение,
-метаданные изображения и SHA-256 обоих файлов. Используются данные из блока
-перед резервным копированием. Курсор `after_id` позволяет получить нужное
-сообщение независимо от количества более новых записей.
+### Проверка данных
+
+После готовности API откройте `$restoreUrl` в браузере, проверьте вход и
+существующие переписки. Если [контрольные данные](#контрольные-данные-для-пробного-восстановления)
+подготовлены в этой сессии, дополнительно проверьте сообщение, метаданные
+изображения и SHA-256 файлов.
 
 ```powershell
 Invoke-RestMethod "$restoreUrl/api/auth/login" -Method Post -ContentType 'application/json' `
@@ -308,15 +374,16 @@ if ((Get-FileHash $restoredPhoto -Algorithm SHA256).Hash -ne $photoHash) {
 }
 ```
 
-Очистка удаляет контейнеры и тома только проекта `chat-restore-...`.
+После проверки пробную копию можно удалить. Перед командой проверьте значение
+`$restoreProject`. Данные проекта `chat-restore-...` будут удалены.
 
 ```powershell
 docker compose @restore down --volumes
 ```
 
-### Обновление приложения
+## Обновление приложения
 
-1. Создать [резервную копию](#резервное-копирование) на текущей версии.
+1. Создать и проверить [резервную копию](#резервное-копирование) на текущей версии.
    Перед `stop app` задать `$keepAppStopped = $true`, чтобы после успешного
    копирования приложение осталось остановленным.
 2. Обновить код в той же сессии. Для обновления текущей ветки из удалённого
@@ -332,8 +399,9 @@ $sourceUrl = "http://$(docker compose @source port app 8080)"
 curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$sourceUrl/api/health"
 ```
 
-После `Exited (0)` у `migrate` и успешного ответа API проверяются вход
-существующего пользователя и история. При сбое миграции причина доступна
+После `Exited (0)` у `migrate` и успешного ответа API проверьте вход,
+историю и файлы существующего пользователя. Сохраняйте резервную копию и
+прежний образ до завершения проверки. При сбое миграции причина доступна
 в `docker compose @source logs migrate`. Для отката после изменения схемы
 копия восстанавливается в чистом окружении с предыдущей версией Chat.
 
@@ -341,43 +409,46 @@ curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 "$sour
 
 ### HTTP-порт занят
 
-При `port is already allocated` команды показывают опубликованные порты
-контейнеров и процесс, слушающий 8080.
-
 ```powershell
 docker ps --format 'table {{.Names}}\t{{.Ports}}'
 Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Другой порт задаётся через `CHAT_PROD_HTTP_PORT` для [production](#production)
-или `CHAT_DEV_HTTP_PORT` для [development](#development).
+Другой порт задаётся через `CHAT_PROD_HTTP_PORT` или `CHAT_DEV_HTTP_PORT`.
 
 ### Приложение не запустилось после миграций
-
-С массивом `$prod` из раздела [Production](#production) проверяются
-состояния контейнеров и логи.
 
 ```powershell
 docker compose @prod ps -a
 docker compose @prod logs --tail 50 postgres migrate app
 ```
 
-Если PostgreSQL готова и `migrate` завершился с кодом 0, причина сбоя
-запуска видна в логе `app`.
+Проверьте готовность PostgreSQL, код завершения `migrate` и лог `app`.
 
 ### Vite открывается, API недоступен
-
-С массивом `$dev` из раздела [Development](#development) проверяется API
-напрямую.
 
 ```powershell
 $devUrl = "http://$(docker compose @dev port app 8080)"
 curl.exe -fsS "$devUrl/health"
 ```
 
-Если прямой запрос проходит, проверяется `/api/health` на адресе Vite.
-При ошибке `CHAT_DEV_HTTP_PORT` в терминале Vite сверяется с портом из
-`$devUrl`. Изменение применяется после перезапуска Vite.
+Если прямой запрос проходит, проверьте `/api/health` на адресе Vite,
+сверьте `CHAT_DEV_HTTP_PORT` с портом из `$devUrl` и перезапустите Vite.
+
+## Логи контейнеров
+
+Сервисы production пишут логи в stdout и stderr. Драйвер `local` ротирует
+их до пяти файлов по 10 МБ на контейнер. Для просмотра и проверки параметров
+используйте `$prod` или `$dev` из разделов запуска.
+
+```powershell
+docker compose @prod logs --tail 100 postgres migrate app
+docker compose @dev logs -f app
+docker inspect --format '{{json .HostConfig.LogConfig}}' (docker compose @prod ps -aq)
+```
+
+Файлы логов управляются Docker, резервная копия данных их не включает.
+[Поиск HTTP-запроса по X-Request-ID](../README.md#логи).
 
 ## Сбор логов через Vector
 

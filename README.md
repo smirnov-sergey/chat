@@ -1,47 +1,61 @@
 # Chat
 
-Chat — веб-мессенджер для самостоятельного развёртывания. В нём доступны
-личные диалоги, небольшие группы и «Избранное». Сообщения доставляются
-в реальном времени, поддерживаются подтверждения прочтения, поиск,
-редактирование, удаление и уведомления об упоминаниях.
+Chat — веб-мессенджер для самостоятельного развёртывания. Пользователи могут
+общаться в реальном времени, вести личные и групповые переписки и возвращаться
+к сохранённой истории.
 
-[Быстрый запуск](#быстрый-запуск) · [API](#api) · [Тестирование](#тестирование) · [Документация](#документация)
+[Быстрый запуск](#быстрый-запуск) · [Разработка](#разработка) · [API](#api) ·
+[Тестирование](#тестирование) · [Документация](#документация)
+
+## Возможности
+
+Диалоги, группы, приглашения, «Избранное», профиль и уведомления. Текстовые
+сообщения доставляются в реальном времени, доступны поиск, редактирование,
+удаление и подтверждения прочтения. API уже поддерживает JPEG и PNG с подписью.
+[Текущее состояние и дальнейшие задачи](docs/ROADMAP.md)
 
 ## Быстрый запуск
 
-Для локального запуска готового приложения нужен Docker Compose. Команды
+Нужны Docker Desktop с Linux containers и Docker Compose. Команды
 выполняются в PowerShell из корня репозитория.
+
+Перед первым запуском создайте конфигурацию из шаблона:
 
 ```powershell
 if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env-example .env }
 ```
 
-В корневом `.env` обязательны `POSTGRES_DB`, `POSTGRES_USER`,
-`POSTGRES_PASSWORD` и `MAX_PHOTO_SIZE` в байтах (например, `5242880` для 5 МиБ).
+[Шаблон](.env-example) содержит параметры локального стенда. Установите
+собственный `POSTGRES_PASSWORD` до первой инициализации PostgreSQL.
 
 ### Production
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.yml up --build -d
-curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/api/health
+curl.exe -fsS --retry 20 --retry-connrefused --retry-delay 1 --max-time 5 http://127.0.0.1:8080/api/health
 ```
 
-Compose применяет миграции и запускает веб-интерфейс вместе с API.
-После ответа `{"status":"ok"}` Chat доступен по адресу <http://127.0.0.1:8080/>.
-[Смена порта, остановка и обновление](docker/README.md#production)
+После ответа `{"status":"ok"}` откройте <http://127.0.0.1:8080/> и
+зарегистрируйтесь. Compose применяет миграции и запускает веб-интерфейс
+вместе с API на одном адресе.
+
+Production-стенд публикует HTTP на loopback. PostgreSQL работает внутри
+сети Compose. Пользовательские данные и файлы сохраняются в отдельных
+томах `postgres_data` и `storage`.
+
+[Смена порта и остановка](docker/README.md#production) ·
+[Обновление](docker/README.md#обновление-приложения) ·
+[Резервное копирование](docker/README.md#резервное-копирование) ·
+[Восстановление](docker/README.md#пробное-восстановление)
+
+## Разработка
 
 ### Backend для локальной разработки
 
 Запуск сервера на хосте требует версии из [go.mod](go.mod) или новее.
-В дополнение к общим параметрам в `.env` нужны следующие значения.
-
-```dotenv
-POSTGRES_HOST=127.0.0.1
-POSTGRES_PORT=5432
-POSTGRES_SSLMODE=disable
-STORAGE_DIR=storage
-SESSION_COOKIE_SECURE=false
-```
+Используйте параметры локального стенда из `.env-example`:
+`POSTGRES_HOST=127.0.0.1`, `POSTGRES_PORT=5432`, `POSTGRES_SSLMODE=disable`,
+`STORAGE_DIR=storage`, `SESSION_COOKIE_SECURE=false`.
 
 ```powershell
 docker compose --env-file .env -f docker/docker-compose.dev.yml up -d --wait postgres
@@ -49,29 +63,33 @@ go run ./cmd/migrate up
 go run ./cmd/chat
 ```
 
-Проверка сервера выполняется из отдельного терминала. Запрос
-`curl.exe -fsS http://127.0.0.1:8080/health` возвращает `{"status":"ok"}`.
-[Запуск backend в контейнере с Compose Watch](docker/README.md#development)
+Проверка из отдельного терминала:
+
+```powershell
+curl.exe -fsS http://127.0.0.1:8080/health
+```
+
+Альтернативный сценарий — [backend в контейнере с Compose Watch](docker/README.md#development).
 
 ### Frontend
 
 Для разработки интерфейса нужна версия Node.js из
-[frontend/.node-version](frontend/.node-version). Vite запускается из отдельного
-терминала после запуска backend и применения миграций.
+[frontend/.node-version](frontend/.node-version). После запуска backend
+и применения миграций откройте отдельный терминал.
 
 ```powershell
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run dev
 ```
 
-Адрес интерфейса указан в выводе Vite. При нестандартном порте backend в том же
-терминале перед запуском Vite задаётся `CHAT_DEV_HTTP_PORT`.
-[Устройство интерфейса](docs/FRONTEND_DESIGN.md)
+Адрес интерфейса указан в выводе Vite. Запросы к `/api` проксируются на
+backend. При нестандартном порте задайте `CHAT_DEV_HTTP_PORT` перед запуском
+Vite. [Устройство интерфейса](docs/FRONTEND_DESIGN.md)
 
-#### Собранный фронтенд вместе с Go
+#### Собранный frontend вместе с backend
 
-Для локальной раздачи собранного интерфейса нужны установленные npm-зависимости,
-запущенная PostgreSQL, применённые миграции и свободный HTTP-порт.
+Нужны установленные npm-зависимости, запущенная PostgreSQL, применённые
+миграции и свободный HTTP-порт.
 
 ```powershell
 npm.cmd --prefix frontend run build
@@ -82,18 +100,21 @@ go run ./cmd/chat
 ## Конфигурация
 
 Переменные окружения имеют приоритет над `.env`. Файл читается из рабочей
-директории. Имена параметров собраны в [.env-example](.env-example).
+директории. Полный список параметров — в [.env-example](.env-example).
 
 | Параметр | Назначение |
 | --- | --- |
 | `HTTP_ADDR` | HTTP-адрес. По умолчанию `127.0.0.1:8080`. |
 | `LOG_LEVEL` | Минимальный уровень логов. Допустимы `DEBUG`, `INFO`, `WARN`, `ERROR`. По умолчанию `INFO`. |
 | `SESSION_COOKIE_SECURE` | По умолчанию `true`. Для локального HTTP используется `false`. |
-| `STORAGE_DIR`, `MAX_PHOTO_SIZE` | Обязательные параметры для сервера и миграций. Корень файлового хранилища и предел размера фото профиля в байтах. Фото хранятся в `users/photos/`. |
-| `MAX_FILE_SIZE` | Предел размера одного вложения в байтах. По умолчанию `10485760` (10 МиБ). Путь хранения файлов переписок — `conversations/files/` внутри `STORAGE_DIR`. |
+| `POSTGRES_*` | Параметры подключения к PostgreSQL. |
+| `STORAGE_DIR` | Обязательный корень файлового хранилища. Фото находятся в `users/photos/`, файлы переписок — в `conversations/files/`. |
+| `MAX_PHOTO_SIZE` | Обязательный предел размера фотографии профиля в байтах. |
+| `MAX_FILE_SIZE` | Предел размера файла сообщения в байтах. По умолчанию `10485760` (10 МиБ). |
 | `FRONTEND_DIR` | Путь к собранному интерфейсу. По умолчанию пуст. |
 
-[Конфигурация Compose](docker/README.md#что-настроено) · [Настройки PostgreSQL](docker/README.md#база-данных)
+[Конфигурация Compose](docker/README.md#что-настроено) ·
+[Настройки PostgreSQL](docker/README.md#база-данных)
 
 При обновлении со старой структуры хранилища сначала перенесите фотографии
 по [инструкции](docker/README.md#переход-на-новую-структуру-хранилища).
@@ -108,21 +129,32 @@ docker compose --env-file .env -f docker/docker-compose.yml logs --no-color --no
     Select-String -SimpleMatch '<X-Request-ID из ответа>'
 ```
 
-[Диагностика запуска](docker/README.md#диагностика-запуска) · [Сбор логов через Vector](docker/README.md#сбор-логов-через-vector)
+[Диагностика запуска](docker/README.md#диагностика-запуска) ·
+[Сбор логов через Vector](docker/README.md#сбор-логов-через-vector)
 
 ## API
 
-[OpenAPI](docs/openapi.yaml) · [Запуск и ограничения Swagger UI](docker/README.md#swagger-ui)
+HTTP-контракт описан в [OpenAPI](docs/openapi.yaml), включая маршруты,
+схемы запросов и ответов, ошибки и события SSE.
+[Запуск и ограничения Swagger UI](docker/README.md#swagger-ui).
 
 ## Тестирование
 
-[Тестовое окружение и команды проверок](docs/TESTING.md)
+Полный локальный прогон из корня репозитория:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-all.ps1
+```
+
+Скрипт проверяет backend, frontend и браузерные сценарии в изолированных
+Compose-окружениях. Также доступна конфигурация GoLand **All tests**.
+[Требования, состав прогона и отдельные команды](docs/TESTING.md).
 
 ## Документация
 
-- **Эксплуатация.** [Docker, обновление и восстановление](docker/README.md) · [Миграции](migrations/README.md)
-- **Разработка.** [Архитектура](docs/ARCHITECTURE.md) · [Доменная модель](docs/DOMAIN_MODEL.md) · [Веб-интерфейс](docs/FRONTEND_DESIGN.md) · [Правила разработки](docs/CONTRIBUTING.md)
-- **Проект.** [Roadmap](docs/ROADMAP.md) · [Дальнейшие возможности](docs/FEATURE_DESIGN.md) · [Видение проекта](docs/vision.md)
+- Эксплуатация — [Docker](docker/README.md), [миграции](migrations/README.md).
+- Разработка — [архитектура](docs/ARCHITECTURE.md), [доменная модель](docs/DOMAIN_MODEL.md), [frontend](docs/FRONTEND_DESIGN.md), [правила](docs/CONTRIBUTING.md), [тестирование](docs/TESTING.md).
+- Продукт — [Roadmap](docs/ROADMAP.md), [Future Design](docs/FEATURE_DESIGN.md), [Vision](docs/vision.md).
 
 ## Copyright
 
