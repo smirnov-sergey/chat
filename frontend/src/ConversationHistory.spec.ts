@@ -81,6 +81,12 @@ async function openHistory(isVisible = true, conversationType: ConversationSumma
   return wrapper
 }
 
+async function selectMessageFile(wrapper: Awaited<ReturnType<typeof openHistory>>, file: File) {
+  const input = wrapper.get<HTMLInputElement>('.message-file-picker input[type="file"]')
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
+  await input.trigger('change')
+}
+
 test.each(['direct', 'group', 'personal'] as const)('opens and closes message search in %s history', async (type) => {
   const fetchMock = stubFetch([savedMessage])
   // jsdom invalidates computed styles only for elements attached to the document.
@@ -1523,6 +1529,134 @@ test('submits the draft only on an unmodified Enter outside IME composition', as
   expect(field.element.value).toBe('')
 })
 
+test.each(['', '  Фото с прогулки  '])('sends an image with caption %j and clears the composer after confirmation', async (text) => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const fileMetadata = { ...messageImageFile, filename: file.name, size: file.size }
+  let confirmSend!: (response: Response) => void
+  const fetchMock = stubFetch().mockReturnValueOnce(new Promise<Response>((resolve) => { confirmSend = resolve }))
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  const send = wrapper.get('form button[type="submit"]')
+
+  expect(send.attributes('disabled')).toBeDefined()
+  await selectMessageFile(wrapper, file)
+  expect(field.attributes('required')).toBeUndefined()
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+  expect(send.attributes('disabled')).toBeUndefined()
+  await field.setValue(text)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  const request = fetchMock.mock.calls[1][0]
+  const body = await request.formData()
+  const uploaded = body.get('file')
+  const clientMessageId = body.get('client_message_id')
+  expect(request.method).toBe('POST')
+  expect(request.headers.get('Content-Type')).toMatch(/^multipart\/form-data; boundary=/)
+  expect(body.get('text')).toBe(text)
+  expect(clientMessageId).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/))
+  if (uploaded === null || typeof uploaded === 'string') {
+    throw new Error('Expected uploaded image')
+  }
+  expect(uploaded.size).toBe(file.size)
+  expect(uploaded.type).toBe(file.type)
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+  expect(wrapper.get('.message-file-picker input').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[aria-label="Убрать изображение"]').attributes('disabled')).toBeDefined()
+  expect(field.attributes('disabled')).toBeDefined()
+
+  confirmSend(Response.json({ ...savedMessage, text, client_message_id: clientMessageId, file: fileMetadata }, { status: 201 }))
+  await flushPromises()
+
+  expect(field.element.value).toBe('')
+  expect(field.attributes('required')).toBeDefined()
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.get('[data-message-id="12"] .message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(wrapper.find('.message-text').exists()).toBe(text !== '')
+  expect(send.attributes('disabled')).toBeDefined()
+})
+
+test.each([
+  { status: 400, error: 'Проверьте изображение JPEG или PNG и подпись.' },
+  { status: 413, error: 'Превышен допустимый размер файла или сообщения.' },
+  { status: 415, error: 'Проверьте изображение JPEG или PNG и подпись.' },
+])('preserves the selected image and caption after HTTP $status', async ({ status, error }) => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  stubFetch().mockResolvedValueOnce(Response.json({ error: 'upload failed' }, { status }))
+  const wrapper = await openHistory()
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toBe(error)
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+  expect(wrapper.get('.message-file-picker input').attributes('disabled')).toBeUndefined()
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeUndefined()
+})
+
+test.each([
+  { change: 'none', reuseId: true },
+  { change: 'caption', reuseId: false },
+  { change: 'file', reuseId: false },
+])('retries an unconfirmed image send with $change changed', async ({ change, reuseId }) => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const replacement = new File(['other image'], 'other.png', { type: 'image/png' })
+  const fetchMock = stubFetch()
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockImplementationOnce(async (request) => {
+      const body = await request.clone().formData()
+      const selectedFile = change === 'file' ? replacement : file
+      return Response.json({
+        ...savedMessage,
+        text: body.get('text'),
+        client_message_id: body.get('client_message_id'),
+        file: { ...messageImageFile, filename: selectedFile.name, size: selectedFile.size },
+      }, { status: 201 })
+    })
+  const wrapper = await openHistory()
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const first = await fetchMock.mock.calls[1][0].formData()
+
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
+  if (change === 'caption') await wrapper.get('textarea').setValue('Новая подпись')
+  if (change === 'file') await selectMessageFile(wrapper, replacement)
+
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const retry = await fetchMock.mock.calls[2][0].formData()
+  expect(retry.get('client_message_id') === first.get('client_message_id')).toBe(reuseId)
+  expect(retry.get('text')).toBe(change === 'caption' ? 'Новая подпись' : '')
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.get('textarea').element.value).toBe('')
+  expect(wrapper.find('.message-image').exists()).toBe(true)
+})
+
+test('removes a selected image without clearing the text draft', async () => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const fetchMock = stubFetch().mockImplementationOnce(async (request) => {
+    const body = await request.clone().json()
+    return Response.json({ ...savedMessage, text: body.text, client_message_id: body.client_message_id }, { status: 201 })
+  })
+  const wrapper = await openHistory()
+  await wrapper.get('textarea').setValue(draft)
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('[aria-label="Убрать изображение"]').trigger('click')
+
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(wrapper.get('textarea').attributes('required')).toBeDefined()
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  const request = fetchMock.mock.calls[1][0]
+  expect(request.headers.get('Content-Type')).toBe('application/json')
+  expect((await request.json()).text).toBe(draft)
+})
+
 test('shows the saved message and clears the draft after the server confirms the send', async () => {
   let confirmSend: (response: Response) => void = () => {
     throw new Error('Send response is not pending')
@@ -1641,7 +1775,7 @@ test.each([
   if (edit !== undefined) {
     await wrapper.get('textarea').setValue(edit)
   }
-  await wrapper.get('form button[type="button"]').trigger('click')
+  await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 
   expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET', 'GET'])
@@ -1803,7 +1937,7 @@ test.each([
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
-  await wrapper.get('form button[type="button"]').trigger('click')
+  await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 
   expect(wrapper.get('textarea').element.value).toBe(draft)

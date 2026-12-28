@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { getCurrentUser } from './api/auth'
 import ConversationMessageSearch from './ConversationMessageSearch.vue'
 import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageEditingDialog from './MessageEditingDialog.vue'
+import MessageFilePicker from './MessageFilePicker.vue'
 import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
@@ -25,7 +26,7 @@ import {
 type HistoryState =
   | { status: 'loading' | 'error' }
   | { status: 'ready'; messages: ConversationMessage[]; nextCursor: number | null }
-type SendAttempt = { text: string; clientMessageId: string }
+type SendAttempt = { text: string; file: File | null; clientMessageId: string }
 
 const messageDate = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 const messageTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit' })
@@ -115,6 +116,8 @@ const messagesForDisplay = computed(() => {
 })
 const controller = new AbortController()
 const draft = ref('')
+const selectedFile = shallowRef<File | null>(null)
+const hasDraft = computed(() => draft.value !== '' || selectedFile.value !== null)
 const pendingAction = ref<'sending' | 'loading-older' | null>(null)
 const olderLoadFailed = ref(false)
 const newLoadFailed = ref(false)
@@ -531,7 +534,7 @@ function positionHistory() {
   }
 }
 
-watch([messagesForDisplay, () => props.isVisible], ([, visible], [, wasVisible]) => {
+watch([messagesForDisplay, () => props.isVisible, selectedFile], ([, visible], [, wasVisible]) => {
   if (!visible || searchOpen.value) {
     return
   }
@@ -769,8 +772,8 @@ async function refreshHistory() {
   if (!message) {
     return
   }
-  if (message.edited_at) {
-    // The server can verify the original text of an edited message.
+  if (attempt.file !== null || message.file || message.edited_at) {
+    // The server verifies the original content, including the file checksum.
     await submitMessage(attempt, message.id)
   } else if (message.text === attempt.text) {
     confirmSendAttempt(attempt, true)
@@ -781,8 +784,9 @@ function confirmSendAttempt(attempt: SendAttempt, recovered: boolean) {
   unconfirmedSend = null
   sendError.value = null
   sendRecovered.value = recovered
-  if (draft.value === attempt.text) {
+  if (draft.value === attempt.text && selectedFile.value === attempt.file) {
     draft.value = ''
+    selectedFile.value = null
   }
 }
 
@@ -916,13 +920,13 @@ function handleEnter(event: KeyboardEvent) {
 
 async function send() {
   const history = state.value
-  if (history.status !== 'ready' || draft.value === '' || pendingAction.value !== null) {
+  if (history.status !== 'ready' || !hasDraft.value || pendingAction.value !== null) {
     return
   }
 
-  const attempt = unconfirmedSend?.text === draft.value
+  const attempt = unconfirmedSend?.text === draft.value && unconfirmedSend.file === selectedFile.value
     ? unconfirmedSend
-    : { text: draft.value, clientMessageId: crypto.randomUUID() }
+    : { text: draft.value, file: selectedFile.value, clientMessageId: crypto.randomUUID() }
   await submitMessage(attempt)
 }
 
@@ -936,7 +940,9 @@ async function submitMessage(attempt: SendAttempt, recoveredMessageId?: number) 
   unconfirmedSend = null
   try {
     const revision = reconciliationRevision
-    const result = await sendConversationMessage(props.conversationId, attempt.text, attempt.clientMessageId, controller.signal)
+    const result = await sendConversationMessage(
+      props.conversationId, attempt.text, attempt.clientMessageId, controller.signal, attempt.file ?? undefined,
+    )
     if (controller.signal.aborted) {
       return
     }
@@ -1226,19 +1232,24 @@ onUnmounted(() => {
           К последним сообщениям
           <span v-if="newMessageCount" class="new-message-count" aria-hidden="true">{{ newMessageCount }}</span>
         </button>
-        <label class="field-label" for="message-draft">Сообщение</label>
+        <MessageFilePicker
+          v-model:file="selectedFile"
+          class="composer-file-picker"
+          :disabled="pendingAction === 'sending'"
+        />
+        <label class="field-label" for="message-draft">{{ selectedFile ? 'Подпись (необязательно)' : 'Сообщение' }}</label>
         <textarea
           id="message-draft"
           ref="composer"
           v-model="draft"
           class="field"
-          placeholder="Написать сообщение…"
+          :placeholder="selectedFile ? 'Добавить подпись…' : 'Написать сообщение…'"
           rows="1"
           :disabled="pendingAction === 'sending'"
           @keydown.enter="handleEnter"
-          required
+          :required="selectedFile === null"
         ></textarea>
-        <button class="button button--primary" type="submit" :disabled="pendingAction !== null || draft === ''">
+        <button class="button button--primary" type="submit" :disabled="pendingAction !== null || !hasDraft">
           {{ pendingAction === 'sending' ? 'Отправляем…' : 'Отправить' }}
         </button>
         <p v-if="sendError" role="alert">{{ sendErrors[sendError] }}</p>
@@ -1512,6 +1523,10 @@ form {
 .field-label {
   grid-column: 1 / -1;
   color: #38564a;
+}
+
+.composer-file-picker {
+  grid-column: 1 / -1;
 }
 
 form p,
