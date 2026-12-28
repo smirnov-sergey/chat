@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -177,6 +178,45 @@ func TestConversationMessageStoreCreateWithFileRollsBack(t *testing.T) {
 			default:
 			}
 		})
+	}
+}
+
+func TestConversationMessageFileStorageFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	db, ids := conversationTestDB(t, ctx)
+	group := createGroupWithMembers(t, ctx, db, "Группа", ids[0], ids[1:2], time.Now().UTC())
+	directory := t.TempDir()
+	logger := slog.New(slog.DiscardHandler)
+	files, err := storage.NewFileStorage(directory, 1024, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := files.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var subscriptions events.Subscriptions
+	signal, unsubscribe := subscriptions.Subscribe(group.ID, ids[1], []byte("session"))
+	defer unsubscribe()
+	messages := service.NewConversationMessageService(repository.NewConversationRepository(db), repository.NewConversationMessageRepository(db), repository.NewConversationMessageFileRepository(db),
+		repository.NewConversationMessageStore(db), &subscriptions, files, 1024, logger)
+	message, err := messages.Create(ctx, group.ID, ids[0], "@anna, фото", newTestClientMessageID(t),
+		&conversation.MessageFileUpload{Filename: "image.png", File: bytes.NewReader(testMessageUploadPNG(t))})
+	if message != nil || err == nil || !strings.Contains(err.Error(), "save message file:") {
+		t.Fatalf("upload with closed file storage = (%+v, %v)", message, err)
+	}
+	var messageCount, fileCount, taskCount int
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM conversations_messages),
+		(SELECT count(*) FROM conversations_messages_files), (SELECT count(*) FROM task_queue)`).Scan(&messageCount, &fileCount, &taskCount); err != nil || messageCount != 0 || fileCount != 0 || taskCount != 0 {
+		t.Fatalf("storage failure left messages/files/tasks = %d/%d/%d, error = %v", messageCount, fileCount, taskCount, err)
+	}
+	if entries, err := os.ReadDir(directory); err != nil || len(entries) != 0 {
+		t.Fatalf("storage failure left files: %v, %v", entries, err)
+	}
+	select {
+	case <-signal:
+		t.Fatal("storage failure produced a notification")
+	default:
 	}
 }
 

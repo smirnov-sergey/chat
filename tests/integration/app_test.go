@@ -78,7 +78,7 @@ func TestAppRunClosesPostgresAfterPhotoProcessorStartupFailure(t *testing.T) {
 
 func TestAppRunAuthentication(t *testing.T) {
 	db := integrationDB(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	_, source, _, ok := runtime.Caller(0)
 	if !ok {
@@ -247,6 +247,9 @@ func TestAppRunAuthentication(t *testing.T) {
 	})
 	t.Run("message editing", func(t *testing.T) {
 		testAppConversationMessageEditing(t, ctx, db, client, baseURL, cookies[0], secondSessionCookies[0], otherCookies[0])
+	})
+	t.Run("message files", func(t *testing.T) {
+		testAppConversationMessageFiles(t, ctx, db, client, baseURL, filepath.Join(storageDirectory, "conversations", "files"), cookies[0], secondSessionCookies[0], otherCookies[0])
 	})
 	t.Run("profile photo lifecycle", func(t *testing.T) {
 		readPhoto := func(cookie *http.Cookie, wantStatus int) []byte {
