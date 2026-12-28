@@ -2,6 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageImage from './MessageImage.vue'
+import { captureFirstScrollAnchor } from './scrollPosition'
 import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from './messagesApi'
 
 type ContextState =
@@ -104,14 +105,11 @@ async function reconcileContext() {
       if (deletedIds.length > 0 || hasEdits) {
         const removedIds = new Set(deletedIds)
         const body = contextBody.value
-        const anchor = body && Array.from(body.querySelectorAll<HTMLElement>('[data-context-message-id]')).find((element) =>
-          !removedIds.has(Number(element.dataset.contextMessageId)) &&
-          element.getBoundingClientRect().bottom > body.getBoundingClientRect().top)
-        const previousTop = anchor?.getBoundingClientRect().top
+        const restore = body && captureFirstScrollAnchor(body, 'data-context-message-id', (id) => !removedIds.has(id))
         state.value = { status: 'ready', messages: result.messages }
         await nextTick()
-        if (!request.signal.aborted && body && anchor && previousTop !== undefined && body.contains(anchor)) {
-          body.scrollTop += anchor.getBoundingClientRect().top - previousTop
+        if (!request.signal.aborted) {
+          restore?.()
         }
       }
     }

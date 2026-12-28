@@ -2,6 +2,7 @@
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
+import { captureFirstScrollAnchor, captureScrollPosition, restoreScrollPosition, type ScrollPosition } from './scrollPosition'
 import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from './messagesApi'
 
 type SearchState =
@@ -25,7 +26,7 @@ let reconciliationRequested: ResultsReconciliation | undefined
 let loadedPages = 0
 const unavailableIds = new Set<number>()
 const selectedMessageId = ref<number | null>(null)
-let resultsScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
+let resultsScrollPosition: ScrollPosition | undefined
 let activeRequest: AbortController | undefined
 
 const invalidQuery = 'Введите от 3 до 100 символов для поиска.'
@@ -154,20 +155,17 @@ async function replaceResults(page: ConversationMessagePage) {
   }
   const retainedIds = new Set(page.messages.map((message) => message.id))
   const panel = searchPanel.value
-  const anchor = panel && selectedMessageId.value === null
-    ? Array.from(panel.querySelectorAll<HTMLElement>('[data-search-result-id]')).find((element) =>
-      retainedIds.has(Number(element.dataset.searchResultId)) &&
-      element.getBoundingClientRect().bottom > panel.getBoundingClientRect().top)
+  const restore = panel && selectedMessageId.value === null
+    ? captureFirstScrollAnchor(panel, 'data-search-result-id', (id) => retainedIds.has(id))
     : undefined
-  const previousTop = anchor?.getBoundingClientRect().top
   const focused = document.activeElement?.closest<HTMLElement>('[data-search-result-id]')
   const restoreFocus = selectedMessageId.value === null && focused && panel?.contains(focused) &&
     !retainedIds.has(Number(focused.dataset.searchResultId))
   state.value = { ...current, page }
 
   await nextTick()
-  if (panel && anchor && previousTop !== undefined && panel.contains(anchor) && selectedMessageId.value === null) {
-    panel.scrollTop += anchor.getBoundingClientRect().top - previousTop
+  if (selectedMessageId.value === null) {
+    restore?.()
   }
   if (restoreFocus && selectedMessageId.value === null && document.activeElement === document.body) {
     searchField.value?.focus({ preventScroll: true })
@@ -275,16 +273,7 @@ async function openContext(messageId: number) {
   }
   const panel = searchPanel.value
   if (panel) {
-    const bounds = panel.getBoundingClientRect()
-    const anchor = Array.from(panel.querySelectorAll<HTMLElement>('[data-search-result-id]')).find((element) => {
-      const rect = element.getBoundingClientRect()
-      return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom
-    })
-    resultsScrollPosition = {
-      top: panel.scrollTop,
-      anchorId: anchor?.dataset.searchResultId,
-      anchorOffset: anchor ? anchor.getBoundingClientRect().top - bounds.top : undefined,
-    }
+    resultsScrollPosition = captureScrollPosition(panel, 'data-search-result-id')
   }
   selectedMessageId.value = messageId
   void reconcileResults()
@@ -302,13 +291,7 @@ async function backToResults() {
   if (panel && selectedMessageId.value === null) {
     const position = resultsScrollPosition
     if (position) {
-      panel.scrollTop = position.top
-      if (position.anchorId !== undefined && position.anchorOffset !== undefined) {
-        const anchor = panel.querySelector(`[data-search-result-id="${position.anchorId}"]`)
-        if (anchor) {
-          panel.scrollTop += anchor.getBoundingClientRect().top - panel.getBoundingClientRect().top - position.anchorOffset
-        }
-      }
+      restoreScrollPosition(panel, 'data-search-result-id', position)
     }
     const focusTarget = panel.querySelector<HTMLButtonElement>(`[data-search-result-id="${messageId}"]`) ?? searchField.value
     focusTarget?.focus({ preventScroll: true })

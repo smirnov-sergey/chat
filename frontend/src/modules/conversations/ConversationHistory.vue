@@ -10,6 +10,7 @@ import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
 import { getMessagesForDisplay } from './messageDisplay'
+import { captureFirstScrollAnchor, captureScrollAnchor, captureScrollPosition, restoreScrollPosition, type ScrollPosition } from './scrollPosition'
 import { useConversationHistory } from './useConversationHistory'
 import { useMessageSend } from './useMessageSend'
 import { useReadMarker } from './useReadMarker'
@@ -42,7 +43,7 @@ const readMarker = computed(() => props.conversationType === 'group'
 const historyBody = useTemplateRef('historyBody')
 const searchButton = useTemplateRef('searchButton')
 const searchOpen = ref(false)
-let searchScrollPosition: { top: number; anchorId?: string; anchorOffset?: number } | undefined
+let searchScrollPosition: ScrollPosition | undefined
 const readersMessageId = ref<number | null>(null)
 const deletionMessageId = ref<number | null>(null)
 const deletionPending = ref(false)
@@ -128,13 +129,7 @@ async function closeSearch() {
   resizeComposer()
   const history = historyBody.value
   if (history && position && !followLatest.value) {
-    history.scrollTop = position.top
-    if (position.anchorId !== undefined && position.anchorOffset !== undefined) {
-      const anchor = history.querySelector(`[data-message-id="${position.anchorId}"]`)
-      if (anchor) {
-        history.scrollTop += anchor.getBoundingClientRect().top - history.getBoundingClientRect().top - position.anchorOffset
-      }
-    }
+    restoreScrollPosition(history, 'data-message-id', position)
   }
   positionHistory()
   searchButton.value?.focus({ preventScroll: true })
@@ -147,16 +142,7 @@ function toggleSearch() {
   } else {
     const history = historyBody.value
     if (history) {
-      const bounds = history.getBoundingClientRect()
-      const anchor = Array.from(history.querySelectorAll<HTMLElement>('[data-message-id]')).find((message) => {
-        const rect = message.getBoundingClientRect()
-        return rect.height > 0 && rect.bottom > bounds.top && rect.top < bounds.bottom
-      })
-      searchScrollPosition = {
-        top: history.scrollTop,
-        anchorId: anchor?.dataset.messageId,
-        anchorOffset: anchor ? anchor.getBoundingClientRect().top - bounds.top : undefined,
-      }
+      searchScrollPosition = captureScrollPosition(history, 'data-message-id')
     }
     readersMessageId.value = null
     searchOpen.value = true
@@ -261,18 +247,16 @@ async function confirmMessageEditing(text: string) {
 
 function captureMessageAnchor(removedIds?: ReadonlySet<number>) {
   const scroller = historyBody.value
-  const anchor = scroller && props.isVisible && !searchOpen.value && !followLatest.value
-    ? Array.from(scroller.querySelectorAll<HTMLElement>('[data-message-id]')).find((element) =>
-      !removedIds?.has(Number(element.dataset.messageId)) &&
-      element.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top)
-    : undefined
-  const anchorTop = anchor?.getBoundingClientRect().top
-  if (!scroller || !anchor || anchorTop === undefined) {
+  if (!scroller || !props.isVisible || searchOpen.value || followLatest.value) {
+    return
+  }
+  const restore = captureFirstScrollAnchor(scroller, 'data-message-id', (id) => !removedIds?.has(id))
+  if (!restore) {
     return
   }
   return () => {
-    if (scroller.contains(anchor) && props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
-      scroller.scrollTop += anchor.getBoundingClientRect().top - anchorTop
+    if (props.isVisible && !searchOpen.value && !followLatest.value && !controller.signal.aborted) {
+      restore()
     }
   }
 }
@@ -434,16 +418,19 @@ watch([messagesForDisplay, () => props.isVisible], scheduleVisibleReadMarker, { 
 
 function captureOlderAnchor(firstMessageId: number | undefined) {
   const scroller = historyBody.value
+  if (!scroller || !props.isVisible || searchOpen.value) {
+    return
+  }
   // The author label can move to an older message when the two pages join.
-  const firstMessage = scroller?.querySelector(`[data-message-id="${firstMessageId}"]`)
+  const firstMessage = scroller.querySelector(`[data-message-id="${firstMessageId}"]`)
   const firstContent = firstMessage?.querySelector('.message-image, .message-text')
-  const previousTop = props.isVisible && !searchOpen.value ? firstContent?.getBoundingClientRect().top : undefined
-  if (!scroller || !firstContent || previousTop === undefined) {
+  const restore = captureScrollAnchor(scroller, firstContent)
+  if (!restore) {
     return
   }
   return () => {
     if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
-      scroller.scrollTop += firstContent.getBoundingClientRect().top - previousTop
+      restore()
     }
   }
 }
