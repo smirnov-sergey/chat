@@ -29,6 +29,13 @@ const editedMessage = {
   text: ' Исправленный текст ',
   edited_at: '2026-12-15T10:05:00Z',
 }
+const messageImageFile = {
+  id: 21,
+  filename: 'photo.png',
+  size: 128,
+  mime_type: 'image/png',
+  metadata: { image_width: 256, image_height: 128 },
+}
 
 const savedReadMarker = () => Promise.resolve(new Response(null, { status: 204 }))
 const incomingForReading = { ...savedMessage, sender_user_id: 2 }
@@ -294,6 +301,61 @@ test('distinguishes incoming, outgoing, and system messages', async () => {
   expect(notice.find('.message-author').exists()).toBe(false)
   expect(received.get('.message-author').text()).toBe('boris')
   expect(sent.get('.message-author').text()).toBe(currentUser.username)
+})
+
+test.each(['direct', 'group', 'personal'] as const)('displays images with and without captions in %s history', async (type) => {
+  const captioned = {
+    ...savedMessage,
+    id: 13,
+    sender_user_id: type === 'personal' ? currentUser.id : 2,
+    text: 'Фото с прогулки',
+    file: messageImageFile,
+  }
+  const imageOnly = { ...savedMessage, id: 14, text: '', file: { ...messageImageFile, id: 22 } }
+  stubFetch([imageOnly, captioned, savedMessage])
+  const wrapper = await openHistory(true, type)
+
+  const text = wrapper.get('[data-message-id="12"]')
+  expect(text.find('.message-image').exists()).toBe(false)
+  expect(text.get('.message-text').text()).toBe(draft.trim())
+
+  const withCaption = wrapper.get('[data-message-id="13"]')
+  expect(withCaption.get('img').attributes('src')).toBe('/api/conversations/8/messages/13/files/21')
+  expect(withCaption.get('.message-text').text()).toBe(captioned.text)
+  expect(withCaption.get('.message-image-download').attributes('download')).toBe(messageImageFile.filename)
+
+  const withoutCaption = wrapper.get('[data-message-id="14"]')
+  expect(withoutCaption.get('img').attributes('src')).toBe('/api/conversations/8/messages/14/files/22')
+  expect(withoutCaption.find('.message-text').exists()).toBe(false)
+  expect(withoutCaption.get('time').attributes('datetime')).toBe(imageOnly.created_at)
+  expect(withoutCaption.find('.message-edit-button').exists()).toBe(true)
+  expect(withoutCaption.find('.message-delete-button').exists()).toBe(true)
+})
+
+test('preserves the position of an image without a caption when older messages are loaded', async () => {
+  const imageOnly = { ...savedMessage, text: '', file: messageImageFile }
+  const older = { ...savedMessage, id: 11, text: 'Ранее отправленное сообщение' }
+  stubFetch([imageOnly], imageOnly.id)
+    .mockResolvedValueOnce(Response.json({ messages: [older], next_cursor: null }))
+  const wrapper = await openHistory()
+  const history = wrapper.get('.history-body')
+  Object.defineProperties(history.element, {
+    scrollHeight: { value: 800 },
+    clientHeight: { value: 200 },
+  })
+  const image = wrapper.get('.message-image')
+  vi.spyOn(image.element, 'getBoundingClientRect').mockImplementation(() => new DOMRect(
+    0, wrapper.find('[data-message-id="11"]').exists() ? 200 : 100, 256, 128,
+  ))
+  history.element.scrollTop = 100
+  await history.trigger('scroll')
+
+  await wrapper.get('.load-older-messages').trigger('click')
+  await flushPromises()
+
+  expect(history.element.scrollTop).toBe(200)
+  expect(wrapper.findAll('[data-message-id]').map((item) => item.attributes('data-message-id'))).toEqual(['11', '12'])
+  expect(wrapper.get('[data-message-id="12"] .message-image').element).toBe(image.element)
 })
 
 test('shows direct read receipts only on outgoing ordinary messages', async () => {

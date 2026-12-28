@@ -6,6 +6,7 @@ import GroupMessageReaders from './GroupMessageReaders.vue'
 import MessageDeletionDialog from './MessageDeletionDialog.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageEditingDialog from './MessageEditingDialog.vue'
+import MessageImage from './MessageImage.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import {
   advanceConversationReadMarker,
@@ -875,18 +876,19 @@ async function loadOlder() {
     if (page !== null && current.status === 'ready') {
       const scroller = historyBody.value
       // The author label can move to an older message when the two pages join.
-      const firstText = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"] .message-text`)
-      const previousTop = props.isVisible && !searchOpen.value ? firstText?.getBoundingClientRect().top : undefined
+      const firstMessage = scroller?.querySelector(`[data-message-id="${current.messages[0]?.id}"]`)
+      const firstContent = firstMessage?.querySelector('.message-image, .message-text')
+      const previousTop = props.isVisible && !searchOpen.value ? firstContent?.getBoundingClientRect().top : undefined
       const olderMessages = page.messages.filter((message) => !deletedMessageIds.has(message.id)).reverse()
       state.value = {
         status: 'ready',
         messages: [...olderMessages, ...current.messages],
         nextCursor: page.next_cursor,
       }
-      if (scroller && firstText && previousTop !== undefined) {
+      if (scroller && firstContent && previousTop !== undefined) {
         await nextTick()
         if (props.isVisible && !searchOpen.value && !controller.signal.aborted) {
-          scroller.scrollTop += firstText.getBoundingClientRect().top - previousTop
+          scroller.scrollTop += firstContent.getBoundingClientRect().top - previousTop
         }
       }
       if (olderMessages.length > 0 && revision !== reconciliationRevision) {
@@ -1146,7 +1148,13 @@ onUnmounted(() => {
                 <p v-if="author" class="message-author">
                   {{ author }}
                 </p>
-                <p class="message-text">{{ message.text }}</p>
+                <MessageImage
+                  v-if="message.kind === 'sent' && message.file"
+                  :conversation-id="message.conversation_id"
+                  :message-id="message.id"
+                  :file="message.file"
+                />
+                <p v-if="message.text !== ''" class="message-text">{{ message.text }}</p>
                 <div v-if="message.kind === 'sent'" class="message-meta">
                   <span class="message-timestamp">
                     <MessageEditedIndicator v-if="message.edited_at" />
@@ -1396,6 +1404,10 @@ onUnmounted(() => {
 .message-text {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.message-image + .message-text {
+  margin-block-start: 0.25rem;
 }
 
 .message-bubble .message-author {
