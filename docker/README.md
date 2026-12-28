@@ -175,9 +175,10 @@ New-Item -ItemType Directory -Path $backupDir | Out-Null
 $keepAppStopped = $false
 ```
 
-Для пробного восстановления заранее нужны свежее контрольное сообщение, ID
-его переписки и загруженное фото. Следующий блок сохраняет хеш фото и нужен
-только для проверки восстановления.
+Для пробного восстановления нужны пользователь с аватаром, доступная ему
+переписка и локальный JPEG или PNG. Следующий блок отправляет контрольное
+сообщение с изображением и сохраняет данные для проверки восстановления.
+Эти действия нужны только для пробного восстановления.
 
 ```powershell
 $credential = Get-Credential -Message 'Пользователь Chat с контрольным сообщением и аватаром'
@@ -191,10 +192,33 @@ $photoPath = "/api/users/$($profile.id)/photo"
 $samplePhoto = Join-Path $backupDir 'avatar-original.bin'
 Invoke-WebRequest "$sourceUrl$photoPath" -WebSession $sourceSession -OutFile $samplePhoto
 $photoHash = (Get-FileHash $samplePhoto -Algorithm SHA256).Hash
+
+$conversationID = [long](Read-Host 'ID контрольной переписки')
+$image = Get-Item -LiteralPath (Read-Host 'Путь к JPEG или PNG')
+$expectedText = 'Контрольное сообщение с изображением'
+$message = Invoke-RestMethod "$sourceUrl/api/conversations/$conversationID/messages" `
+    -Method Post -WebSession $sourceSession -Form @{
+        client_message_id = [guid]::NewGuid().ToString()
+        text = $expectedText
+        file = $image
+    }
+if (-not $message.file -or $message.id -le 0 -or $message.file.id -le 0) {
+    throw 'В ответе отсутствует контрольное сообщение с файлом'
+}
+$filePath = "/api/conversations/$conversationID/messages/$($message.id)/files/$($message.file.id)"
+$sampleFile = Join-Path $backupDir 'message-file-original.bin'
+Invoke-WebRequest "$sourceUrl$filePath" -WebSession $sourceSession -OutFile $sampleFile
+$fileHash = (Get-FileHash $sampleFile -Algorithm SHA256).Hash
+if ($fileHash -ne (Get-FileHash -LiteralPath $image.FullName -Algorithm SHA256).Hash) {
+    throw 'Содержимое контрольного файла отличается от исходного изображения'
+}
+$fileMetadata = $message.file | ConvertTo-Json -Depth 5 -Compress
 ```
 
 На время копирования `app` останавливается, PostgreSQL продолжает работать.
 `chat.dump` и `storage.tar.gz` сохраняются вместе в `$backupDir`.
+Архив содержит весь том `storage`, включая `users/photos` и
+`conversations/files`. Метаданные файлов сохраняются в дампе PostgreSQL.
 
 ```powershell
 docker compose @source stop app
@@ -250,19 +274,31 @@ try {
 }
 ```
 
-Для проверки в `$conversationID` и `$expectedMessage` подставляются ID
-переписки и текст контрольного сообщения. Поиск идёт по первой странице
-истории, фото сверяется по хешу из блока резервного копирования.
+После запуска восстановленного проекта проверяются контрольное сообщение,
+метаданные изображения и SHA-256 обоих файлов. Используются данные из блока
+перед резервным копированием. Курсор `after_id` позволяет получить нужное
+сообщение независимо от количества более новых записей.
 
 ```powershell
-$conversationID = 123
-$expectedMessage = 'Контрольное сообщение'
-
 Invoke-RestMethod "$restoreUrl/api/auth/login" -Method Post -ContentType 'application/json' `
     -Body $login -SessionVariable restoredSession | Out-Null
-$history = Invoke-RestMethod "$restoreUrl/api/conversations/$conversationID/messages" -WebSession $restoredSession
-if ($history.messages.text -cnotcontains $expectedMessage) {
-    throw 'Контрольное сообщение отсутствует в истории'
+$afterID = $message.id - 1
+$history = Invoke-RestMethod "$restoreUrl/api/conversations/$conversationID/messages?after_id=$afterID" `
+    -WebSession $restoredSession
+$restoredMessage = $history.messages | Where-Object { $_.id -eq $message.id }
+if (-not $restoredMessage -or $restoredMessage.text -cne $expectedText -or
+    $restoredMessage.client_message_id -ne $message.client_message_id -or
+    $restoredMessage.created_at -ne $message.created_at) {
+    throw 'Контрольное сообщение отсутствует или изменилось'
+}
+if (($restoredMessage.file | ConvertTo-Json -Depth 5 -Compress) -cne $fileMetadata) {
+    throw 'Метаданные восстановленного файла сообщения отличаются'
+}
+
+$restoredFile = Join-Path $backupDir 'message-file-restored.bin'
+Invoke-WebRequest "$restoreUrl$filePath" -WebSession $restoredSession -OutFile $restoredFile
+if ((Get-FileHash $restoredFile -Algorithm SHA256).Hash -ne $fileHash) {
+    throw 'Хеш восстановленного файла сообщения не совпал'
 }
 
 $restoredPhoto = Join-Path $backupDir 'avatar-restored.bin'
