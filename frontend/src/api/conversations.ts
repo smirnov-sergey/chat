@@ -3,6 +3,7 @@ import type { components, operations } from './schema'
 
 export type ConversationSummary = components['schemas']['ConversationListItemResponse']
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
+export type ConversationMessageFile = components['schemas']['ConversationMessageFileResponse']
 export type GroupInvitation = components['schemas']['ConversationGroupInvitationResponse']
 export type GroupMember = components['schemas']['ConversationGroupMemberResponse']
 export type GroupInvitationAnswer =
@@ -537,6 +538,10 @@ export function openConversationListEvents(): EventSource | null {
 
 function openEventStream(path: string): EventSource | null {
   return typeof EventSource === 'undefined' ? null : new EventSource(path)
+}
+
+export function getConversationMessageFileUrl(conversationId: number, messageId: number, fileId: number): string {
+  return `/api/conversations/${conversationId}/messages/${messageId}/files/${fileId}`
 }
 
 function createMessageFileUploadBody(body: components['schemas']['ConversationMessageRequest'], file: File) {
