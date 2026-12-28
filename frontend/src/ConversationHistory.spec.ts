@@ -1858,6 +1858,164 @@ test('retains the original attempt after a failed verification of an edited mess
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
+async function imageSendBody(request: Request) {
+  const form = await request.clone().formData()
+  const file = form.get('file')
+  if (file === null || typeof file === 'string') {
+    throw new Error('Expected file in message upload')
+  }
+  return {
+    text: form.get('text'),
+    clientMessageId: form.get('client_message_id'),
+    bytes: new Uint8Array(await file.arrayBuffer()),
+  }
+}
+
+function stubUnconfirmedImageSend(file: File, text: string, editedAt?: string) {
+  let clientMessageId: string
+  const stored = (): ConversationMessage => ({
+    ...savedMessage,
+    text,
+    client_message_id: clientMessageId,
+    edited_at: editedAt,
+    file: { ...messageImageFile, filename: file.name, size: file.size },
+  })
+  const fetchMock = stubFetch().mockImplementationOnce(async (request) => {
+    clientMessageId = String((await imageSendBody(request)).clientMessageId)
+    throw new TypeError('Network request failed')
+  })
+  return { fetchMock, stored }
+}
+
+test.each([
+  { caption: '', editedCaption: undefined, change: 'none' },
+  { caption: draft, editedCaption: '', change: 'caption' },
+  { caption: draft, editedCaption: undefined, change: 'file' },
+  { caption: draft, editedCaption: undefined, change: 'remove' },
+] as const)('verifies the original image send after $change change to the draft', async ({ caption, editedCaption, change }) => {
+  const file = new File(['first'], 'photo.png', { type: 'image/png' })
+  const replacement = new File(['other'], file.name, { type: 'image/png' })
+  const { fetchMock, stored } = stubUnconfirmedImageSend(
+    file, editedCaption ?? caption, editedCaption === undefined ? undefined : editedMessage.edited_at,
+  )
+  let finishVerification!: (response: Response) => void
+  fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockReturnValueOnce(new Promise((resolve) => { finishVerification = resolve }))
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+  await selectMessageFile(wrapper, file)
+  await field.setValue(caption)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  if (change === 'caption') await field.setValue('Новая подпись')
+  if (change === 'file') await selectMessageFile(wrapper, replacement)
+  if (change === 'remove') await wrapper.get('[aria-label="Убрать изображение"]').trigger('click')
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET', 'GET', 'POST'])
+  const original = await imageSendBody(fetchMock.mock.calls[1][0])
+  expect(await imageSendBody(fetchMock.mock.calls[4][0])).toEqual(original)
+  expect(original.text).toBe(caption)
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined()
+
+  finishVerification(Response.json(stored(), { status: 201 }))
+  await flushPromises()
+
+  expect(wrapper.findAll('.message')).toHaveLength(1)
+  expect(wrapper.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(wrapper.find('.message-edited-indicator').exists()).toBe(editedCaption !== undefined)
+  expect(field.element.value).toBe(change === 'none' ? '' : change === 'caption' ? 'Новая подпись' : caption)
+  expect(wrapper.find('.message-file-selection').exists()).toBe(change === 'file' || change === 'caption')
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+
+  if (change === 'file') {
+    fetchMock.mockImplementationOnce(async (request) => {
+      const body = await imageSendBody(request)
+      return Response.json({ ...stored(), id: 13, client_message_id: body.clientMessageId, file: { ...stored().file!, id: 22 } }, { status: 201 })
+    })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    const next = await imageSendBody(fetchMock.mock.calls[5][0])
+    expect(next.clientMessageId).not.toBe(original.clientMessageId)
+    expect(next.bytes).toEqual(new TextEncoder().encode('other'))
+  }
+})
+
+test('recovers file metadata from the confirmed response when history has only the message text', async () => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const { fetchMock, stored } = stubUnconfirmedImageSend(file, draft)
+  fetchMock.mockImplementationOnce(async () => Response.json({ messages: [{ ...stored(), file: undefined }], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [{ ...stored(), file: undefined }], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json(stored(), { status: 201 }))
+  const wrapper = await openHistory()
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.findAll('.message')).toHaveLength(1)
+  expect(wrapper.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.get('textarea').element.value).toBe('')
+})
+
+test('retains the original image attempt after a failed verification', async () => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const { fetchMock, stored } = stubUnconfirmedImageSend(file, '')
+  fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json(stored(), { status: 201 }))
+  const wrapper = await openHistory()
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+  const requests = fetchMock.mock.calls.map(([request]) => request).filter((request) => request.method === 'POST')
+  const bodies = await Promise.all(requests.map(imageSendBody))
+  expect(bodies).toHaveLength(3)
+  expect(bodies[1]).toEqual(bodies[0])
+  expect(bodies[2]).toEqual(bodies[0])
+  expect(wrapper.findAll('.message-image')).toHaveLength(1)
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+})
+
+test.each([409, 410])('keeps the image draft when server verification returns HTTP %s', async (status) => {
+  const file = new File(['image'], 'photo.png', { type: 'image/png' })
+  const { fetchMock, stored } = stubUnconfirmedImageSend(file, draft)
+  fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
+    .mockResolvedValueOnce(Response.json({ error: 'verification failed' }, { status }))
+  const wrapper = await openHistory()
+  await selectMessageFile(wrapper, file)
+  await wrapper.get('textarea').setValue(draft)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  await wrapper.get('.refresh-history-button').trigger('click')
+  await flushPromises()
+
+  expect(await imageSendBody(fetchMock.mock.calls[4][0])).toEqual(await imageSendBody(fetchMock.mock.calls[1][0]))
+  expect(wrapper.get('textarea').element.value).toBe(draft)
+  expect(wrapper.get('.message-file-name').text()).toBe(file.name)
+  expect(wrapper.find('.message-image').exists()).toBe(status === 409)
+  expect(wrapper.get('[role="alert"]').text()).toContain(status === 409 ? 'Идентификатор отправки' : 'удалено')
+})
+
 test.each([
   { status: 409, error: 'Идентификатор отправки уже использован для другого сообщения.' },
   { status: 410, error: 'Сообщение уже было отправлено и удалено.' },

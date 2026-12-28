@@ -312,7 +312,7 @@ async function confirmMessageEditing(text: string) {
 }
 
 function messageContentChanged(current: ConversationMessage, updated: ConversationMessage) {
-  return current.text !== updated.text || current.edited_at !== updated.edited_at
+  return current.text !== updated.text || current.edited_at !== updated.edited_at || current.file?.id !== updated.file?.id
 }
 
 async function applyMessageEdits(messages: ConversationMessage[], revision: number) {
@@ -773,7 +773,8 @@ async function refreshHistory() {
     return
   }
   if (attempt.file !== null || message.file || message.edited_at) {
-    // The server verifies the original content, including the file checksum.
+    // History metadata is insufficient to confirm the original file checksum.
+    // Repeating the original attempt also verifies a caption edited since sending.
     await submitMessage(attempt, message.id)
   } else if (message.text === attempt.text) {
     confirmSendAttempt(attempt, true)
