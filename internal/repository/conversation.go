@@ -200,8 +200,9 @@ func (repo *ConversationRepository) ListGroupMembersForOwner(ctx context.Context
 	return members, nil
 }
 
-func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
-	rows, err := repo.db.QueryContext(ctx, `
+const conversationListPageSize = 50
+
+const conversationListQuery = `
 		SELECT c.id,
 			   c.type,
 			   c.created_at,
@@ -269,14 +270,51 @@ func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserI
 				ORDER BY cm.id
 				LIMIT 1
 			) first_unread ON true
-		WHERE m.user_id = $1
-		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
+		WHERE m.user_id = $1`
+
+const conversationListOrder = " ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC"
+
+func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
+	return repo.listByUser(ctx, currentUserID, conversationListQuery+conversationListOrder)
+}
+
+func (repo *ConversationRepository) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
+	var items []conversation.ListItem
+	var err error
+
+	if before != nil {
+		query := conversationListQuery + " AND (COALESCE(last_message.created_at, c.created_at), c.id) < ($6, $7)" + conversationListOrder + " LIMIT $8"
+		items, err = repo.listByUser(ctx, currentUserID, query, before.ActivityAt, before.ID, conversationListPageSize+1)
+	} else {
+		query := conversationListQuery + conversationListOrder + " LIMIT $6"
+		items, err = repo.listByUser(ctx, currentUserID, query, conversationListPageSize+1)
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	page := &conversation.ListPage{Conversations: items}
+	if len(items) > conversationListPageSize {
+		page.Conversations = items[:conversationListPageSize]
+		cursor := page.Conversations[len(page.Conversations)-1].Cursor()
+		page.NextCursor = &cursor
+	}
+
+	return page, nil
+}
+
+func (repo *ConversationRepository) listByUser(ctx context.Context, currentUserID int64, query string, args ...any) ([]conversation.ListItem, error) {
+	bindParams := []any{
 		currentUserID,
 		conversation.MessageKindSent,
 		conversation.TypePersonal,
 		conversation.TypeDirect,
 		conversation.TypeGroup,
-	)
+	}
+
+	bindParams = append(bindParams, args...)
+	rows, err := repo.db.QueryContext(ctx, query, bindParams...)
 	if err != nil {
 		return nil, fmt.Errorf("list user conversations: %w", err)
 	}
