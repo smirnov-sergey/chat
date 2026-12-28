@@ -1,8 +1,8 @@
-import { File } from 'node:buffer'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { h, ref } from 'vue'
 import ConversationHistory from './ConversationHistory.vue'
+import * as conversationApi from './api/conversations'
 import type { ConversationMessage, ConversationSummary } from './api/conversations'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
@@ -83,9 +83,6 @@ async function openHistory(isVisible = true, conversationType: ConversationSumma
 }
 
 async function selectMessageFile(wrapper: Awaited<ReturnType<typeof openHistory>>, file: File) {
-  // Use native FormData with the native File and Request used by fetch in these tests.
-  const nativeForm = await new Response('', { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }).formData()
-  vi.stubGlobal('FormData', nativeForm.constructor)
   const input = wrapper.get<HTMLInputElement>('.message-file-picker input[type="file"]')
   Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
   await input.trigger('change')
@@ -1539,8 +1536,10 @@ test.each([
 ])('sends an image with caption $text and clears the composer after confirmation', async ({ text, expectedText }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
   const fileMetadata = { ...messageImageFile, filename: file.name, size: file.size }
-  let confirmSend!: (response: Response) => void
-  const fetchMock = stubFetch().mockReturnValueOnce(new Promise<Response>((resolve) => { confirmSend = resolve }))
+  let confirmSend!: (result: Awaited<ReturnType<typeof conversationApi.sendConversationMessage>>) => void
+  stubFetch()
+  const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
+    .mockReturnValueOnce(new Promise((resolve) => { confirmSend = resolve }))
   const wrapper = await openHistory()
   const field = wrapper.get('textarea')
   const send = wrapper.get('form button[type="submit"]')
@@ -1554,25 +1553,18 @@ test.each([
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
-  const request = fetchMock.mock.calls[1][0]
-  const body = await request.formData()
-  const uploaded = body.get('file')
-  const clientMessageId = body.get('client_message_id')
-  expect(request.method).toBe('POST')
-  expect(request.headers.get('Content-Type')).toMatch(/^multipart\/form-data; boundary=/)
-  expect(body.get('text')).toBe(expectedText)
+  expect(sendMock).toHaveBeenCalledOnce()
+  const [conversationId, sentText, clientMessageId, , sentFile] = sendMock.mock.calls[0]
+  expect(conversationId).toBe(8)
+  expect(sentText).toBe(text)
   expect(clientMessageId).toEqual(expect.stringMatching(/^[0-9a-f-]{36}$/))
-  if (uploaded === null || typeof uploaded === 'string') {
-    throw new Error('Expected uploaded image')
-  }
-  expect(uploaded.size).toBe(file.size)
-  expect(uploaded.type).toBe(file.type)
+  expect(sentFile).toBe(file)
   expect(wrapper.get('.message-file-name').text()).toBe(file.name)
   expect(wrapper.get('.message-file-picker input').attributes('disabled')).toBeDefined()
   expect(wrapper.get('[aria-label="Убрать изображение"]').attributes('disabled')).toBeDefined()
   expect(field.attributes('disabled')).toBeDefined()
 
-  confirmSend(Response.json({ ...savedMessage, text: expectedText, client_message_id: clientMessageId, file: fileMetadata }, { status: 201 }))
+  confirmSend({ status: 'sent', message: { ...savedMessage, text: expectedText, client_message_id: clientMessageId, file: fileMetadata } })
   await flushPromises()
 
   expect(field.element.value).toBe('')
@@ -1584,12 +1576,12 @@ test.each([
 })
 
 test.each([
-  { status: 400, error: 'Проверьте изображение JPEG или PNG и подпись.' },
-  { status: 413, error: 'Превышен допустимый размер файла или сообщения.' },
-  { status: 415, error: 'Проверьте изображение JPEG или PNG и подпись.' },
-])('preserves the selected image and caption after HTTP $status', async ({ status, error }) => {
+  { status: 'invalid-file', error: 'Проверьте изображение JPEG или PNG и подпись.' },
+  { status: 'too-large', error: 'Превышен допустимый размер файла или сообщения.' },
+] as const)('preserves the selected image and caption after $status', async ({ status, error }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
-  stubFetch().mockResolvedValueOnce(Response.json({ error: 'upload failed' }, { status }))
+  stubFetch()
+  vi.spyOn(conversationApi, 'sendConversationMessage').mockResolvedValueOnce({ status })
   const wrapper = await openHistory()
   await selectMessageFile(wrapper, file)
   await wrapper.get('textarea').setValue(draft)
@@ -1610,23 +1602,22 @@ test.each([
 ])('retries an unconfirmed image send with $change changed', async ({ change, reuseId }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
   const replacement = new File(['other image'], 'other.png', { type: 'image/png' })
-  const fetchMock = stubFetch()
+  stubFetch()
+  const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
     .mockRejectedValueOnce(new TypeError('Network request failed'))
-    .mockImplementationOnce(async (request) => {
-      const body = await request.clone().formData()
-      const selectedFile = change === 'file' ? replacement : file
-      return Response.json({
-        ...savedMessage,
-        text: body.get('text'),
-        client_message_id: body.get('client_message_id'),
-        file: { ...messageImageFile, filename: selectedFile.name, size: selectedFile.size },
-      }, { status: 201 })
+    .mockImplementationOnce(async (_conversationId, text, clientMessageId, _signal, selectedFile) => {
+      if (!selectedFile) throw new Error('Expected image')
+      return {
+        status: 'sent',
+        message: { ...savedMessage, text, client_message_id: clientMessageId, file: { ...messageImageFile, filename: selectedFile.name, size: selectedFile.size } },
+      }
     })
   const wrapper = await openHistory()
   await selectMessageFile(wrapper, file)
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  const first = await fetchMock.mock.calls[1][0].formData()
+  const first = sendMock.mock.calls[0]
+  expect(first[4]).toBe(file)
 
   expect(wrapper.get('.message-file-name').text()).toBe(file.name)
   expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
@@ -1635,9 +1626,11 @@ test.each([
 
   await wrapper.get('form').trigger('submit')
   await flushPromises()
-  const retry = await fetchMock.mock.calls[2][0].formData()
-  expect(retry.get('client_message_id') === first.get('client_message_id')).toBe(reuseId)
-  expect(retry.get('text')).toBe(change === 'caption' ? 'Новая подпись' : '')
+  expect(sendMock).toHaveBeenCalledTimes(2)
+  const retry = sendMock.mock.calls[1]
+  expect(retry[2] === first[2]).toBe(reuseId)
+  expect(retry[1]).toBe(change === 'caption' ? 'Новая подпись' : '')
+  expect(retry[4]).toBe(change === 'file' ? replacement : file)
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
   expect(wrapper.get('textarea').element.value).toBe('')
   expect(wrapper.find('.message-image').exists()).toBe(true)
@@ -1865,19 +1858,6 @@ test('retains the original attempt after a failed verification of an edited mess
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
-async function imageSendBody(request: Request) {
-  const form = await request.clone().formData()
-  const file = form.get('file')
-  if (file === null || typeof file === 'string') {
-    throw new Error('Expected file in message upload')
-  }
-  return {
-    text: form.get('text'),
-    clientMessageId: form.get('client_message_id'),
-    bytes: new Uint8Array(await file.arrayBuffer()),
-  }
-}
-
 function stubUnconfirmedImageSend(file: File, text: string, editedAt?: string) {
   let clientMessageId: string
   const stored = (): ConversationMessage => ({
@@ -1887,11 +1867,13 @@ function stubUnconfirmedImageSend(file: File, text: string, editedAt?: string) {
     edited_at: editedAt,
     file: { ...messageImageFile, filename: file.name, size: file.size },
   })
-  const fetchMock = stubFetch().mockImplementationOnce(async (request) => {
-    clientMessageId = String((await imageSendBody(request)).clientMessageId)
-    throw new TypeError('Network request failed')
-  })
-  return { fetchMock, stored }
+  const fetchMock = stubFetch()
+  const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
+    .mockImplementationOnce(async (_conversationId, _text, id) => {
+      clientMessageId = id
+      throw new TypeError('Network request failed')
+    })
+  return { fetchMock, sendMock, stored }
 }
 
 test.each([
@@ -1902,13 +1884,13 @@ test.each([
 ] as const)('verifies the original image send after $change change to the draft', async ({ caption, editedCaption, change }) => {
   const file = new File(['first'], 'photo.png', { type: 'image/png' })
   const replacement = new File(['other'], file.name, { type: 'image/png' })
-  const { fetchMock, stored } = stubUnconfirmedImageSend(
+  const { fetchMock, sendMock, stored } = stubUnconfirmedImageSend(
     file, editedCaption ?? caption, editedCaption === undefined ? undefined : editedMessage.edited_at,
   )
-  let finishVerification!: (response: Response) => void
+  let finishVerification!: (result: Awaited<ReturnType<typeof conversationApi.sendConversationMessage>>) => void
   fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
     .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
-    .mockReturnValueOnce(new Promise((resolve) => { finishVerification = resolve }))
+  sendMock.mockReturnValueOnce(new Promise((resolve) => { finishVerification = resolve }))
   const wrapper = await openHistory()
   const field = wrapper.get('textarea')
   await selectMessageFile(wrapper, file)
@@ -1922,13 +1904,16 @@ test.each([
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 
-  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'POST', 'GET', 'GET', 'POST'])
-  const original = await imageSendBody(fetchMock.mock.calls[1][0])
-  expect(await imageSendBody(fetchMock.mock.calls[4][0])).toEqual(original)
-  expect(original.text).toBe(caption.replace(/\n/g, '\r\n'))
+  expect(fetchMock.mock.calls.map(([request]) => request.method)).toEqual(['GET', 'GET', 'GET'])
+  expect(sendMock).toHaveBeenCalledTimes(2)
+  const original = sendMock.mock.calls[0]
+  const verification = sendMock.mock.calls[1]
+  expect(verification).toEqual(original)
+  expect(verification[4]).toBe(file)
+  expect(original[1]).toBe(caption)
   expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeDefined()
 
-  finishVerification(Response.json(stored(), { status: 201 }))
+  finishVerification({ status: 'sent', message: stored() })
   await flushPromises()
 
   expect(wrapper.findAll('.message')).toHaveLength(1)
@@ -1939,24 +1924,24 @@ test.each([
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 
   if (change === 'file') {
-    fetchMock.mockImplementationOnce(async (request) => {
-      const body = await imageSendBody(request)
-      return Response.json({ ...stored(), id: 13, client_message_id: body.clientMessageId, file: { ...stored().file!, id: 22 } }, { status: 201 })
+    sendMock.mockImplementationOnce(async (_conversationId, _text, clientMessageId) => {
+      return { status: 'sent', message: { ...stored(), id: 13, client_message_id: clientMessageId, file: { ...stored().file!, id: 22 } } }
     })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    const next = await imageSendBody(fetchMock.mock.calls[5][0])
-    expect(next.clientMessageId).not.toBe(original.clientMessageId)
-    expect(next.bytes).toEqual(new TextEncoder().encode('other'))
+    expect(sendMock).toHaveBeenCalledTimes(3)
+    const next = sendMock.mock.calls[2]
+    expect(next[2]).not.toBe(original[2])
+    expect(next[4]).toBe(replacement)
   }
 })
 
 test('recovers file metadata from the confirmed response when history has only the message text', async () => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
-  const { fetchMock, stored } = stubUnconfirmedImageSend(file, draft)
+  const { fetchMock, sendMock, stored } = stubUnconfirmedImageSend(file, draft)
   fetchMock.mockImplementationOnce(async () => Response.json({ messages: [{ ...stored(), file: undefined }], next_cursor: null }))
     .mockImplementationOnce(async () => Response.json({ messages: [{ ...stored(), file: undefined }], next_cursor: null }))
-    .mockImplementationOnce(async () => Response.json(stored(), { status: 201 }))
+  sendMock.mockImplementationOnce(async () => ({ status: 'sent', message: stored() }))
   const wrapper = await openHistory()
   await selectMessageFile(wrapper, file)
   await wrapper.get('textarea').setValue(draft)
@@ -1965,6 +1950,8 @@ test('recovers file metadata from the confirmed response when history has only t
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 
+  expect(sendMock).toHaveBeenCalledTimes(2)
+  expect(sendMock.mock.calls[1][4]).toBe(file)
   expect(wrapper.findAll('.message')).toHaveLength(1)
   expect(wrapper.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
@@ -1973,13 +1960,13 @@ test('recovers file metadata from the confirmed response when history has only t
 
 test('retains the original image attempt after a failed verification', async () => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
-  const { fetchMock, stored } = stubUnconfirmedImageSend(file, '')
+  const { fetchMock, sendMock, stored } = stubUnconfirmedImageSend(file, '')
   fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
     .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
-    .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
-    .mockImplementationOnce(async () => Response.json(stored(), { status: 201 }))
+  sendMock.mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockImplementationOnce(async () => ({ status: 'sent', message: stored() }))
   const wrapper = await openHistory()
   await selectMessageFile(wrapper, file)
   await wrapper.get('form').trigger('submit')
@@ -1992,11 +1979,10 @@ test('retains the original image attempt after a failed verification', async () 
 
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
-  const requests = fetchMock.mock.calls.map(([request]) => request).filter((request) => request.method === 'POST')
-  const bodies = await Promise.all(requests.map(imageSendBody))
-  expect(bodies).toHaveLength(3)
-  expect(bodies[1]).toEqual(bodies[0])
-  expect(bodies[2]).toEqual(bodies[0])
+  expect(sendMock).toHaveBeenCalledTimes(3)
+  expect(sendMock.mock.calls[1]).toEqual(sendMock.mock.calls[0])
+  expect(sendMock.mock.calls[2]).toEqual(sendMock.mock.calls[0])
+  expect(sendMock.mock.calls.every((args) => args[4] === file)).toBe(true)
   expect(wrapper.findAll('.message-image')).toHaveLength(1)
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
   expect(wrapper.find('[role="alert"]').exists()).toBe(false)
@@ -2004,10 +1990,10 @@ test('retains the original image attempt after a failed verification', async () 
 
 test.each([409, 410])('keeps the image draft when server verification returns HTTP %s', async (status) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
-  const { fetchMock, stored } = stubUnconfirmedImageSend(file, draft)
+  const { fetchMock, sendMock, stored } = stubUnconfirmedImageSend(file, draft)
   fetchMock.mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
     .mockImplementationOnce(async () => Response.json({ messages: [stored()], next_cursor: null }))
-    .mockResolvedValueOnce(Response.json({ error: 'verification failed' }, { status }))
+  sendMock.mockResolvedValueOnce({ status: status === 409 ? 'conflict' : 'deleted' })
   const wrapper = await openHistory()
   await selectMessageFile(wrapper, file)
   await wrapper.get('textarea').setValue(draft)
@@ -2016,7 +2002,9 @@ test.each([409, 410])('keeps the image draft when server verification returns HT
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 
-  expect(await imageSendBody(fetchMock.mock.calls[4][0])).toEqual(await imageSendBody(fetchMock.mock.calls[1][0]))
+  expect(sendMock).toHaveBeenCalledTimes(2)
+  expect(sendMock.mock.calls[1]).toEqual(sendMock.mock.calls[0])
+  expect(sendMock.mock.calls[1][4]).toBe(file)
   expect(wrapper.get('textarea').element.value).toBe(draft)
   expect(wrapper.get('.message-file-name').text()).toBe(file.name)
   expect(wrapper.find('.message-image').exists()).toBe(status === 409)
