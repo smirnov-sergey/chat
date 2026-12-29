@@ -7,6 +7,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -32,6 +33,7 @@ var (
 )
 
 var supportedFileExtensions = map[string]string{
+	".pdf":  "application/pdf",
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
 	".png":  "image/png",
@@ -64,8 +66,26 @@ func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*co
 	}
 
 	upload := &conversation.MessageFile{Filename: filename, Size: size}
-	if err := validateImage(file, upload); err != nil {
-		return nil, err
+	header := make([]byte, min(size, 512))
+	if _, err := io.ReadFull(file, header); err != nil {
+		return nil, fmt.Errorf("read file header: %w", err)
+	}
+
+	mimeType := http.DetectContentType(header)
+	switch mimeType {
+	case "application/pdf":
+		if !isSupportedFileExtension(filename, mimeType) {
+			return nil, ErrUnsupportedFileExtension
+		}
+		upload.MimeType = mimeType
+	default:
+		if _, err := file.Seek(0, io.SeekStart); err != nil {
+			return nil, fmt.Errorf("seek to image header: %w", err)
+		}
+
+		if err := validateImage(file, upload); err != nil {
+			return nil, err
+		}
 	}
 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {

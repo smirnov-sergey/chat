@@ -73,6 +73,29 @@ func TestValidateUpload(t *testing.T) {
 	}
 }
 
+func TestValidateUploadPDF(t *testing.T) {
+	data := []byte("%PDF-1.4\n%" + strings.Repeat("a", 600) + "\n%%EOF\n")
+	for _, filename := range []string{"Документ.pdf", "document.PDF"} {
+		t.Run(filename, func(t *testing.T) {
+			file := bytes.NewReader(data)
+			if _, err := file.Seek(1, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			got, err := validation.ValidateUpload(filename, file, int64(len(data)))
+			if err != nil || got == nil {
+				t.Fatalf("validate = (%+v, %v)", got, err)
+			}
+			if got.Filename != filename || got.Size != int64(len(data)) || got.MimeType != "application/pdf" ||
+				got.Metadata != (conversation.FileMetadata{}) {
+				t.Fatalf("unexpected PDF metadata: %+v", got)
+			}
+			if actual, err := io.ReadAll(file); err != nil || !bytes.Equal(actual, data) {
+				t.Fatal("validated PDF must be rewound and retain its original bytes")
+			}
+		})
+	}
+}
+
 func TestValidateUploadRejectsInvalidContent(t *testing.T) {
 	jpegData := encodeUploadImage(t, "jpeg", 32, 16)
 	pngData := encodeUploadImage(t, "png", 16, 32)
@@ -91,13 +114,17 @@ func TestValidateUploadRejectsInvalidContent(t *testing.T) {
 		{"empty", "empty.png", nil, 1024, validation.ErrInvalidFileSize},
 		{"too large", "photo.png", pngData, int64(len(pngData) - 1), validation.ErrFileTooLarge},
 		{"size checked before format", "file.png", []byte("not an image"), 1, validation.ErrFileTooLarge},
-		{"PDF disguised as PNG", "file.png", []byte("%PDF-1.7"), 1024, validation.ErrUnsupportedMimeType},
+		{"PDF disguised as PNG", "file.png", []byte("%PDF-1.7"), 1024, validation.ErrUnsupportedFileExtension},
+		{"PDF without extension", "file", []byte("%PDF-1.7"), 1024, validation.ErrUnsupportedFileExtension},
+		{"empty PDF", "file.pdf", nil, 1024, validation.ErrInvalidFileSize},
+		{"PDF too large", "file.pdf", []byte("%PDF-1.7"), 5, validation.ErrFileTooLarge},
+		{"text disguised as PDF", "file.pdf", []byte("not a PDF"), 1024, validation.ErrUnsupportedMimeType},
 		{"GIF", "image.gif", gifData, 1024, validation.ErrUnsupportedMimeType},
 		{"GIF disguised as PNG", "image.png", gifData, 1024, validation.ErrUnsupportedMimeType},
 		{"JPEG disguised as PNG", "image.png", jpegData, 4096, validation.ErrUnsupportedFileExtension},
 		{"PNG disguised as JPEG", "image.jpg", pngData, 1024, validation.ErrUnsupportedFileExtension},
 		{"missing extension", "image", pngData, 1024, validation.ErrUnsupportedFileExtension},
-		{"unsupported extension", "image.pdf", pngData, 1024, validation.ErrUnsupportedFileExtension},
+		{"PNG disguised as PDF", "image.pdf", pngData, 1024, validation.ErrUnsupportedFileExtension},
 		{"truncated PNG", "image.png", truncatedPNG, 1024, validation.ErrInvalidImage},
 		{"extension checked before full decoding", "image.jpg", truncatedPNG, 1024, validation.ErrUnsupportedFileExtension},
 		{"width over limit", "image.png", encodeUploadImage(t, "png", 4097, 1), 1024 * 1024, validation.ErrInvalidImageDimensions},
@@ -160,12 +187,40 @@ func (file *uploadSeekError) Seek(offset int64, whence int) (int64, error) {
 }
 
 func TestValidateUploadPropagatesSeekErrors(t *testing.T) {
-	data := encodeUploadImage(t, "png", 1, 1)
 	seekErr := errors.New("seek failed")
-	for step := 1; step <= 4; step++ {
-		file := &uploadSeekError{ReadSeeker: bytes.NewReader(data), failAt: step, err: seekErr}
-		if got, err := validation.ValidateUpload("photo.png", file, int64(len(data))); got != nil || !errors.Is(err, seekErr) {
-			t.Fatalf("seek %d: validate = (%+v, %v), want seek error", step, got, err)
-		}
+	for _, tt := range []struct {
+		filename string
+		data     []byte
+		seeks    int
+	}{
+		{"photo.png", encodeUploadImage(t, "png", 1, 1), 5},
+		{"document.pdf", []byte("%PDF-1.4\n%%EOF\n"), 3},
+	} {
+		t.Run(tt.filename, func(t *testing.T) {
+			for step := 1; step <= tt.seeks; step++ {
+				file := &uploadSeekError{ReadSeeker: bytes.NewReader(tt.data), failAt: step, err: seekErr}
+				if got, err := validation.ValidateUpload(tt.filename, file, int64(len(tt.data))); got != nil || !errors.Is(err, seekErr) {
+					t.Fatalf("seek %d: validate = (%+v, %v), want seek error", step, got, err)
+				}
+			}
+		})
+	}
+}
+
+type uploadReadError struct {
+	io.ReadSeeker
+	err error
+}
+
+func (file uploadReadError) Read([]byte) (int, error) {
+	return 0, file.err
+}
+
+func TestValidateUploadPropagatesHeaderReadError(t *testing.T) {
+	data := []byte("%PDF-1.4\n%%EOF\n")
+	readErr := errors.New("read failed")
+	file := uploadReadError{ReadSeeker: bytes.NewReader(data), err: readErr}
+	if got, err := validation.ValidateUpload("document.pdf", file, int64(len(data))); got != nil || !errors.Is(err, readErr) {
+		t.Fatalf("validate = (%+v, %v), want header read error", got, err)
 	}
 }
