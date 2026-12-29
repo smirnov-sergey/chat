@@ -45,8 +45,10 @@ test('focuses and positions the selected message among ordinary and system recor
   expect(wrapper.get('.message-context-body').element.scrollTop).toBe(120)
 })
 
-test('renders images with and without captions and retains the file when the caption is cleared', async () => {
-  const file = { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } }
+test.each([
+  { selector: '.message-image', file: { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } } },
+  { selector: '.message-document', file: { id: 21, filename: 'report.pdf', size: 128, mime_type: 'application/pdf', metadata: {} } },
+])('renders $file.filename with and without captions and retains the file when the caption is cleared', async ({ selector, file }) => {
   const earlier = { ...message, id: 11, text: 'Предыдущее' }
   const selected = { ...message, file }
   const later = { ...message, id: 13, text: '', file: { ...file, id: 22 } }
@@ -60,19 +62,25 @@ test('renders images with and without captions and retains the file when the cap
   const wrapper = openContext()
   await flushPromises()
 
-  expect(wrapper.get('[data-context-message-id="11"]').find('.message-image').exists()).toBe(false)
+  expect(wrapper.get('[data-context-message-id="11"]').find(selector).exists()).toBe(false)
   const selectedRow = wrapper.get('.context-message-selected')
-  const image = selectedRow.get('.message-image').element
-  expect(selectedRow.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
-  expect(selectedRow.get('.message-image-download').attributes('download')).toBe(file.filename)
+  const fileElement = selectedRow.get(selector).element
+  if (file.mime_type === 'image/png') {
+    expect(selectedRow.get('img').attributes('src')).toBe('/api/conversations/8/messages/12/files/21')
+  } else {
+    expect(selectedRow.get('.message-document-name').text()).toBe(file.filename)
+    expect(selectedRow.find('img').exists()).toBe(false)
+  }
+  expect(selectedRow.get(`${selector}-download`).attributes('href')).toBe('/api/conversations/8/messages/12/files/21')
+  expect(selectedRow.get(`${selector}-download`).attributes('download')).toBe(file.filename)
   expect(selectedRow.get('.context-message-text').text()).toBe(selected.text)
   const laterRow = wrapper.get('[data-context-message-id="13"]')
-  expect(laterRow.get('.message-image img').attributes('src')).toBe('/api/conversations/8/messages/13/files/22')
+  expect(laterRow.get(`${selector}-download`).attributes('href')).toBe('/api/conversations/8/messages/13/files/22')
   expect(laterRow.find('.context-message-text').exists()).toBe(false)
 
   await wrapper.setProps({ editingRevision: 1 })
   await flushPromises()
-  expect(wrapper.get('.context-message-selected .message-image').element).toBe(image)
+  expect(wrapper.get(`.context-message-selected ${selector}`).element).toBe(fileElement)
   expect(wrapper.get('.context-message-selected').find('.context-message-text').exists()).toBe(false)
   expect(wrapper.get('.context-message-selected .message-edited-indicator').text()).toBe('изменено')
   expect(wrapper.get('.context-message-selected time').attributes('datetime')).toBe(message.created_at)

@@ -1,6 +1,6 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, expect, test } from 'vitest'
-import MessageImage from './MessageImage.vue'
+import MessageFile from './MessageFile.vue'
 import type { ConversationMessageFile } from './messagesApi'
 
 enableAutoUnmount(afterEach)
@@ -18,7 +18,7 @@ test.each([
   file,
   { ...file, filename: 'photo.jpg', mime_type: 'image/jpeg' },
 ])('displays and provides download for $filename', async (imageFile) => {
-  const wrapper = mount(MessageImage, { props: { conversationId: 7, messageId: 50, file: imageFile } })
+  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file: imageFile } })
   const preview = wrapper.get('.message-image-preview')
   const image = wrapper.get('img')
   const download = wrapper.get('.message-image-download')
@@ -47,7 +47,7 @@ test.each([
   { width: 600, height: 1200, displayWidth: 160, displayHeight: 320 },
   { width: 32, height: 16, displayWidth: 32, displayHeight: 16 },
 ])('reserves a bounded aspect ratio for $width × $height', ({ width, height, displayWidth, displayHeight }) => {
-  const wrapper = mount(MessageImage, {
+  const wrapper = mount(MessageFile, {
     props: { conversationId: 7, messageId: 50, file: { ...file, metadata: { image_width: width, image_height: height } } },
   })
 
@@ -56,7 +56,7 @@ test.each([
 })
 
 test('displays an image without explicit dimensions when metadata is missing', () => {
-  const wrapper = mount(MessageImage, { props: { conversationId: 7, messageId: 50, file: { ...file, metadata: {} } } })
+  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file: { ...file, metadata: {} } } })
   const image = wrapper.get('img')
   expect(image.attributes('width')).toBeUndefined()
   expect(image.attributes('height')).toBeUndefined()
@@ -64,7 +64,7 @@ test('displays an image without explicit dimensions when metadata is missing', (
 })
 
 test('shows an error and resets loading when the image changes', async () => {
-  const wrapper = mount(MessageImage, { props: { conversationId: 7, messageId: 50, file } })
+  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file } })
   await wrapper.get('img').trigger('error')
   expect(wrapper.find('img').exists()).toBe(false)
   expect(wrapper.get('[role="status"]').text()).toBe('Изображение недоступно.')
@@ -76,9 +76,30 @@ test('shows an error and resets loading when the image changes', async () => {
   expect(wrapper.get('[role="status"]').text()).toBe('Загрузка…')
 })
 
-test('does not render a preview of an unsupported file format', () => {
-  const wrapper = mount(MessageImage, {
-    props: { conversationId: 7, messageId: 50, file: { ...file, mime_type: 'application/pdf', filename: 'report.pdf' } },
+test('displays a PDF with its filename, format, size and download link', async () => {
+  const pdf = { ...file, mime_type: 'application/pdf', filename: 'Отчёт за месяц.pdf', size: 1536, metadata: {} }
+  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file: pdf } })
+  expect(wrapper.get('.message-document-name').text()).toBe(pdf.filename)
+  expect(wrapper.get('.message-document-details').text()).toBe('PDF · 1,5 КиБ')
+  const download = wrapper.get('.message-document-download')
+  expect(download.attributes('href')).toBe(fileUrl)
+  expect(download.attributes('download')).toBe(pdf.filename)
+  expect(download.attributes('aria-label')).toBe(`Скачать ${pdf.filename}`)
+  expect(wrapper.find('img').exists()).toBe(false)
+  expect(wrapper.find('.message-image').exists()).toBe(false)
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+
+  await wrapper.setProps({ conversationId: 8, messageId: 51, file: { ...pdf, id: 12, filename: 'other.pdf', size: 4 } })
+  expect(wrapper.get('.message-document-name').text()).toBe('other.pdf')
+  expect(wrapper.get('.message-document-details').text()).toBe('PDF · 4 Б')
+  expect(wrapper.get('.message-document-download').attributes('href')).toBe('/api/conversations/8/messages/51/files/12')
+  expect(wrapper.get('.message-document-download').attributes('download')).toBe('other.pdf')
+})
+
+test('does not render an unsupported file format', () => {
+  const wrapper = mount(MessageFile, {
+    props: { conversationId: 7, messageId: 50, file: { ...file, mime_type: 'text/plain', filename: 'note.txt' } },
   })
   expect(wrapper.find('.message-image').exists()).toBe(false)
+  expect(wrapper.find('.message-document').exists()).toBe(false)
 })

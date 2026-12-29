@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getConversationMessageFileUrl, type ConversationMessageFile } from './messagesApi'
+import { formatMessageFileSize } from './messageFile'
 
 const props = defineProps<{
   conversationId: number
@@ -57,6 +58,13 @@ watch(fileUrl, () => { status.value = 'loading' })
       Скачать
     </a>
   </div>
+  <div v-else-if="file.mime_type === 'application/pdf'" class="message-document">
+    <p class="message-document-name">{{ file.filename }}</p>
+    <p class="message-document-details">PDF · {{ formatMessageFileSize(file.size) }}</p>
+    <a class="message-document-download" :href="fileUrl" :download="file.filename" :aria-label="`Скачать ${file.filename}`">
+      Скачать
+    </a>
+  </div>
 </template>
 
 <style scoped>
@@ -98,14 +106,41 @@ watch(fileUrl, () => { status.value = 'loading' })
   color: var(--color-text-muted);
 }
 
-.message-image-download {
+.message-document {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+  max-width: 100%;
+  gap: 0.125rem;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-surface);
+}
+
+.message-document-name {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.message-document-details {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 0.8125rem;
+}
+
+.message-image-download,
+.message-document-download {
   display: inline-block;
   padding: 0.25rem 0;
   color: var(--color-accent-strong);
   font-size: 0.8125rem;
 }
 
-.message-image a:focus-visible {
+.message-image a:focus-visible,
+.message-document a:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }

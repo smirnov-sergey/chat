@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
+import { formatMessageFileSize } from './messageFile'
 
 const props = defineProps<{
   file: File | null
@@ -11,22 +12,7 @@ const fileInput = useTemplateRef('fileInput')
 const previewUrl = ref<string | null>(null)
 const selectionError = ref('')
 const previewFailed = ref(false)
-const sizeFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
-
-const fileSize = computed(() => {
-  if (props.file === null) {
-    return ''
-  }
-
-  const units = ['Б', 'КиБ', 'МиБ', 'ГиБ']
-  let value = props.file.size
-  let unitIndex = 0
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024
-    unitIndex += 1
-  }
-  return `${sizeFormatter.format(value)} ${units[unitIndex]}`
-})
+const fileSize = computed(() => props.file === null ? '' : formatMessageFileSize(props.file.size))
 
 watch(() => props.file, (file, _, onCleanup) => {
   previewUrl.value = null

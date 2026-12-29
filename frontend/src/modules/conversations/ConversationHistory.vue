@@ -6,7 +6,7 @@ import MessageDeletionDialog from './MessageDeletionDialog.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import MessageEditingDialog from './MessageEditingDialog.vue'
 import MessageFilePicker from './MessageFilePicker.vue'
-import MessageImage from './MessageImage.vue'
+import MessageFile from './MessageFile.vue'
 import MessageReadReceipt from './MessageReadReceipt.vue'
 import type { ConversationSummary } from './api'
 import { getMessagesForDisplay } from './messageDisplay'
@@ -423,7 +423,7 @@ function captureOlderAnchor(firstMessageId: number | undefined) {
   }
   // The author label can move to an older message when the two pages join.
   const firstMessage = scroller.querySelector(`[data-message-id="${firstMessageId}"]`)
-  const firstContent = firstMessage?.querySelector('.message-image, .message-text')
+  const firstContent = firstMessage?.querySelector('.message-image, .message-document, .message-text')
   const restore = captureScrollAnchor(scroller, firstContent)
   if (!restore) {
     return
@@ -563,7 +563,7 @@ onUnmounted(() => {
                 <p v-if="author" class="message-author">
                   {{ author }}
                 </p>
-                <MessageImage
+                <MessageFile
                   v-if="message.kind === 'sent' && message.file"
                   :conversation-id="message.conversation_id"
                   :message-id="message.id"
@@ -827,7 +827,8 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
-.message-image + .message-text {
+.message-image + .message-text,
+.message-document + .message-text {
   margin-block-start: 0.25rem;
 }
 

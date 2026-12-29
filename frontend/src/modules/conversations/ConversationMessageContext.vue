@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
-import MessageImage from './MessageImage.vue'
+import MessageFile from './MessageFile.vue'
 import { captureFirstScrollAnchor } from './scrollPosition'
 import { loadConversationMessageContext, reconcileConversationMessages, type ConversationMessage } from './messagesApi'
 
@@ -161,7 +161,7 @@ onUnmounted(() => activeRequest?.abort())
               <time :datetime="message.created_at">{{ messageDateTime.format(new Date(message.created_at)) }}</time>
             </span>
           </div>
-          <MessageImage
+          <MessageFile
             v-if="message.kind === 'sent' && message.file"
             :conversation-id="message.conversation_id"
             :message-id="message.id"
@@ -246,7 +246,8 @@ onUnmounted(() => activeRequest?.abort())
   white-space: pre-wrap;
 }
 
-.message-image + .context-message-text {
+.message-image + .context-message-text,
+.message-document + .context-message-text {
   margin-block-start: 0.375rem;
 }
 </style>
