@@ -172,7 +172,7 @@ func TestValidateUploadRequiresPositiveSizeLimit(t *testing.T) {
 }
 
 type uploadSeekError struct {
-	io.ReadSeeker
+	conversation.MessageFileReader
 	failAt int
 	calls  int
 	err    error
@@ -183,7 +183,7 @@ func (file *uploadSeekError) Seek(offset int64, whence int) (int64, error) {
 	if file.calls == file.failAt {
 		return 0, file.err
 	}
-	return file.ReadSeeker.Seek(offset, whence)
+	return file.MessageFileReader.Seek(offset, whence)
 }
 
 func TestValidateUploadPropagatesSeekErrors(t *testing.T) {
@@ -195,10 +195,11 @@ func TestValidateUploadPropagatesSeekErrors(t *testing.T) {
 	}{
 		{"photo.png", encodeUploadImage(t, "png", 1, 1), 5},
 		{"document.pdf", []byte("%PDF-1.4\n%%EOF\n"), 3},
+		{"document.docx", encodeDOCX(t, docxEntries()), 3},
 	} {
 		t.Run(tt.filename, func(t *testing.T) {
 			for step := 1; step <= tt.seeks; step++ {
-				file := &uploadSeekError{ReadSeeker: bytes.NewReader(tt.data), failAt: step, err: seekErr}
+				file := &uploadSeekError{MessageFileReader: bytes.NewReader(tt.data), failAt: step, err: seekErr}
 				if got, err := validation.ValidateUpload(tt.filename, file, int64(len(tt.data))); got != nil || !errors.Is(err, seekErr) {
 					t.Fatalf("seek %d: validate = (%+v, %v), want seek error", step, got, err)
 				}
@@ -208,7 +209,7 @@ func TestValidateUploadPropagatesSeekErrors(t *testing.T) {
 }
 
 type uploadReadError struct {
-	io.ReadSeeker
+	conversation.MessageFileReader
 	err error
 }
 
@@ -219,7 +220,7 @@ func (file uploadReadError) Read([]byte) (int, error) {
 func TestValidateUploadPropagatesHeaderReadError(t *testing.T) {
 	data := []byte("%PDF-1.4\n%%EOF\n")
 	readErr := errors.New("read failed")
-	file := uploadReadError{ReadSeeker: bytes.NewReader(data), err: readErr}
+	file := uploadReadError{MessageFileReader: bytes.NewReader(data), err: readErr}
 	if got, err := validation.ValidateUpload("document.pdf", file, int64(len(data))); got != nil || !errors.Is(err, readErr) {
 		t.Fatalf("validate = (%+v, %v), want header read error", got, err)
 	}

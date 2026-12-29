@@ -131,6 +131,8 @@ func handleError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidImage)
 	case errors.Is(err, validation.ErrInvalidImageDimensions):
 		writeError(w, http.StatusBadRequest, validation.ErrInvalidImageDimensions)
+	case errors.Is(err, validation.ErrInvalidDOCX):
+		writeError(w, http.StatusBadRequest, validation.ErrInvalidDOCX)
 	case errors.Is(err, errUnsupportedPhotoMediaType):
 		writeError(w, http.StatusUnsupportedMediaType, errUnsupportedPhotoMediaType)
 	case errors.Is(err, photo.ErrFileTooLarge):

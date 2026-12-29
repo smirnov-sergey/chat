@@ -134,6 +134,7 @@ func TestConversationMessageHandlerMultipartServiceErrors(t *testing.T) {
 	}{
 		{validation.ErrInvalidFilename, 400}, {validation.ErrInvalidFileSize, 400},
 		{validation.ErrInvalidImage, 400}, {validation.ErrInvalidImageDimensions, 400},
+		{validation.ErrInvalidDOCX, 400},
 		{validation.ErrUnsupportedMimeType, 415}, {validation.ErrUnsupportedFileExtension, 415},
 		{validation.ErrFileTooLarge, 413}, {conversation.ErrClientMessageIDConflict, 409},
 	} {

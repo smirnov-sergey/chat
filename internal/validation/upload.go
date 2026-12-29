@@ -30,9 +30,11 @@ var (
 	ErrUnsupportedFileExtension = errors.New("unsupported file extension")
 	ErrInvalidImage             = errors.New("invalid image")
 	ErrInvalidImageDimensions   = errors.New("image dimensions must be between 1 and 4096 pixels")
+	ErrInvalidDOCX              = errors.New("invalid DOCX document")
 )
 
 var supportedFileExtensions = map[string]string{
+	".docx": docxMimeType,
 	".pdf":  "application/pdf",
 	".jpg":  "image/jpeg",
 	".jpeg": "image/jpeg",
@@ -40,7 +42,7 @@ var supportedFileExtensions = map[string]string{
 }
 
 // ValidateUpload verifies the original bytes and leaves the file ready to read from the beginning.
-func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*conversation.MessageFile, error) {
+func ValidateUpload(filename string, file conversation.MessageFileReader, maxFileSize int64) (*conversation.MessageFile, error) {
 	if file == nil {
 		return nil, ErrFileRequired
 	}
@@ -78,6 +80,14 @@ func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*co
 			return nil, ErrUnsupportedFileExtension
 		}
 		upload.MimeType = mimeType
+	case "application/zip":
+		if err := validateDOCX(file, size); err != nil {
+			return nil, err
+		}
+		if !isSupportedFileExtension(filename, docxMimeType) {
+			return nil, ErrUnsupportedFileExtension
+		}
+		upload.MimeType = docxMimeType
 	default:
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return nil, fmt.Errorf("seek to image header: %w", err)

@@ -2,9 +2,14 @@ package conversation
 
 import "io"
 
+type MessageFileReader interface {
+	io.ReadSeeker
+	io.ReaderAt
+}
+
 type MessageFileUpload struct {
 	Filename string
-	File     io.ReadSeeker
+	File     MessageFileReader
 }
 
 type MessageFile struct {
