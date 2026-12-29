@@ -82,6 +82,28 @@ func assertAppMessageFileStored(t *testing.T, ctx context.Context, db *sql.DB, d
 	return storedPath
 }
 
+func testMessageUploadPDF() []byte {
+	objects := []string{
+		"<< /Type /Catalog /Pages 2 0 R >>",
+		"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+		"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Resources << >> >>",
+	}
+	var data bytes.Buffer
+	data.WriteString("%PDF-1.4\n")
+	offsets := make([]int, len(objects))
+	for i, object := range objects {
+		offsets[i] = data.Len()
+		fmt.Fprintf(&data, "%d 0 obj\n%s\nendobj\n", i+1, object)
+	}
+	xrefOffset := data.Len()
+	fmt.Fprintf(&data, "xref\n0 %d\n0000000000 65535 f \n", len(objects)+1)
+	for _, offset := range offsets {
+		fmt.Fprintf(&data, "%010d 00000 n \n", offset)
+	}
+	fmt.Fprintf(&data, "trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, xrefOffset)
+	return data.Bytes()
+}
+
 func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, client *http.Client, baseURL, directory string, ownerCookie, alternateCookie, memberCookie *http.Cookie) {
 	t.Helper()
 	client = &http.Client{Transport: client.Transport, Timeout: 10 * time.Second}
@@ -111,20 +133,27 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 	directID := createConversation("direct", `{"recipient_username":"anna"}`, 200)
 	personalID := createConversation("personal", "", 200)
 	groupID := createConversation("group", `{"name":"Изображения","usernames":["anna"]}`, 201)
+	pdfGroupID := createConversation("group", `{"name":"Документы","usernames":["anna"]}`, 201)
 	var jpegData bytes.Buffer
 	if err := jpeg.Encode(&jpegData, image.NewRGBA(image.Rect(0, 0, 32, 16)), nil); err != nil {
 		t.Fatal(err)
 	}
 	pngData := testMessageUploadPNG(t)
+	pdfData := testMessageUploadPDF()
+	imageMetadata := conversation.FileMetadata{ImageWidth: 32, ImageHeight: 16}
 	for _, tt := range []struct {
-		id                          int64
-		filename, mimeType, caption string
-		data                        []byte
-		personal                    bool
+		id                                       int64
+		kind                                     conversation.Type
+		filename, mimeType, disposition, caption string
+		data                                     []byte
+		metadata                                 conversation.FileMetadata
 	}{
-		{directID, "Фото диалога.png", "image/png", "фотодиалога", pngData, false},
-		{groupID, "Фото группы.png", "image/png", "фотогруппы", pngData, false},
-		{personalID, "Фото.jpg", "image/jpeg", "", jpegData.Bytes(), true},
+		{directID, conversation.TypeDirect, "Фото диалога.png", "image/png", "inline", "фотодиалога", pngData, imageMetadata},
+		{groupID, conversation.TypeGroup, "Фото группы.png", "image/png", "inline", "фотогруппы", pngData, imageMetadata},
+		{personalID, conversation.TypePersonal, "Фото.jpg", "image/jpeg", "inline", "", jpegData.Bytes(), imageMetadata},
+		{directID, conversation.TypeDirect, "Отчёт диалога.pdf", "application/pdf", "attachment", "документдиалога", pdfData, conversation.FileMetadata{}},
+		{pdfGroupID, conversation.TypeGroup, "Отчёт группы.pdf", "application/pdf", "attachment", "документгруппы", pdfData, conversation.FileMetadata{}},
+		{personalID, conversation.TypePersonal, "Отчёт.pdf", "application/pdf", "attachment", "", pdfData, conversation.FileMetadata{}},
 	} {
 		path := fmt.Sprintf("/conversations/%d", tt.id)
 		messagesPath := path + "/messages"
@@ -151,9 +180,9 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			}
 			return result
 		}
-		if tt.id == groupID {
+		if tt.kind == conversation.TypeGroup {
 			upload(memberCookie, tt.caption, tt.filename, tt.data, 404)
-			request(http.MethodPatch, fmt.Sprintf("/conversations/invitations/%d", groupID), `{"status":"accepted"}`, memberCookie, 204)
+			request(http.MethodPatch, fmt.Sprintf("/conversations/invitations/%d", tt.id), `{"status":"accepted"}`, memberCookie, 204)
 		}
 		var messageStream, listStream io.ReadCloser
 		if tt.id == directID {
@@ -168,12 +197,17 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			listStream.Close()
 		}
 		wantFile := dto.ConversationMessageFileResponse{ID: message.File.ID, Filename: tt.filename, Size: int64(len(tt.data)), MimeType: tt.mimeType,
-			Metadata: conversation.FileMetadata{ImageWidth: 32, ImageHeight: 16}}
+			Metadata: tt.metadata}
 		if message.ID <= anchor.ID || message.ConversationID != tt.id || message.SenderUserID != anchor.SenderUserID || message.Kind != conversation.MessageKindSent ||
 			message.ClientMessageID != clientID || message.Text != tt.caption || message.File.ID <= 0 || *message.File != wantFile {
 			t.Fatalf("unexpected uploaded message: %+v, file=%+v", message, message.File)
 		}
 		storedPath := assertAppMessageFileStored(t, ctx, db, directory, message, tt.data)
+		repeated := upload(alternateCookie, tt.caption, tt.filename, tt.data, 201)
+		if repeated.ID != message.ID || repeated.Text != message.Text || !reflect.DeepEqual(repeated.File, message.File) {
+			t.Fatalf("retry of uploaded message = %+v, want %+v", repeated, message)
+		}
+		assertAppMessageFilesCount(t, ctx, db, directory, 1)
 		messagePath := fmt.Sprintf("%s/%d", messagesPath, message.ID)
 		filePath := fmt.Sprintf("%s/files/%d", messagePath, message.File.ID)
 
@@ -188,7 +222,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			}
 		}
 		request(http.MethodGet, filePath, "", nil, 401)
-		if tt.personal {
+		if tt.kind == conversation.TypePersonal {
 			_, body := request(http.MethodGet, filePath, "", memberCookie, 404)
 			if !bytes.Equal(body, inaccessible) {
 				t.Fatal("a nonmember must receive the same not-found response")
@@ -199,7 +233,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			t.Helper()
 			response, data := request(http.MethodGet, filePath, "", cookie, 200)
 			disposition, params, err := mime.ParseMediaType(response.Header.Get("Content-Disposition"))
-			if err != nil || disposition != "inline" || params["filename"] != tt.filename || response.Header.Get("Content-Type") != tt.mimeType ||
+			if err != nil || disposition != tt.disposition || params["filename"] != tt.filename || response.Header.Get("Content-Type") != tt.mimeType ||
 				response.Header.Get("Accept-Ranges") != "bytes" || response.Header.Get("X-Content-Type-Options") != "nosniff" ||
 				response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Set-Cookie") != "" || response.ContentLength != int64(len(tt.data)) || !bytes.Equal(data, tt.data) {
 				t.Fatalf("unexpected file download: %v, %v", response.Header, err)
@@ -220,7 +254,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 		if response.Header.Get("Content-Range") != fmt.Sprintf("bytes 0-7/%d", len(tt.data)) || !bytes.Equal(body, tt.data[:8]) {
 			t.Fatal("Range must return the original requested bytes")
 		}
-		if !tt.personal {
+		if tt.kind != conversation.TypePersonal {
 			readFile(memberCookie)
 		}
 		if tt.id == directID {
@@ -256,7 +290,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			}
 		}
 		assertVisible(ownerCookie, message)
-		if !tt.personal {
+		if tt.kind != conversation.TypePersonal {
 			assertVisible(memberCookie, message)
 		}
 		search := func(cookie *http.Cookie, term string, visible bool) {
@@ -290,24 +324,28 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			if !reflect.DeepEqual(repeated.File, message.File) || repeated.ID != message.ID || repeated.Text != "" || !reflect.DeepEqual(repeated.EditedAt, edited.EditedAt) {
 				t.Fatalf("retry after caption edit = %+v", repeated)
 			}
-			upload(ownerCookie, tt.caption, "другое.png", tt.data, 409)
+			upload(ownerCookie, tt.caption, "другое"+filepath.Ext(tt.filename), tt.data, 409)
+			if tt.mimeType == "application/pdf" {
+				upload(ownerCookie, tt.caption, tt.filename, append(bytes.Clone(tt.data), '\n'), 409)
+			}
 			assertAppMessageFileStored(t, ctx, db, directory, message, tt.data)
+			assertAppMessageFilesCount(t, ctx, db, directory, 1)
 		}
 		assertHidden := func(cookie *http.Cookie) {
 			t.Helper()
 			_, data := request(http.MethodGet, messagesPath, "", cookie, 200)
 			var page dto.ConversationMessagePageResponse
 			if err := json.Unmarshal(data, &page); err != nil || slices.ContainsFunc(page.Messages, func(item dto.ConversationMessageResponse) bool { return item.ID == message.ID }) {
-				t.Fatalf("deleted image appears in history: %s (%v)", data, err)
+				t.Fatalf("deleted file message appears in history: %s (%v)", data, err)
 			}
 			items := readAppConversationList(t, ctx, client, baseURL, cookie)
 			index := slices.IndexFunc(items, func(item dto.ConversationListItemResponse) bool { return item.ID == tt.id })
 			if index < 0 || items[index].LastMessage == nil || items[index].LastMessage.ID == message.ID || items[index].LastMessage.File != nil {
-				t.Fatal("deleted image appears in conversation preview")
+				t.Fatal("deleted file message appears in conversation preview")
 			}
 		}
 
-		if tt.personal {
+		if tt.kind == conversation.TypePersonal {
 			request(http.MethodDelete, messagePath+"?scope=self", "", ownerCookie, 400)
 			if err := os.Remove(storedPath); err != nil {
 				t.Fatal(err)
@@ -325,7 +363,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			readFile(memberCookie)
 			assertAppMessageFileStored(t, ctx, db, directory, message, tt.data)
 			assertVisible(memberCookie, currentMessage)
-			if tt.id == groupID {
+			if tt.kind == conversation.TypeGroup {
 				_, body := request(http.MethodGet, "/users/me", "", memberCookie, 200)
 				var member dto.UserResponse
 				if err := json.Unmarshal(body, &member); err != nil || member.ID <= 0 {
@@ -343,7 +381,7 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 			request(http.MethodGet, filePath, "", cookie, 404)
 		}
 		assertHidden(ownerCookie)
-		if !tt.personal && tt.id != groupID {
+		if tt.kind == conversation.TypeDirect {
 			assertHidden(memberCookie)
 		}
 		if file, err := repository.NewConversationMessageFileRepository(db).FindByMessageID(ctx, message.ID); err != nil || file != nil {
@@ -366,6 +404,7 @@ func testAppRejectedMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, 
 		t.Fatal(err)
 	}
 	data := testMessageUploadPNG(t)
+	pdfData := testMessageUploadPDF()
 	for _, tt := range []struct {
 		filename, caption string
 		data              []byte
@@ -381,6 +420,10 @@ func testAppRejectedMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, 
 		{"photo.png", "", data[:16], ownerCookie, false, 400, validation.ErrInvalidImage.Error()},
 		{"photo.jpg", "", data, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
 		{"photo.png", "", []byte("not an image"), ownerCookie, false, 415, validation.ErrUnsupportedMimeType.Error()},
+		{"document.pdf", "", []byte("not a PDF"), ownerCookie, false, 415, validation.ErrUnsupportedMimeType.Error()},
+		{"document.pdf", "", data, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
+		{"document.png", "", pdfData, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
+		{"document.pdf", "", nil, ownerCookie, false, 400, validation.ErrInvalidFileSize.Error()},
 		{"photo.png", " \t", data, ownerCookie, false, 400, validation.ErrInvalidConversationMessageText.Error()},
 		{"photo.png", "", make([]byte, 10*1024*1024+1), ownerCookie, false, 413, validation.ErrFileTooLarge.Error()},
 	} {
