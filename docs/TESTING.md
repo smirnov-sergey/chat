@@ -55,7 +55,7 @@ npm.cmd --prefix frontend test
 API-тесты multipart проверяют сериализацию формы, компонентные тесты — передачу
 исходного `File`, подписи и UUID, сохранение выбора и восстановление отправки.
 Тесты `ConversationHistory*.spec.ts` разделены по сценариям истории, отправки,
-изображений, поиска, чтения, редактирования, удаления и SSE. Тесты списка
+файлов, поиска, чтения, редактирования, удаления и SSE. Тесты списка
 переписок разделены на отображение, создание, группы и навигацию.
 Общие фикстуры находятся в `historyTestSupport.ts` и `listTestSupport.ts`.
 Все тесты frontend входят в strict TypeScript-проверку.
@@ -155,7 +155,7 @@ go test -tags=integration -run '^TestAppRunAuthentication$' -count=1 -v ./tests/
 | `message-search.e2e.ts` | Реальный API: поиск, переход к фрагменту, SSE и мобильная навигация. |
 | `message-deletion.e2e.ts` | Реальный API: оба режима удаления, синхронизация и мобильное подтверждение. |
 | `message-editing.e2e.ts` | Реальный API: редактирование, SSE, упоминания, восстановление отправки, клавиатура на 320 px. |
-| `message-images.e2e.ts` | Реальный API: PNG во всех типах переписок, скачивание оригинала, подписи, поиск, SSE, потеря ответа, удаление и компоновка на 320 px. |
+| `message-images.e2e.ts`, `message-documents.e2e.ts` | Реальный API: изображения и PDF во всех типах переписок, скачивание оригинала, подписи, поиск, SSE, потеря ответа, удаление и компоновка на 320 px. |
 | `user-search.e2e.ts` | Реальный API: автодополнение, группы и приглашения. |
 | `mobile-auth.e2e.ts` | Компоновка форм без отправки, без подмен. |
 | `mobile-profile.e2e.ts` | Реальный API: регистрация, фото и отмена удаления. |
@@ -201,10 +201,10 @@ docker compose @e2eCompose exec -T app go run ./cmd/migrate up
 npm.cmd --prefix frontend run test:e2e
 ```
 
-Сценарии редактирования и изображений можно запустить отдельно на том же стенде.
+Сценарии редактирования и файлов можно запустить отдельно на том же стенде.
 
 ```powershell
-npm.cmd --prefix frontend run test:e2e -- message-editing message-images
+npm.cmd --prefix frontend run test:e2e -- message-editing message-images message-documents
 ```
 
 Выполни очистку в том же терминале после успеха или ошибки, затем закрой
