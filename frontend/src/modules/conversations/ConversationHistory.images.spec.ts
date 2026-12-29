@@ -99,7 +99,7 @@ test.each([
   expect(sentFile).toBe(file)
   expect(wrapper.get('.message-file-name').text()).toBe(file.name)
   expect(wrapper.get('.message-file-picker input').attributes('disabled')).toBeDefined()
-  expect(wrapper.get('[aria-label="Убрать изображение"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[aria-label="Убрать файл"]').attributes('disabled')).toBeDefined()
   expect(field.attributes('disabled')).toBeDefined()
 
   confirmSend({ status: 'sent', message: { ...savedMessage, text: expectedText, client_message_id: clientMessageId, file: fileMetadata } })
@@ -114,7 +114,7 @@ test.each([
 })
 
 test.each([
-  { status: 'invalid-file', error: 'Проверьте изображение JPEG или PNG и подпись.' },
+  { status: 'invalid-file', error: 'Проверьте файл JPEG, PNG или PDF и подпись.' },
   { status: 'too-large', error: 'Превышен допустимый размер файла или сообщения.' },
 ] as const)('preserves the selected image and caption after $status', async ({ status, error }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })
@@ -183,7 +183,7 @@ test('removes a selected image without clearing the text draft', async () => {
   const wrapper = await openHistory()
   await wrapper.get('textarea').setValue(draft)
   await selectMessageFile(wrapper, file)
-  await wrapper.get('[aria-label="Убрать изображение"]').trigger('click')
+  await wrapper.get('[aria-label="Убрать файл"]').trigger('click')
 
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
   expect(wrapper.get('textarea').element.value).toBe(draft)
@@ -237,7 +237,7 @@ test.each([
 
   if (change === 'caption') await field.setValue('Новая подпись')
   if (change === 'file') await selectMessageFile(wrapper, replacement)
-  if (change === 'remove') await wrapper.get('[aria-label="Убрать изображение"]').trigger('click')
+  if (change === 'remove') await wrapper.get('[aria-label="Убрать файл"]').trigger('click')
   await wrapper.get('.refresh-history-button').trigger('click')
   await flushPromises()
 

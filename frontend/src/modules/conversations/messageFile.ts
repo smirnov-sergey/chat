@@ -1,5 +1,19 @@
 const sizeFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 
+const fileMimeTypes = new Map([
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.pdf', 'application/pdf'],
+])
+
+export const acceptedMessageFileExtensions = [...fileMimeTypes.keys()].join(',')
+
+export function getMessageFileMimeType(filename: string): string | undefined {
+  const extension = filename.slice(filename.lastIndexOf('.')).toLowerCase()
+  return fileMimeTypes.get(extension)
+}
+
 export function formatMessageFileSize(bytes: number): string {
   const units = ['Б', 'КиБ', 'МиБ', 'ГиБ']
   let value = bytes

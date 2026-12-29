@@ -2,12 +2,21 @@ import { flushPromises } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import { currentUser } from '../../test/currentUser'
 import { setupHistoryTests, savedMessage, stubFetch, openHistory } from './historyTestSupport'
+import * as conversationApi from './messagesApi'
 import type { ConversationMessageFile } from './messagesApi'
 
 setupHistoryTests()
 
 const file: ConversationMessageFile = {
   id: 21, filename: 'Отчёт за месяц.pdf', size: 1536, mime_type: 'application/pdf', metadata: {},
+}
+
+const pdf = new File(['%PDF-1.4\n%%EOF\n'], file.filename, { type: 'application/pdf' })
+
+async function selectPDF(wrapper: Awaited<ReturnType<typeof openHistory>>) {
+  const input = wrapper.get<HTMLInputElement>('.message-file-picker input[type="file"]')
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [pdf] })
+  await input.trigger('change')
 }
 
 test.each(['direct', 'group', 'personal'] as const)('displays PDF files with and without captions in %s history', async (type) => {
@@ -60,4 +69,77 @@ test('preserves the position of a PDF without a caption when older messages are 
   expect(history.element.scrollTop).toBe(200)
   expect(wrapper.findAll('[data-message-id]').map((item) => item.attributes('data-message-id'))).toEqual(['11', '12'])
   expect(wrapper.get('[data-message-id="12"] .message-document').element).toBe(document.element)
+})
+
+test.each(['', 'Отчёт за месяц'])('sends a selected PDF with caption %j', async (caption) => {
+  let confirmSend!: (result: Awaited<ReturnType<typeof conversationApi.sendConversationMessage>>) => void
+  stubFetch()
+  const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
+    .mockReturnValueOnce(new Promise((resolve) => { confirmSend = resolve }))
+  const wrapper = await openHistory()
+  const field = wrapper.get('textarea')
+
+  await selectPDF(wrapper)
+  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  expect(wrapper.find('.message-file-preview').exists()).toBe(false)
+  expect(field.attributes('required')).toBeUndefined()
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeUndefined()
+  await field.setValue(caption)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(sendMock).toHaveBeenCalledOnce()
+  const [conversationId, text, clientMessageId, , sentFile] = sendMock.mock.calls[0]
+  expect(conversationId).toBe(8)
+  expect(text).toBe(caption)
+  expect(sentFile).toBe(pdf)
+  expect(wrapper.get('[aria-label="Убрать файл"]').attributes('disabled')).toBeDefined()
+
+  confirmSend({ status: 'sent', message: { ...savedMessage, text: caption, client_message_id: clientMessageId,
+    file: { ...file, size: pdf.size } } })
+  await flushPromises()
+
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(field.element.value).toBe('')
+  expect(field.attributes('required')).toBeDefined()
+  expect(wrapper.get('.message-document-download').attributes('download')).toBe(pdf.name)
+})
+
+test('retains the selected PDF and caption and retries with the original UUID', async () => {
+  stubFetch()
+  const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
+    .mockRejectedValueOnce(new TypeError('Network request failed'))
+    .mockImplementationOnce(async (_conversationId, text, clientMessageId) => ({
+      status: 'sent', message: { ...savedMessage, text, client_message_id: clientMessageId, file: { ...file, size: pdf.size } },
+    }))
+  const wrapper = await openHistory()
+  await selectPDF(wrapper)
+  await wrapper.get('textarea').setValue('Подпись')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
+  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  expect(wrapper.get('textarea').element.value).toBe('Подпись')
+
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(sendMock.mock.calls[1]).toEqual(sendMock.mock.calls[0])
+  expect(wrapper.find('.message-file-selection').exists()).toBe(false)
+  expect(wrapper.get('.message-document-name').text()).toBe(pdf.name)
+})
+
+test.each(['invalid-file', 'too-large'] as const)('retains a selected PDF after %s', async (status) => {
+  stubFetch()
+  vi.spyOn(conversationApi, 'sendConversationMessage').mockResolvedValueOnce({ status })
+  const wrapper = await openHistory()
+  await selectPDF(wrapper)
+  await wrapper.get('textarea').setValue('Подпись')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+  expect(wrapper.get('textarea').element.value).toBe('Подпись')
+  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeUndefined()
 })

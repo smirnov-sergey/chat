@@ -1,19 +1,13 @@
 import { apiClient } from '../../shared/api/client'
 import { openEventStream } from '../../shared/api/events'
 import type { components, operations } from '../../shared/api/schema'
+import { getMessageFileMimeType } from './messageFile'
 
 export type ConversationMessage = components['schemas']['ConversationMessageResponse']
 export type ConversationMessageFile = components['schemas']['ConversationMessageFileResponse']
 export type ConversationMessagePage = components['schemas']['ConversationMessagePageResponse']
 export type MessageHistoryCursor = { before_id: number } | { after_id: number }
 export type MessageDeletionScope = operations['deleteConversationMessage']['parameters']['query']['scope']
-
-const fileMimeTypes = new Map([
-  ['.jpg', 'image/jpeg'],
-  ['.jpeg', 'image/jpeg'],
-  ['.png', 'image/png'],
-  ['.pdf', 'application/pdf'],
-])
 
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
@@ -236,8 +230,7 @@ export async function sendConversationMessage(
     }
   } else {
     const uploadedFile = data.file
-    const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
-    const expectedMimeType = fileMimeTypes.get(extension)
+    const expectedMimeType = getMessageFileMimeType(file.name)
     if (!uploadedFile || !Number.isInteger(uploadedFile.id) || uploadedFile.id <= 0 ||
       uploadedFile.filename !== file.name || uploadedFile.size !== file.size ||
       expectedMimeType === undefined || uploadedFile.mime_type !== expectedMimeType ||

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
-import { formatMessageFileSize } from './messageFile'
+import { acceptedMessageFileExtensions, formatMessageFileSize, getMessageFileMimeType } from './messageFile'
 
 const props = defineProps<{
   file: File | null
@@ -18,7 +18,7 @@ watch(() => props.file, (file, _, onCleanup) => {
   previewUrl.value = null
   previewFailed.value = false
   selectionError.value = ''
-  if (file !== null) {
+  if (file !== null && getMessageFileMimeType(file.name)?.startsWith('image/')) {
     const url = URL.createObjectURL(file)
     previewUrl.value = url
     onCleanup(() => URL.revokeObjectURL(url))
@@ -33,8 +33,8 @@ function selectFile(event: Event) {
     return
   }
 
-  if (file.size === 0 || !/\.(jpe?g|png)$/i.test(file.name)) {
-    selectionError.value = 'Выберите непустой файл JPEG или PNG.'
+  if (file.size === 0 || getMessageFileMimeType(file.name) === undefined) {
+    selectionError.value = 'Выберите непустой файл JPEG, PNG или PDF.'
     return
   }
 
@@ -54,7 +54,7 @@ function removeFile() {
     <input
       ref="fileInput"
       type="file"
-      accept=".jpg,.jpeg,.png"
+      :accept="acceptedMessageFileExtensions"
       :disabled="disabled"
       hidden
       @change="selectFile"
@@ -74,12 +74,12 @@ function removeFile() {
         <span class="message-file-size">{{ fileSize }}</span>
         <span v-if="previewFailed" class="field-hint">Предпросмотр недоступен.</span>
       </div>
-      <button class="button" type="button" :disabled="disabled" aria-label="Убрать изображение" @click="removeFile">
+      <button class="button" type="button" :disabled="disabled" aria-label="Убрать файл" @click="removeFile">
         Убрать
       </button>
     </div>
     <button class="button" type="button" :disabled="disabled" @click="fileInput?.click()">
-      {{ file ? 'Выбрать другое фото' : 'Прикрепить фото' }}
+      {{ file ? 'Выбрать другой файл' : 'Прикрепить файл' }}
     </button>
     <p v-if="selectionError" class="message-file-error" role="alert">{{ selectionError }}</p>
   </div>

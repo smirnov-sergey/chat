@@ -400,7 +400,7 @@ watch([messagesForDisplay, () => props.isVisible, selectedFile], ([, visible], [
 
 const sendErrors = {
   'invalid-message': 'Введите от 1 до 4000 символов. Сообщение должно содержать текст.',
-  'invalid-file': 'Проверьте изображение JPEG или PNG и подпись.',
+  'invalid-file': 'Проверьте файл JPEG, PNG или PDF и подпись.',
   'too-large': 'Превышен допустимый размер файла или сообщения.',
   unavailable: 'Переписка недоступна.',
   conflict: 'Идентификатор отправки уже использован для другого сообщения. Повторите отправку.',

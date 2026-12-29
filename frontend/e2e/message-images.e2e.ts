@@ -350,11 +350,11 @@ test('saves and edits a wide image in favorites on a 320 px screen', async ({ pa
   })
   const input = conversation.locator('input[type="file"]')
   const upload = { name: longFilename, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') }
-  const attach = conversation.getByRole('button', { name: 'Прикрепить фото', exact: true })
+  const attach = conversation.getByRole('button', { name: 'Прикрепить файл', exact: true })
   await expect(attach).toHaveCSS('min-height', '44px')
   await input.setInputFiles(upload)
   await expect(conversation.locator('.message-file-name')).toHaveText(longFilename)
-  const remove = conversation.getByRole('button', { name: 'Убрать изображение', exact: true })
+  const remove = conversation.getByRole('button', { name: 'Убрать файл', exact: true })
   await expect(remove).toHaveCSS('min-height', '44px')
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
   await remove.click()
