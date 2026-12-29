@@ -640,11 +640,11 @@ export interface paths {
         };
         /**
          * Получение файла сообщения
-         * @description Возвращает исходные байты JPEG, PNG или PDF. Доступ разрешён текущему участнику
+         * @description Возвращает исходные байты JPEG, PNG, PDF или DOCX. Доступ разрешён текущему участнику
          *     переписки, которому видно обычное сообщение. ID переписки, сообщения и файла
          *     должны соответствовать друг другу. Недоступный, удалённый или отсутствующий
          *     файл даёт одинаковый 404. Content-Type определяется сервером, Content-Disposition
-         *     имеет значение inline для изображений и attachment для PDF с исходным именем файла. Кэширование запрещено.
+         *     имеет значение inline для изображений и attachment для документов с исходным именем файла. Кэширование запрещено.
          *     Поддерживаются запросы диапазонов байтов; сессия не продлевается.
          */
         get: operations["getConversationMessageFile"];
@@ -753,13 +753,14 @@ export interface paths {
          *     Сессия проверяется до разбора ID и тела. Правила текста и UUID проверяются до
          *     транзакции; участие проверяется внутри неё после блокировки переписки.
          *     JSON используется для текстового сообщения, multipart/form-data — для
-         *     одного файла JPEG, PNG или PDF с необязательной текстовой подписью.
+         *     одного файла JPEG, PNG, PDF или DOCX с необязательной текстовой подписью.
          *     Пробелы и переносы строк сохраняются без изменений. Пустая подпись допустима;
          *     непустая проверяется по общим правилам текста.
          *     Размер файла ограничен MAX_FILE_SIZE (по умолчанию 10485760 байт).
          *     Формат определяется по содержимому, расширение должно ему соответствовать
-         *     (.jpg, .jpeg, .png или .pdf). Изображения декодируются и проверяются на размеры
-         *     от 1 до 4096 пикселей. Для PDF проверяется сигнатура формата.
+         *     (.jpg, .jpeg, .png, .pdf или .docx). Изображения декодируются и проверяются на размеры
+         *     от 1 до 4096 пикселей. Для PDF проверяется сигнатура, для DOCX — структура ZIP и тип основного документа.
+         *     DOCX ограничен 10 000 записями архива, 100 МиБ распакованного содержимого и 1 МиБ манифеста.
          *     Оригинальные байты сохраняются. Метаданные файла входят в ответ `file`.
          *     В группе упоминание `@username` ставит по одной задаче на уведомление
          *     для каждого упомянутого участника, кроме автора. Сообщение, задачи и
@@ -1125,7 +1126,7 @@ export interface components {
             text?: string;
             /**
              * Format: binary
-             * @description Один JPEG (.jpg или .jpeg), PNG (.png) или PDF (.pdf). Размер определяется MAX_FILE_SIZE.
+             * @description Один JPEG (.jpg или .jpeg), PNG (.png), PDF (.pdf) или DOCX (.docx). Размер определяется MAX_FILE_SIZE.
              */
             file: string;
         };
@@ -1197,11 +1198,11 @@ export interface components {
              */
             size: number;
             /**
-             * @description MIME type, определённый сервером по содержимому. Поддерживаются image/jpeg, image/png и application/pdf.
+             * @description MIME type, определённый сервером по содержимому. Поддерживаются image/jpeg, image/png, application/pdf и application/vnd.openxmlformats-officedocument.wordprocessingml.document.
              * @example image/png
              */
             mime_type: string;
-            /** @description Свойства формата. Для PDF возвращается пустой объект. */
+            /** @description Свойства формата. Для PDF и DOCX возвращается пустой объект. */
             metadata: {
                 image_width?: number;
                 image_height?: number;
@@ -1636,7 +1637,7 @@ export interface components {
         /** @description Размер тела файла или запрашиваемого диапазона в байтах. */
         FileContentLength: number;
         /**
-         * @description inline для изображения или attachment для PDF с исходным именем файла.
+         * @description inline для изображения или attachment для документа с исходным именем файла.
          * @example inline; filename=photo.png
          */
         FileContentDisposition: string;
@@ -3344,6 +3345,7 @@ export interface operations {
                     "image/jpeg": string;
                     "image/png": string;
                     "application/pdf": string;
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": string;
                 };
             };
             /** @description Запрошенные байты файла. Несколько диапазонов возвращаются в multipart/byteranges. */
@@ -3361,6 +3363,7 @@ export interface operations {
                     "image/jpeg": string;
                     "image/png": string;
                     "application/pdf": string;
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": string;
                     "multipart/byteranges": string;
                 };
             };
