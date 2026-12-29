@@ -5,7 +5,7 @@ info:
   description: |
     HTTP API проекта Chat. Доступны проверка работоспособности, регистрация,
     вход, выход, профиль и его фото, прямые, личные и групповые переписки,
-    сообщения с текстом и изображениями, история и уведомления.
+    сообщения с текстом и файлами, история и уведомления.
 
     Ответы API содержат заголовок `X-Request-ID` с идентификатором, который
     генерирует сервер. По нему можно найти запись запроса в журнале Chat.
@@ -1800,17 +1800,17 @@ paths:
       summary: Получение файла сообщения
       operationId: getConversationMessageFile
       description: |
-        Возвращает исходные байты JPEG или PNG. Доступ разрешён текущему участнику
+        Возвращает исходные байты JPEG, PNG или PDF. Доступ разрешён текущему участнику
         переписки, которому видно обычное сообщение. ID переписки, сообщения и файла
         должны соответствовать друг другу. Недоступный, удалённый или отсутствующий
         файл даёт одинаковый 404. Content-Type определяется сервером, Content-Disposition
-        имеет значение inline с исходным именем файла. Кэширование запрещено.
+        имеет значение inline для изображений и attachment для PDF с исходным именем файла. Кэширование запрещено.
         Поддерживаются запросы диапазонов байтов; сессия не продлевается.
       security:
         - sessionCookie: []
       responses:
         '200':
-          description: Оригинальное изображение.
+          description: Оригинальный файл.
           headers:
             Cache-Control:
               $ref: '#/components/headers/FileCacheControl'
@@ -1831,8 +1831,12 @@ paths:
               schema:
                 type: string
                 format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
         '206':
-          description: Запрошенные байты изображения. Несколько диапазонов возвращаются в multipart/byteranges.
+          description: Запрошенные байты файла. Несколько диапазонов возвращаются в multipart/byteranges.
           headers:
             Cache-Control:
               $ref: '#/components/headers/FileCacheControl'
@@ -1852,6 +1856,10 @@ paths:
                 type: string
                 format: binary
             image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
               schema:
                 type: string
                 format: binary
@@ -1914,7 +1922,7 @@ paths:
         - sessionCookie: []
       responses:
         '200':
-          description: Заголовки исходного изображения.
+          description: Заголовки исходного файла.
           headers:
             Cache-Control:
               $ref: '#/components/headers/FileCacheControl'
@@ -2206,7 +2214,7 @@ paths:
         '500':
           $ref: '#/components/responses/ConversationInternalError'
     post:
-      summary: Отправка сообщения с текстом или изображением
+      summary: Отправка сообщения с текстом или файлом
       operationId: createConversationMessage
       description: |
         Сохраняет сообщение в прямом диалоге, личной переписке или группе текущего пользователя.
@@ -2215,12 +2223,13 @@ paths:
         Сессия проверяется до разбора ID и тела. Правила текста и UUID проверяются до
         транзакции; участие проверяется внутри неё после блокировки переписки.
         JSON используется для текстового сообщения, multipart/form-data — для
-        одного файла JPEG или PNG с необязательной текстовой подписью.
+        одного файла JPEG, PNG или PDF с необязательной текстовой подписью.
         Пробелы и переносы строк сохраняются без изменений. Пустая подпись допустима;
         непустая проверяется по общим правилам текста.
         Размер файла ограничен MAX_FILE_SIZE (по умолчанию 10485760 байт).
         Формат определяется по содержимому, расширение должно ему соответствовать
-        (.jpg, .jpeg или .png). Ширина и высота — от 1 до 4096 пикселей.
+        (.jpg, .jpeg, .png или .pdf). Изображения декодируются и проверяются на размеры
+        от 1 до 4096 пикселей. Для PDF проверяется сигнатура формата.
         Оригинальные байты сохраняются. Метаданные файла входят в ответ `file`.
         В группе упоминание `@username` ставит по одной задаче на уведомление
         для каждого упомянутого участника, кроме автора. Сообщение, задачи и
@@ -2878,7 +2887,7 @@ components:
         format: int64
         minimum: 1
     FileContentDisposition:
-      description: Отображение изображения в браузере с исходным именем файла.
+      description: inline для изображения или attachment для PDF с исходным именем файла.
       schema:
         type: string
       example: inline; filename=photo.png
@@ -3147,7 +3156,7 @@ components:
         file:
           type: string
           format: binary
-          description: Один JPEG (.jpg или .jpeg) либо PNG (.png). Размер определяется MAX_FILE_SIZE.
+          description: Один JPEG (.jpg или .jpeg), PNG (.png) или PDF (.pdf). Размер определяется MAX_FILE_SIZE.
     ConversationMessageResponse:
       type: object
       additionalProperties: false
@@ -3229,10 +3238,11 @@ components:
           description: Размер файла в байтах.
         mime_type:
           type: string
-          description: MIME type, определённый сервером по содержимому. В данной версии поддерживаются image/jpeg и image/png.
+          description: MIME type, определённый сервером по содержимому. Поддерживаются image/jpeg, image/png и application/pdf.
           example: image/png
         metadata:
           type: object
+          description: Свойства формата. Для PDF возвращается пустой объект.
           additionalProperties: false
           properties:
             image_width:
