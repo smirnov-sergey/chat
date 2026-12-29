@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -48,12 +47,12 @@ func TestConversationHandlerListByUser(t *testing.T) {
 			ctx := context.WithValue(t.Context(), traceKey{}, "list-trace")
 			original := slices.Clone(tt.conversations)
 			calls := 0
-			s := fakeConversationService{listPageByUser: func(gotCtx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
+			s := fakeConversationService{listByUser: func(gotCtx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
 				calls++
-				if gotCtx.Value(traceKey{}) != "list-trace" || currentUserID != 42 || before != nil {
+				if gotCtx.Value(traceKey{}) != "list-trace" || currentUserID != 42 {
 					t.Fatal("service must receive the request context and verified user ID")
 				}
-				return &conversation.ListPage{Conversations: tt.conversations}, nil
+				return tt.conversations, nil
 			}}
 			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(s).ListByUser))
 			req := httptest.NewRequest(http.MethodGet, "/conversations?user_id=999", nil).WithContext(ctx)
@@ -67,16 +66,9 @@ func TestConversationHandlerListByUser(t *testing.T) {
 			if rec.Header().Get("Content-Type") != "application/json" || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Set-Cookie") != "" {
 				t.Fatal("list must return JSON without caching or a new cookie")
 			}
-			var page struct {
-				Conversations []map[string]json.RawMessage `json:"conversations"`
-				NextCursor    json.RawMessage              `json:"next_cursor"`
-			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			var body []map[string]json.RawMessage
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatal(err)
-			}
-			body := page.Conversations
-			if string(page.NextCursor) != "null" {
-				t.Fatalf("next cursor = %s, want null", page.NextCursor)
 			}
 			if body == nil || len(body) != len(tt.conversations) {
 				t.Fatalf("unexpected JSON array: %s", rec.Body.String())
@@ -123,7 +115,7 @@ func TestConversationHandlerListByUser(t *testing.T) {
 					t.Fatalf("unexpected last_message for item %d: %s", i, lastMessage)
 				}
 			}
-			if len(tt.conversations) == 0 && strings.TrimSpace(rec.Body.String()) != `{"conversations":[],"next_cursor":null}` {
+			if len(tt.conversations) == 0 && strings.TrimSpace(rec.Body.String()) != "[]" {
 				t.Fatal("empty result must be an empty array, not null")
 			}
 			if !slices.Equal(tt.conversations, original) {
@@ -148,48 +140,6 @@ func TestConversationHandlerListByUserRequiresIdentity(t *testing.T) {
 	}
 }
 
-func TestConversationHandlerListCursor(t *testing.T) {
-	activityAt := time.Date(2026, 12, 21, 12, 0, 0, 123456000, time.FixedZone("UTC+3", 3*60*60))
-	query := url.Values{"before_id": {"7"}, "before_activity_at": {activityAt.Format(time.RFC3339Nano)}}
-	s := fakeConversationService{listPageByUser: func(_ context.Context, userID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
-		if userID != 42 || before == nil || before.ID != 7 || before.ActivityAt != activityAt.UTC() {
-			t.Fatalf("user ID = %d, cursor = %+v", userID, before)
-		}
-		return &conversation.ListPage{Conversations: []conversation.ListItem{{ID: 6, CreatedAt: activityAt}}, NextCursor: &conversation.ListCursor{ID: 6, ActivityAt: activityAt}}, nil
-	}}
-	handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(s).ListByUser))
-	req := httptest.NewRequest(http.MethodGet, "/conversations?"+query.Encode(), nil)
-	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	var page dto.ConversationListPageResponse
-	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &page) != nil || len(page.Conversations) != 1 ||
-		page.NextCursor == nil || page.NextCursor.ID != 6 || page.NextCursor.ActivityAt != activityAt.UTC() {
-		t.Fatalf("unexpected page: status=%d body=%s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestConversationHandlerListRejectsInvalidCursor(t *testing.T) {
-	const validTime = "2026-12-21T12:00:00Z"
-	for _, query := range []string{
-		"before_id=1", "before_activity_at=" + validTime,
-		"before_id=0&before_activity_at=" + validTime,
-		"before_id=abc&before_activity_at=" + validTime,
-		"before_id=1&before_id=2&before_activity_at=" + validTime,
-		"before_id=1&before_activity_at=" + validTime + "&before_activity_at=" + validTime,
-		"before_id=1&before_activity_at=bad", "before_id=1&before_activity_at=0001-01-01T00:00:00Z", "before_id=%XX",
-	} {
-		t.Run(query, func(t *testing.T) {
-			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(nil).ListByUser))
-			req := httptest.NewRequest(http.MethodGet, "/conversations?"+query, nil)
-			req.AddCookie(&http.Cookie{Name: "chat_session", Value: "session-token"})
-			rec := httptest.NewRecorder()
-			handler.ServeHTTP(rec, req)
-			assertConversationError(t, rec, http.StatusBadRequest, conversation.ErrInvalidListCursor.Error())
-		})
-	}
-}
-
 func TestConversationHandlerListByUserServiceErrors(t *testing.T) {
 	for _, tt := range []struct {
 		err     error
@@ -197,11 +147,10 @@ func TestConversationHandlerListByUserServiceErrors(t *testing.T) {
 		message string
 	}{
 		{user.ErrNotFound, http.StatusNotFound, user.ErrNotFound.Error()},
-		{conversation.ErrInvalidListCursor, http.StatusBadRequest, conversation.ErrInvalidListCursor.Error()},
 		{errors.New("private database details"), http.StatusInternalServerError, "internal server error"},
 	} {
 		t.Run(tt.message, func(t *testing.T) {
-			s := fakeConversationService{listPageByUser: func(context.Context, int64, *conversation.ListCursor) (*conversation.ListPage, error) {
+			s := fakeConversationService{listByUser: func(context.Context, int64) ([]conversation.ListItem, error) {
 				return nil, fmt.Errorf("list failed: %w", tt.err)
 			}}
 			handler := handlers.SessionMiddleware(conversationSessionAuthenticator{})(http.HandlerFunc(handlers.NewConversationHandler(s).ListByUser))

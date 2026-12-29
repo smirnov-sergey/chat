@@ -57,7 +57,7 @@ func TestConversationGroupStoreRemoveMember(t *testing.T) {
 	if _, err := repo.GetByIDForUser(ctx, group.ID, memberID); !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("read group after leaving: got %v, want ErrNotFound", err)
 	}
-	items, err := listRepositoryConversations(ctx, repo, memberID)
+	items, err := repo.ListByUser(ctx, memberID)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,17 +13,6 @@ import (
 	"chat/internal/repository"
 )
 
-func listRepositoryConversations(ctx context.Context, repo *repository.ConversationRepository, userID int64) ([]conversation.ListItem, error) {
-	page, err := repo.ListPageByUser(ctx, userID, nil)
-	if err != nil {
-		return nil, err
-	}
-	if page.NextCursor != nil {
-		return nil, errors.New("test list unexpectedly spans multiple pages")
-	}
-	return page.Conversations, nil
-}
-
 func assertConversationList(t *testing.T, got []conversation.ListItem, want ...*conversation.Conversation) {
 	t.Helper()
 	if got == nil || len(got) != len(want) {
@@ -68,13 +57,13 @@ func TestConversationRepositoryListByUser(t *testing.T) {
 	foreign := create(ids[1], ids[2], now.Add(3*time.Hour))
 	repo := repository.NewConversationRepository(db)
 
-	all, err := listRepositoryConversations(ctx, repo, ids[0])
+	all, err := repo.ListByUser(ctx, ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertConversationList(t, all, newest, second, first, oldest)
 
-	otherUser, err := listRepositoryConversations(ctx, repo, ids[1])
+	otherUser, err := repo.ListByUser(ctx, ids[1])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,14 +83,14 @@ func TestConversationRepositoryListByUser(t *testing.T) {
 		}
 	}
 
-	all, err = listRepositoryConversations(ctx, repo, ids[0])
+	all, err = repo.ListByUser(ctx, ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertConversationList(t, all, oldest, newest, first, second)
 
 	for _, userID := range []int64{ids[5], ids[5] + 1} {
-		list, err := listRepositoryConversations(ctx, repo, userID)
+		list, err := repo.ListByUser(ctx, userID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,14 +107,14 @@ func TestConversationRepositoryListByUserErrors(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	canceled, stop := context.WithCancel(ctx)
 	stop()
-	got, err := listRepositoryConversations(canceled, repo, ids[0])
+	got, err := repo.ListByUser(canceled, ids[0])
 	if got != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("result = (%+v, %v), want nil and context.Canceled", got, err)
 	}
 	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
-	got, err = listRepositoryConversations(ctx, repo, ids[0])
+	got, err = repo.ListByUser(ctx, ids[0])
 	if got != nil || err == nil || errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("result = (%+v, %v), want a storage error rather than an empty list", got, err)
 	}
@@ -163,7 +152,7 @@ func TestConversationRepositoryListByUserDeletedMessages(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	assertItem := func(userID, firstConversationID, lastMessageID, unreadID, peerMarkerID int64) {
 		t.Helper()
-		list, err := listRepositoryConversations(ctx, repo, userID)
+		list, err := repo.ListByUser(ctx, userID)
 		if err != nil || len(list) == 0 || list[0].ID != firstConversationID {
 			t.Fatalf("list = (%+v, %v), want first conversation %d", list, err, firstConversationID)
 		}
@@ -256,7 +245,7 @@ func TestConversationRepositoryListByUserHasUnread(t *testing.T) {
 	}
 	assertUnread := func(userID, conversationID, wantID int64) {
 		t.Helper()
-		list, err := listRepositoryConversations(ctx, repo, userID)
+		list, err := repo.ListByUser(ctx, userID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -342,7 +331,7 @@ func TestConversationRepositoryListByUserPeerReadMarker(t *testing.T) {
 	}
 	assertMarkers := func(userID int64, want map[int64]int64) {
 		t.Helper()
-		items, err := listRepositoryConversations(ctx, repo, userID)
+		items, err := repo.ListByUser(ctx, userID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -424,7 +413,7 @@ func TestConversationRepositoryListByUserGroupReadMarker(t *testing.T) {
 	}
 	assertMarkers := func(userID int64, want map[int64]int64) {
 		t.Helper()
-		items, err := listRepositoryConversations(ctx, repo, userID)
+		items, err := repo.ListByUser(ctx, userID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -497,7 +486,7 @@ func TestConversationRepositoryListTitles(t *testing.T) {
 	repo := repository.NewConversationRepository(db)
 	assertTitles := func(userID int64, want []conversation.ListItem) {
 		t.Helper()
-		got, err := listRepositoryConversations(ctx, repo, userID)
+		got, err := repo.ListByUser(ctx, userID)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -188,7 +188,10 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		if read.ID != created[0].ID || read.Type != conversation.TypeGroup {
 			t.Fatalf("unexpected conversation: %+v", read)
 		}
-		list := decodeAppConversationList(t, request("GET", "/conversations", "", cookie, 200))
+		var list []dto.ConversationListItemResponse
+		if err := json.Unmarshal(request("GET", "/conversations", "", cookie, 200), &list); err != nil {
+			t.Fatal(err)
+		}
 		found := 0
 		for _, c := range list {
 			if c.ID == created[0].ID || c.ID == created[1].ID {
@@ -316,7 +319,10 @@ func testAppConversationGroup(t *testing.T, ctx context.Context, db *sql.DB, cli
 		request("GET", path+"/messages", "", secondCookie, 404)
 		request("GET", path+"/events", "", secondCookie, 404)
 
-		list := decodeAppConversationList(t, request("GET", "/conversations", "", secondCookie, 200))
+		var list []dto.ConversationListItemResponse
+		if err := json.Unmarshal(request("GET", "/conversations", "", secondCookie, 200), &list); err != nil {
+			t.Fatal(err)
+		}
 		for _, c := range list {
 			if c.ID == created[0].ID {
 				t.Fatal("group must disappear from the former member's list")

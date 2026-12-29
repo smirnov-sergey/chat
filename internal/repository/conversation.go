@@ -200,9 +200,8 @@ func (repo *ConversationRepository) ListGroupMembersForOwner(ctx context.Context
 	return members, nil
 }
 
-const conversationListPageSize = 50
-
-const conversationListQuery = `
+func (repo *ConversationRepository) ListByUser(ctx context.Context, currentUserID int64) ([]conversation.ListItem, error) {
+	rows, err := repo.db.QueryContext(ctx, `
 		SELECT c.id,
 			   c.type,
 			   c.created_at,
@@ -270,33 +269,20 @@ const conversationListQuery = `
 				ORDER BY cm.id
 				LIMIT 1
 			) first_unread ON true
-		WHERE m.user_id = $1`
-
-const conversationListOrder = " ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC"
-
-func (repo *ConversationRepository) ListPageByUser(ctx context.Context, currentUserID int64, before *conversation.ListCursor) (*conversation.ListPage, error) {
-	bindParams := []any{
+		WHERE m.user_id = $1
+		ORDER BY COALESCE(last_message.created_at, c.created_at) DESC, c.id DESC`,
 		currentUserID,
 		conversation.MessageKindSent,
 		conversation.TypePersonal,
 		conversation.TypeDirect,
 		conversation.TypeGroup,
-	}
-
-	query := conversationListQuery + conversationListOrder + " LIMIT $6"
-	if before != nil {
-		query = conversationListQuery + " AND (COALESCE(last_message.created_at, c.created_at), c.id) < ($6, $7)" + conversationListOrder + " LIMIT $8"
-		bindParams = append(bindParams, before.ActivityAt, before.ID)
-	}
-
-	bindParams = append(bindParams, conversationListPageSize+1)
-	rows, err := repo.db.QueryContext(ctx, query, bindParams...)
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list user conversations: %w", err)
 	}
 	defer rows.Close()
 
-	conversations := make([]conversation.ListItem, 0, conversationListPageSize+1)
+	conversations := make([]conversation.ListItem, 0)
 	for rows.Next() {
 		var c conversation.ListItem
 		var messageID, senderUserID sql.NullInt64
@@ -337,14 +323,7 @@ func (repo *ConversationRepository) ListPageByUser(ctx context.Context, currentU
 		return nil, fmt.Errorf("read user conversations: %w", err)
 	}
 
-	page := &conversation.ListPage{Conversations: conversations}
-	if len(conversations) > conversationListPageSize {
-		page.Conversations = conversations[:conversationListPageSize]
-		cursor := page.Conversations[len(page.Conversations)-1].Cursor()
-		page.NextCursor = &cursor
-	}
-
-	return page, nil
+	return conversations, nil
 }
 
 func (repo *ConversationRepository) createDirect(ctx context.Context, conversationID, lowUserID, highUserID int64) error {

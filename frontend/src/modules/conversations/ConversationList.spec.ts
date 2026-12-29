@@ -5,7 +5,6 @@ import type { ConversationSummary } from './api'
 import type { ConversationMessage } from './messagesApi'
 import { stubEventSource } from '../../test/stubEventSource'
 import { setupListTests, mountList, aliceConversation, favoritesConversation, groupConversation, message } from './listTestSupport'
-import { conversationListResponse } from '../../test/conversationListResponse'
 
 setupListTests()
 
@@ -15,9 +14,9 @@ test('refreshes the conversation list when the stream opens and reopens', async 
   const streams = stubEventSource()
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([]))
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
-    .mockResolvedValueOnce(conversationListResponse([favoritesConversation, aliceConversation]))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -43,10 +42,10 @@ test('coalesces list signals while a refresh is pending and preserves the open d
   const initialList = [aliceConversation, favoritesConversation]
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse(initialList))
+    .mockResolvedValueOnce(Response.json(initialList))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
     .mockReturnValueOnce(pendingResponse)
-    .mockResolvedValueOnce(conversationListResponse([favoritesConversation, aliceConversation]))
+    .mockResolvedValueOnce(Response.json([favoritesConversation, aliceConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -60,7 +59,7 @@ test('coalesces list signals while a refresh is pending and preserves the open d
   listStream.dispatchEvent(new Event('conversations_changed'))
   listStream.dispatchEvent(new Event('conversations_changed'))
   expect(fetchMock).toHaveBeenCalledTimes(3)
-  finishRefresh?.(conversationListResponse(initialList))
+  finishRefresh?.(Response.json(initialList))
   await flushPromises()
 
   expect(fetchMock).toHaveBeenCalledTimes(4)
@@ -75,9 +74,9 @@ test('updates direct read receipts from list events without reloading open histo
     text: 'Привет!', created_at: '2026-12-15T10:00:00Z',
   } satisfies ConversationMessage
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [message], next_cursor: null }))
-    .mockResolvedValueOnce(conversationListResponse([{ ...aliceConversation, peer_last_read_message_id: message.id }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, peer_last_read_message_id: message.id }]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -100,7 +99,7 @@ test('closes the list stream when a stream error is followed by HTTP 401', async
   const streams = stubEventSource()
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([]))
+    .mockResolvedValueOnce(Response.json([]))
     .mockResolvedValueOnce(new Response(null, { status: 401 }))
   vi.stubGlobal('fetch', fetchMock)
   const wrapper = mountList()
@@ -126,7 +125,7 @@ test('shows conversation titles in the order received from the server', async ()
     aliceConversation,
     favoritesConversation,
   ] satisfies ConversationSummary[]
-  const fetchMock = vi.fn().mockResolvedValue(conversationListResponse(conversations))
+  const fetchMock = vi.fn().mockResolvedValue(Response.json(conversations))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -144,9 +143,9 @@ test('describes an unread conversation and updates its badge from list events', 
   const unreadConversation = { ...aliceConversation, has_unread: true }
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([unreadConversation, favoritesConversation]))
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation, favoritesConversation]))
-    .mockResolvedValueOnce(conversationListResponse([unreadConversation, favoritesConversation]))
+    .mockResolvedValueOnce(Response.json([unreadConversation, favoritesConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation, favoritesConversation]))
+    .mockResolvedValueOnce(Response.json([unreadConversation, favoritesConversation]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -169,7 +168,7 @@ test('describes an unread conversation and updates its badge from list events', 
 })
 
 test('shows an empty state when the account has no conversations', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(conversationListResponse([])))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])))
   const wrapper = mountList()
   await flushPromises()
 
@@ -179,7 +178,7 @@ test('shows an empty state when the account has no conversations', async () => {
 test('shows a message preview and keeps the conversation forms collapsed by default', async () => {
   const recent = message(12, aliceConversation.id, 'Последнее сообщение')
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
-    conversationListResponse([{ ...aliceConversation, last_message: recent }]),
+    Response.json([{ ...aliceConversation, last_message: recent }]),
   ))
   const wrapper = mountList()
   await flushPromises()
@@ -198,7 +197,7 @@ test('shows image previews with and without captions in all conversation types',
   const direct = { ...aliceConversation, last_message: { ...message(12, 8, ''), file: imageFile }, peer_last_read_message_id: 12 }
   const group = { ...groupConversation, last_message: { ...message(13, 9, 'С прогулки'), sender_user_id: 2, file: { ...imageFile, mime_type: 'image/jpeg', filename: 'photo.jpg' } }, has_unread: true }
   const personal = { ...favoritesConversation, last_message: { ...message(14, 6, 'На память'), file: imageFile, edited_at: '2026-12-15T10:05:00Z' } }
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(conversationListResponse([direct, group, personal])))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, personal])))
 
   const wrapper = mountList()
   await flushPromises()
@@ -216,10 +215,10 @@ test('refreshes an image preview on caption editing, reconnect and deletion', as
   const edited = { ...photo, text: 'Новая подпись', edited_at: '2026-12-15T10:05:00Z' }
   const cleared = { ...edited, text: '', edited_at: '2026-12-15T10:10:00Z' }
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(conversationListResponse([{ ...aliceConversation, last_message: photo }]))
-    .mockResolvedValueOnce(conversationListResponse([{ ...aliceConversation, last_message: edited }]))
-    .mockResolvedValueOnce(conversationListResponse([{ ...aliceConversation, last_message: cleared }]))
-    .mockResolvedValueOnce(conversationListResponse([{ ...aliceConversation, last_message: earlier }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: photo }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: edited }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: cleared }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: earlier }]))
   vi.stubGlobal('fetch', fetchMock)
 
   const wrapper = mountList()
@@ -250,7 +249,7 @@ test('shows accessible edit indicators for ordinary edited previews', async () =
   const personal = { ...favoritesConversation, last_message: { ...message(14, 6, 'Заметка'), edited_at: editedAt } }
   const unedited = { ...aliceConversation, id: 20, last_message: message(15, 20, 'Без изменений') }
   const system = { ...groupConversation, id: 21, last_message: { ...message(16, 21, 'Системное'), kind: 'joined_by_link' } }
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(conversationListResponse([direct, group, personal, unedited, system])))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, personal, unedited, system])))
 
   const wrapper = mountList()
   await flushPromises()
@@ -279,9 +278,9 @@ test('updates edited previews on list signals and reconnection while preserving 
   }))
   const newest = { ...direct, last_message: { ...message(15, 8, 'Новое сообщение'), sender_user_id: 2 } }
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(conversationListResponse([direct, group, personal]))
-    .mockResolvedValueOnce(conversationListResponse(edited))
-    .mockResolvedValueOnce(conversationListResponse([newest, { ...edited[1], last_message: { ...edited[1].last_message, text: 'Изменено после разрыва' } }, edited[2]]))
+    .mockResolvedValueOnce(Response.json([direct, group, personal]))
+    .mockResolvedValueOnce(Response.json(edited))
+    .mockResolvedValueOnce(Response.json([newest, { ...edited[1], last_message: { ...edited[1].last_message, text: 'Изменено после разрыва' } }, edited[2]]))
   vi.stubGlobal('fetch', fetchMock)
   const wrapper = mountList()
   await flushPromises()
@@ -314,7 +313,7 @@ test('shows read receipts only for outgoing ordinary previews in direct and grou
   const system = { ...groupConversation, id: 21, last_message: { ...message(15, 21, 'Системное'), kind: 'joined_by_link' } }
   const personal = { ...favoritesConversation, last_message: message(16, 6, 'Заметка') }
   const empty = { ...groupConversation, id: 22 }
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(conversationListResponse([direct, group, incoming, system, personal, empty])))
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, incoming, system, personal, empty])))
 
   const wrapper = mountList()
   await flushPromises()
@@ -336,12 +335,12 @@ test('updates preview read receipts after list events and removes the status for
   const direct = { ...aliceConversation, last_message: message(12, 8, 'Диалог') }
   const group = { ...groupConversation, last_message: message(13, 9, 'Группа'), group_max_read_message_id: 13 }
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(conversationListResponse([direct, group]))
-    .mockResolvedValueOnce(conversationListResponse([
+    .mockResolvedValueOnce(Response.json([direct, group]))
+    .mockResolvedValueOnce(Response.json([
       { ...direct, peer_last_read_message_id: 12 },
       { ...group, group_max_read_message_id: undefined },
     ]))
-    .mockResolvedValueOnce(conversationListResponse([
+    .mockResolvedValueOnce(Response.json([
       { ...direct, last_message: { ...message(14, 8, 'Ответ'), sender_user_id: 2 }, peer_last_read_message_id: 12 },
       { ...group, group_max_read_message_id: undefined },
     ]))
@@ -368,7 +367,7 @@ test('allows retrying a failed request', async () => {
   const fetchMock = vi
     .fn()
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
-    .mockResolvedValueOnce(conversationListResponse([]))
+    .mockResolvedValueOnce(Response.json([]))
   vi.stubGlobal('fetch', fetchMock)
   const wrapper = mountList()
   await flushPromises()

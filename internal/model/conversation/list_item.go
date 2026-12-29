@@ -14,24 +14,3 @@ type ListItem struct {
 	PeerLastReadMessageID *int64
 	GroupMaxReadMessageID *int64
 }
-
-type ListCursor struct {
-	ActivityAt time.Time
-	ID         int64
-}
-
-type ListPage struct {
-	Conversations []ListItem
-	NextCursor    *ListCursor
-}
-
-// Cursor returns the current position of the item in the conversation list.
-func (item ListItem) Cursor() ListCursor {
-	activityAt := item.CreatedAt
-
-	if item.LastMessage != nil {
-		activityAt = item.LastMessage.CreatedAt
-	}
-
-	return ListCursor{ActivityAt: activityAt, ID: item.ID}
-}

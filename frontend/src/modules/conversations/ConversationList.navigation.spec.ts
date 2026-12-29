@@ -2,14 +2,13 @@ import { flushPromises } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import ConversationHistory from './ConversationHistory.vue'
 import { setupListTests, mountList, aliceConversation, message } from './listTestSupport'
-import { conversationListResponse } from '../../test/conversationListResponse'
 
 setupListTests()
 
 test('opens the selected conversation and shows the latest page in chronological order', async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
     .mockResolvedValueOnce(
       Response.json({
         messages: [message(12, 8, 'Второе сообщение'), message(11, 8, 'Первое сообщение')],
@@ -45,7 +44,7 @@ test('preserves the open draft when returning to the list and reopening the same
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: true }))
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -79,7 +78,7 @@ test('cancels the previous history request when another conversation is selected
   const borisConversation = { ...aliceConversation, id: 9, title: 'Борис' }
   const fetchMock = vi
     .fn<(request: Request) => Promise<Response>>()
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation, borisConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation, borisConversation]))
     .mockReturnValueOnce(firstRequest)
     .mockResolvedValueOnce(
       Response.json({ messages: [message(13, 9, 'Сообщение от Бориса')], next_cursor: null }),
@@ -111,7 +110,7 @@ test('cancels the previous history request when another conversation is selected
 test('allows retrying a failed history request and shows an empty conversation', async () => {
   const fetchMock = vi
     .fn()
-    .mockResolvedValueOnce(conversationListResponse([aliceConversation]))
+    .mockResolvedValueOnce(Response.json([aliceConversation]))
     .mockResolvedValueOnce(new Response(null, { status: 500 }))
     .mockResolvedValueOnce(Response.json({ messages: [], next_cursor: null }))
   vi.stubGlobal('fetch', fetchMock)

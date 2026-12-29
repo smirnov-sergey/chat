@@ -251,9 +251,6 @@ func TestAppRunAuthentication(t *testing.T) {
 	t.Run("message files", func(t *testing.T) {
 		testAppConversationMessageFiles(t, ctx, db, client, baseURL, filepath.Join(storageDirectory, "conversations", "files"), cookies[0], secondSessionCookies[0], otherCookies[0])
 	})
-	t.Run("conversation list pagination", func(t *testing.T) {
-		testAppConversationListPagination(t, ctx, db, client, baseURL, profile.ID)
-	})
 	t.Run("profile photo lifecycle", func(t *testing.T) {
 		readPhoto := func(cookie *http.Cookie, wantStatus int) []byte {
 			t.Helper()

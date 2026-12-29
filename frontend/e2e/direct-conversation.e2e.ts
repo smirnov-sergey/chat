@@ -336,7 +336,7 @@ async function prepareUnreadDialog(alice: Page, boris: Page) {
 
   const list = await boris.request.get('/api/conversations')
   expect(list.ok()).toBe(true)
-  expect((await list.json()).conversations, 'The running backend must return first_unread_message_id').toContainEqual(
+  expect(await list.json(), 'The running backend must return first_unread_message_id').toContainEqual(
     expect.objectContaining({ id: conversationId, first_unread_message_id: firstId }),
   )
 
@@ -398,7 +398,7 @@ test('reopens the conversation at the first unread message after a partial read'
     if (!response.ok() || new URL(response.url()).pathname !== '/api/conversations') {
       return false
     }
-    const { conversations: [conversation] } = await response.json()
+    const [conversation] = await response.json()
     return conversation.first_unread_message_id === firstRemaining
   })
   await expect(row).toHaveAccessibleDescription('Непрочитано')
@@ -434,7 +434,7 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
       : Math.max(firstUnreadId, (readMarkers.at(-1) ?? 0) + 1)
     const hasUnread = nextUnreadId !== undefined && nextUnreadId <= messages[0].id
     return route.fulfill({
-      json: { conversations: [{
+      json: [{
         id: 1,
         type: 'direct',
         title: 'Борис',
@@ -442,7 +442,7 @@ async function stubLongHistory(page: Page, firstUnreadId?: number) {
         has_unread: hasUnread,
         first_unread_message_id: hasUnread ? nextUnreadId : undefined,
         last_message: messages[0],
-      }], next_cursor: null },
+      }],
     })
   })
   await page.route('**/api/conversations/invitations', (route) => route.fulfill({ json: [] }))

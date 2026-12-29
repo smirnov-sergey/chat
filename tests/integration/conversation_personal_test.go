@@ -72,7 +72,7 @@ func TestConversationPersonalStoreCreate(t *testing.T) {
 	if got, err := repo.GetByIDForUser(ctx, first.ID, ids[1]); got != nil || !errors.Is(err, conversation.ErrNotFound) {
 		t.Fatalf("outsider lookup = (%+v, %v), want nil and ErrNotFound", got, err)
 	}
-	list, err := listRepositoryConversations(ctx, repo, ids[0])
+	list, err := repo.ListByUser(ctx, ids[0])
 	if err != nil {
 		t.Fatal(err)
 	}

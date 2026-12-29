@@ -27,19 +27,14 @@ func readAppConversationList(t *testing.T, ctx context.Context, client *http.Cli
 	if response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Cache-Control") != "no-store" || response.Header.Get("Set-Cookie") != "" {
 		t.Fatal("list must return JSON without caching or a new cookie")
 	}
-	return decodeAppConversationList(t, data)
-}
-
-func decodeAppConversationList(t *testing.T, data []byte) []dto.ConversationListItemResponse {
-	t.Helper()
-	var page dto.ConversationListPageResponse
-	if err := json.Unmarshal(data, &page); err != nil {
+	var list []dto.ConversationListItemResponse
+	if err := json.Unmarshal(data, &list); err != nil {
 		t.Fatal(err)
 	}
-	if page.Conversations == nil || page.NextCursor != nil {
-		t.Fatalf("list = %s, want a complete test page", data)
+	if list == nil {
+		t.Fatalf("list = %s, want a JSON array", data)
 	}
-	return page.Conversations
+	return list
 }
 
 func testAppConversationList(t *testing.T, ctx context.Context, client *http.Client, baseURL string, first dto.ConversationResponse, firstCookie, secondCookie, thirdCookie *http.Cookie) {

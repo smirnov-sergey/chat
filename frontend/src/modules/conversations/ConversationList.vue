@@ -168,9 +168,6 @@ async function load() {
       emit('session-expired')
       return
     }
-    if (refreshRequested && selectedConversation.value && !conversations.some((item) => item.id === selectedConversationId.value)) {
-      return
-    }
     const hadOpenGroup = selectedConversation.value?.type === 'group'
     state.value = { status: 'ready', conversations }
     listRevision.value++

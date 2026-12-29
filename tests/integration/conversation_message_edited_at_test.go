@@ -77,7 +77,7 @@ func TestConversationMessageRepositoryEditedAt(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertMessage(t, got)
-		items, err := listRepositoryConversations(ctx, repository.NewConversationRepository(db), ids[1])
+		items, err := repository.NewConversationRepository(db).ListByUser(ctx, ids[1])
 		if err != nil || len(items) != 1 || items[0].ID != direct.ID {
 			t.Fatalf("conversation list = (%+v, %v), want direct conversation", items, err)
 		}

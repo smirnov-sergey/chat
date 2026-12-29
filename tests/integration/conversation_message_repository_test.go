@@ -121,7 +121,7 @@ func TestConversationMessageRepositoryFindByClientMessageID(t *testing.T) {
 	})
 
 	t.Run("conversation preview", func(t *testing.T) {
-		items, err := listRepositoryConversations(ctx, repository.NewConversationRepository(db), ids[0])
+		items, err := repository.NewConversationRepository(db).ListByUser(ctx, ids[0])
 		if err != nil {
 			t.Fatal(err)
 		}

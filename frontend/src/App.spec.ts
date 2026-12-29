@@ -10,7 +10,6 @@ import type { ConversationMessage } from './modules/conversations/messagesApi'
 import type { Notification } from './modules/notifications/api'
 import { currentUser } from './test/currentUser'
 import { stubEventSource } from './test/stubEventSource'
-import { conversationListResponse } from './test/conversationListResponse'
 
 enableAutoUnmount(afterEach)
 afterEach(() => vi.unstubAllGlobals())
@@ -28,8 +27,8 @@ function stubFetch({
   health = Response.json({ status: 'ok' }),
   profile = new Response(null, { status: 401 }),
   photo = new Response(null, { status: 404 }),
-  conversations = conversationListResponse([]),
-  conversationsAfterAcceptance = conversationListResponse([]),
+  conversations = Response.json([]),
+  conversationsAfterAcceptance = Response.json([]),
   invitations = Response.json([]),
   join = new Response(null, { status: 404 }),
   notifications = Response.json({ notifications: [], next_cursor: null }),
@@ -294,7 +293,7 @@ test('refreshes group previews and mention notifications on edit and worker sign
   fetchMock.mockImplementation(async (request) => {
     switch (new URL(request.url).pathname) {
       case '/api/conversations':
-        return conversationListResponse([{ ...group, last_message: preview }])
+        return Response.json([{ ...group, last_message: preview }])
       case '/api/notifications':
         return Response.json({ notifications, next_cursor: null })
       default:
@@ -377,8 +376,8 @@ test('refreshes conversations after accepting a group invitation and keeps the o
   }
   stubFetch({
     profile: Response.json({ ...currentUser, username: 'boris', name: 'Борис' }),
-    conversations: conversationListResponse([direct]),
-    conversationsAfterAcceptance: conversationListResponse([group, direct]),
+    conversations: Response.json([direct]),
+    conversationsAfterAcceptance: Response.json([group, direct]),
     invitations: Response.json([
       { conversation_id: 3, group_name: 'Команда', created_at: '2026-12-15T10:00:00Z' },
     ]),
@@ -412,7 +411,7 @@ describe('joining from a group invitation link', () => {
 
   test('keeps the invitation through login and opens the group after confirmation', async () => {
     const fetchMock = stubFetch({
-      conversationsAfterAcceptance: conversationListResponse([group]),
+      conversationsAfterAcceptance: Response.json([group]),
       invitations: Response.json([
         { conversation_id: group.id, group_name: group.title, created_at: group.created_at },
       ]),

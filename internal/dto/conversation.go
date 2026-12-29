@@ -90,29 +90,6 @@ type ConversationListItemResponse struct {
 	GroupMaxReadMessageID *int64                       `json:"group_max_read_message_id,omitempty"`
 }
 
-type ConversationListCursorResponse struct {
-	ID         int64     `json:"id"`
-	ActivityAt time.Time `json:"activity_at"`
-}
-
-type ConversationListPageResponse struct {
-	Conversations []ConversationListItemResponse  `json:"conversations"`
-	NextCursor    *ConversationListCursorResponse `json:"next_cursor"`
-}
-
-func ToConversationListPageResponse(page *conversation.ListPage) ConversationListPageResponse {
-	response := ConversationListPageResponse{Conversations: make([]ConversationListItemResponse, len(page.Conversations))}
-	for i, item := range page.Conversations {
-		response.Conversations[i] = ToConversationListItemResponse(item)
-	}
-
-	if page.NextCursor != nil {
-		response.NextCursor = &ConversationListCursorResponse{ID: page.NextCursor.ID, ActivityAt: page.NextCursor.ActivityAt.UTC()}
-	}
-
-	return response
-}
-
 func ToConversationListItemResponse(item conversation.ListItem) ConversationListItemResponse {
 	response := ConversationListItemResponse{
 		ID:                    item.ID,

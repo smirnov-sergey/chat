@@ -9,7 +9,6 @@ var (
 	ErrNotFound             = errors.New("conversation not found")
 	ErrInvalidCursor        = errors.New("message cursor must be a positive integer")
 	ErrInvalidAfterCursor   = errors.New("message cursor must be a non-negative integer")
-	ErrInvalidListCursor    = errors.New("invalid conversation list cursor")
 	ErrAlreadyExists        = errors.New("conversation already exists")
 	ErrInvalidParticipants  = errors.New("direct conversation requires two distinct positive user IDs")
 	ErrInvalidGroupInvitees = errors.New("group requires 1 to 49 distinct invitees other than its owner")
