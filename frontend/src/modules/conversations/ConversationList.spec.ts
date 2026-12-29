@@ -224,6 +224,16 @@ test('shows PDF previews with and without captions in all conversation types', a
   expect(wrapper.find('.conversation-list .message-document').exists()).toBe(false)
 })
 
+test('preserves the caption of an unsupported file in a conversation preview', async () => {
+  const unknown = { ...pdfFile, filename: 'note.txt', mime_type: 'text/plain' }
+  const direct = { ...aliceConversation, last_message: { ...message(12, 8, 'Подпись'), file: unknown } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct])))
+
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.get('.conversation-preview').text()).toBe('Подпись')
+})
+
 test.each([
   { file: imageFile, label: 'Фото', withoutCaption: 'Фото' },
   { file: pdfFile, label: 'PDF', withoutCaption: `PDF: ${pdfFile.filename}` },

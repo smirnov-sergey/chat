@@ -96,9 +96,9 @@ test('displays a PDF with its filename, format, size and download link', async (
   expect(wrapper.get('.message-document-download').attributes('download')).toBe('other.pdf')
 })
 
-test('does not render an unsupported file format', () => {
+test.each(['text/plain', 'image/gif'])('does not render an unsupported file format %s', (mimeType) => {
   const wrapper = mount(MessageFile, {
-    props: { conversationId: 7, messageId: 50, file: { ...file, mime_type: 'text/plain', filename: 'note.txt' } },
+    props: { conversationId: 7, messageId: 50, file: { ...file, mime_type: mimeType, filename: 'unknown' } },
   })
   expect(wrapper.find('.message-image').exists()).toBe(false)
   expect(wrapper.find('.message-document').exists()).toBe(false)

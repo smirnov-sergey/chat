@@ -7,6 +7,10 @@ const fileMimeTypes = new Map([
   ['.pdf', 'application/pdf'],
 ])
 
+const documentLabels = new Map([
+  ['application/pdf', 'PDF'],
+])
+
 export const acceptedMessageFileExtensions = [...fileMimeTypes.keys()].join(',')
 
 export function getMessageFileMimeType(filename: string): string | undefined {
@@ -14,14 +18,12 @@ export function getMessageFileMimeType(filename: string): string | undefined {
   return fileMimeTypes.get(extension)
 }
 
+export function isMessageImage(mimeType: string | undefined): boolean {
+  return mimeType === 'image/jpeg' || mimeType === 'image/png'
+}
+
 export function getMessageFileLabel(mimeType: string): string | undefined {
-  switch (mimeType) {
-    case 'image/jpeg':
-    case 'image/png':
-      return 'Фото'
-    case 'application/pdf':
-      return 'PDF'
-  }
+  return isMessageImage(mimeType) ? 'Фото' : documentLabels.get(mimeType)
 }
 
 export function formatMessageFileSize(bytes: number): string {

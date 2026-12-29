@@ -9,7 +9,7 @@ import UserMultiSelect from '../users/UserMultiSelect.vue'
 import type { UserSearchResult } from '../users/api'
 import { createGroupConversation } from '../groups/api'
 import type { ConversationMessage } from './messagesApi'
-import { getMessageFileLabel } from './messageFile'
+import { getMessageFileLabel, isMessageImage } from './messageFile'
 import {
   createDirectConversation,
   createPersonalConversation,
@@ -77,7 +77,7 @@ function messagePreview(message: ConversationMessage) {
   if (message.kind === 'sent' && message.file) {
     const label = getMessageFileLabel(message.file.mime_type)
     if (label !== undefined) {
-      const text = message.text || (message.file.mime_type === 'application/pdf' ? message.file.filename : '')
+      const text = message.text || (isMessageImage(message.file.mime_type) ? '' : message.file.filename)
       return text === '' ? label : `${label}: ${text}`
     }
   }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useTemplateRef, watch } from 'vue'
-import { acceptedMessageFileExtensions, formatMessageFileSize, getMessageFileMimeType } from './messageFile'
+import { acceptedMessageFileExtensions, formatMessageFileSize, getMessageFileMimeType, isMessageImage } from './messageFile'
 
 const props = defineProps<{
   file: File | null
@@ -18,7 +18,7 @@ watch(() => props.file, (file, _, onCleanup) => {
   previewUrl.value = null
   previewFailed.value = false
   selectionError.value = ''
-  if (file !== null && getMessageFileMimeType(file.name)?.startsWith('image/')) {
+  if (file !== null && isMessageImage(getMessageFileMimeType(file.name))) {
     const url = URL.createObjectURL(file)
     previewUrl.value = url
     onCleanup(() => URL.revokeObjectURL(url))

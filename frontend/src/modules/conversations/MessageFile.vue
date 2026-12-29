@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { getConversationMessageFileUrl, type ConversationMessageFile } from './messagesApi'
-import { formatMessageFileSize } from './messageFile'
+import { formatMessageFileSize, getMessageFileLabel, isMessageImage } from './messageFile'
 
 const props = defineProps<{
   conversationId: number
@@ -11,7 +11,8 @@ const props = defineProps<{
 
 const maxImageSide = 320
 const fileUrl = computed(() => getConversationMessageFileUrl(props.conversationId, props.messageId, props.file.id))
-const isImage = computed(() => props.file.mime_type === 'image/jpeg' || props.file.mime_type === 'image/png')
+const isImage = computed(() => isMessageImage(props.file.mime_type))
+const fileLabel = computed(() => getMessageFileLabel(props.file.mime_type))
 const status = ref<'loading' | 'ready' | 'error'>('loading')
 const imageSize = computed(() => {
   const { image_width: width, image_height: height } = props.file.metadata
@@ -58,9 +59,9 @@ watch(fileUrl, () => { status.value = 'loading' })
       Скачать
     </a>
   </div>
-  <div v-else-if="file.mime_type === 'application/pdf'" class="message-document">
+  <div v-else-if="fileLabel" class="message-document">
     <p class="message-document-name">{{ file.filename }}</p>
-    <p class="message-document-details">PDF · {{ formatMessageFileSize(file.size) }}</p>
+    <p class="message-document-details">{{ fileLabel }} · {{ formatMessageFileSize(file.size) }}</p>
     <a class="message-document-download" :href="fileUrl" :download="file.filename" :aria-label="`Скачать ${file.filename}`">
       Скачать
     </a>

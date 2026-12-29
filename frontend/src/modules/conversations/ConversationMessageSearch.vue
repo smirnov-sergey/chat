@@ -4,7 +4,7 @@ import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import { captureFirstScrollAnchor, captureScrollPosition, restoreScrollPosition, type ScrollPosition } from './scrollPosition'
 import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from './messagesApi'
-import { getMessageFileLabel } from './messageFile'
+import { getMessageFileLabel, isMessageImage } from './messageFile'
 
 type SearchState =
   | { status: 'idle' }
@@ -43,7 +43,10 @@ function searchResultFileLabel(message: ConversationMessage) {
     return undefined
   }
   const label = getMessageFileLabel(message.file.mime_type)
-  return message.file.mime_type === 'application/pdf' ? `${label} · ${message.file.filename}` : label
+  if (label === undefined) {
+    return undefined
+  }
+  return isMessageImage(message.file.mime_type) ? label : `${label} · ${message.file.filename}`
 }
 
 async function search(text: string) {
