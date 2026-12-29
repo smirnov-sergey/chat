@@ -4,6 +4,7 @@ import ConversationMessageContext from './ConversationMessageContext.vue'
 import MessageEditedIndicator from './MessageEditedIndicator.vue'
 import { captureFirstScrollAnchor, captureScrollPosition, restoreScrollPosition, type ScrollPosition } from './scrollPosition'
 import { reconcileConversationMessages, searchConversationMessages, type ConversationMessage, type ConversationMessagePage } from './messagesApi'
+import { getMessageFileLabel } from './messageFile'
 
 type SearchState =
   | { status: 'idle' }
@@ -35,6 +36,14 @@ const messageDateTime = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', t
 function highlightParts(text: string, searchQuery: string) {
   const escapedQuery = searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return text.split(new RegExp(`(${escapedQuery})`, 'giu'))
+}
+
+function searchResultFileLabel(message: ConversationMessage) {
+  if (message.kind !== 'sent' || !message.file) {
+    return undefined
+  }
+  const label = getMessageFileLabel(message.file.mime_type)
+  return message.file.mime_type === 'application/pdf' ? `${label} · ${message.file.filename}` : label
 }
 
 async function search(text: string) {
@@ -351,9 +360,9 @@ onUnmounted(() => activeRequest?.abort())
                 </span>
               </span>
               <span
-                v-if="message.kind === 'sent' && (message.file?.mime_type === 'image/jpeg' || message.file?.mime_type === 'image/png')"
+                v-if="searchResultFileLabel(message)"
                 class="search-result-file"
-              >Фото</span>
+              >{{ searchResultFileLabel(message) }}</span>
               <span class="search-result-text">
                 <template v-for="(part, index) in highlightParts(message.text, state.query)" :key="index">
                   <mark v-if="index % 2 !== 0">{{ part }}</mark>

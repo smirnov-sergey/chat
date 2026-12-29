@@ -9,6 +9,7 @@ import { setupListTests, mountList, aliceConversation, favoritesConversation, gr
 setupListTests()
 
 const imageFile = { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } }
+const pdfFile = { id: 22, filename: 'Отчёт за месяц.pdf', size: 1536, mime_type: 'application/pdf', metadata: {} }
 
 test('refreshes the conversation list when the stream opens and reopens', async () => {
   const streams = stubEventSource()
@@ -208,14 +209,32 @@ test('shows image previews with and without captions in all conversation types',
   expect(wrapper.find('.conversation-list img').exists()).toBe(false)
 })
 
-test('refreshes an image preview on caption editing, reconnect and deletion', async () => {
+test('shows PDF previews with and without captions in all conversation types', async () => {
+  const direct = { ...aliceConversation, last_message: { ...message(12, 8, ''), file: pdfFile }, peer_last_read_message_id: 12 }
+  const group = { ...groupConversation, last_message: { ...message(13, 9, 'Договор'), sender_user_id: 2, file: pdfFile }, has_unread: true }
+  const personal = { ...favoritesConversation, last_message: { ...message(14, 6, 'На память'), file: pdfFile, edited_at: '2026-12-15T10:05:00Z' } }
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([direct, group, personal])))
+
+  const wrapper = mountList()
+  await flushPromises()
+  expect(wrapper.findAll('.conversation-preview').map((item) => item.text())).toEqual(['PDF: Отчёт за месяц.pdf', 'PDF: Договор', 'PDF: На память'])
+  expect(wrapper.get('#conversation-receipt-8').attributes('aria-label')).toBe('Прочитано')
+  expect(wrapper.get('#conversation-unread-9').text()).toBe('Непрочитано')
+  expect(wrapper.get('#conversation-edited-6').text()).toBe('изменено')
+  expect(wrapper.find('.conversation-list .message-document').exists()).toBe(false)
+})
+
+test.each([
+  { file: imageFile, label: 'Фото', withoutCaption: 'Фото' },
+  { file: pdfFile, label: 'PDF', withoutCaption: `PDF: ${pdfFile.filename}` },
+])('refreshes a $label preview on caption editing, reconnect and deletion', async ({ file, label, withoutCaption }) => {
   const streams = stubEventSource()
   const earlier = message(11, 8, 'Предыдущее сообщение')
-  const photo = { ...message(12, 8, 'Исходная подпись'), file: imageFile }
-  const edited = { ...photo, text: 'Новая подпись', edited_at: '2026-12-15T10:05:00Z' }
+  const withFile = { ...message(12, 8, 'Исходная подпись'), file }
+  const edited = { ...withFile, text: 'Новая подпись', edited_at: '2026-12-15T10:05:00Z' }
   const cleared = { ...edited, text: '', edited_at: '2026-12-15T10:10:00Z' }
   const fetchMock = vi.fn()
-    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: photo }]))
+    .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: withFile }]))
     .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: edited }]))
     .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: cleared }]))
     .mockResolvedValueOnce(Response.json([{ ...aliceConversation, last_message: earlier }]))
@@ -223,16 +242,16 @@ test('refreshes an image preview on caption editing, reconnect and deletion', as
 
   const wrapper = mountList()
   await flushPromises()
-  expect(wrapper.get('.conversation-preview').text()).toBe('Фото: Исходная подпись')
+  expect(wrapper.get('.conversation-preview').text()).toBe(`${label}: Исходная подпись`)
 
   streams[0].dispatchEvent(new Event('conversations_changed'))
   await flushPromises()
-  expect(wrapper.get('.conversation-preview').text()).toBe('Фото: Новая подпись')
+  expect(wrapper.get('.conversation-preview').text()).toBe(`${label}: Новая подпись`)
   expect(wrapper.get('#conversation-edited-8').text()).toBe('изменено')
 
   streams[0].dispatchEvent(new Event('open'))
   await flushPromises()
-  expect(wrapper.get('.conversation-preview').text()).toBe('Фото')
+  expect(wrapper.get('.conversation-preview').text()).toBe(withoutCaption)
   expect(wrapper.get('#conversation-edited-8').text()).toBe('изменено')
 
   streams[0].dispatchEvent(new Event('conversations_changed'))

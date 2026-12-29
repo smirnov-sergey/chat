@@ -14,6 +14,16 @@ export function getMessageFileMimeType(filename: string): string | undefined {
   return fileMimeTypes.get(extension)
 }
 
+export function getMessageFileLabel(mimeType: string): string | undefined {
+  switch (mimeType) {
+    case 'image/jpeg':
+    case 'image/png':
+      return 'Фото'
+    case 'application/pdf':
+      return 'PDF'
+  }
+}
+
 export function formatMessageFileSize(bytes: number): string {
   const units = ['Б', 'КиБ', 'МиБ', 'ГиБ']
   let value = bytes
