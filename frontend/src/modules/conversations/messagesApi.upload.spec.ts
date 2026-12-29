@@ -14,6 +14,8 @@ const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 const image = new File([bytes], 'Фото.png', { type: 'image/png' })
 const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'photo.jpg', { type: 'image/jpeg' })
 const pdf = new File(['%PDF-1.4\n%%EOF\n'], 'Отчёт.pdf', { type: 'application/pdf' })
+const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const docx = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])], 'Договор.docx', { type: docxMimeType })
 const message: ConversationMessage = {
   id: 50,
   conversation_id: 7,
@@ -35,18 +37,24 @@ const pdfMessage: ConversationMessage = {
   text: 'Документ',
   file: { id: 12, filename: pdf.name, size: pdf.size, mime_type: 'application/pdf', metadata: {} },
 }
+const docxMessage: ConversationMessage = {
+  ...pdfMessage,
+  file: { id: 13, filename: docx.name, size: docx.size, mime_type: docxMimeType, metadata: {} },
+}
 
 test.each([
   { file: image, text: '  Фото 👋\n', expectedText: '  Фото 👋\r\n', mimeType: 'image/png' },
   { file: jpeg, text: '', expectedText: '', mimeType: 'image/jpeg' },
   { file: pdf, text: '  Документ\n', expectedText: '  Документ\r\n', mimeType: 'application/pdf' },
   { file: new File([pdf], 'report.PDF'), text: '', expectedText: '', mimeType: 'application/pdf' },
+  { file: docx, text: '  Договор\n', expectedText: '  Договор\r\n', mimeType: docxMimeType },
+  { file: new File([docx], 'report.DOCX'), text: '', expectedText: '', mimeType: docxMimeType },
 ])('sends $file.name with caption $text', async ({ file, text, expectedText, mimeType }) => {
   const saved = {
     ...message,
     text: expectedText,
     file: { ...message.file!, filename: file.name, size: file.size, mime_type: mimeType,
-      metadata: mimeType === 'application/pdf' ? {} : message.file!.metadata },
+      metadata: mimeType.startsWith('image/') ? message.file!.metadata : {} },
   }
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
     .mockResolvedValueOnce(Response.json(saved, { status: 201 }))
@@ -77,6 +85,7 @@ test.each([
 test.each([
   { file: image, saved: message },
   { file: pdf, saved: pdfMessage },
+  { file: docx, saved: docxMessage },
 ])('accepts the current caption when repeating the original $file.name send', async ({ file, saved }) => {
   const edited = { ...saved, text: '', edited_at: '2026-12-23T12:05:00Z' }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(edited, { status: 201 })))
@@ -94,7 +103,7 @@ test.each([
   { status: 413, result: 'too-large' },
   { status: 415, result: 'invalid-file' },
 ])('maps file send HTTP $status to $result', async ({ status, result }) => {
-  for (const file of [image, pdf]) {
+  for (const file of [image, pdf, docx]) {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ error: 'request failed' }, { status })))
     await expect(sendConversationMessage(7, message.text, clientMessageId, new AbortController().signal, file))
       .resolves.toEqual({ status: result })
@@ -117,15 +126,19 @@ test.each([
 })
 
 test.each([
-  { ...pdfMessage.file!, mime_type: 'image/png' },
-  { ...pdfMessage.file!, metadata: null },
-  { ...pdfMessage.file!, metadata: [] },
-  { ...pdfMessage.file!, metadata: undefined },
-])('rejects unexpected PDF metadata %j', async (file) => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...pdfMessage, file }, { status: 201 })))
-
-  await expect(sendConversationMessage(7, pdfMessage.text, clientMessageId, new AbortController().signal, pdf))
-    .rejects.toThrow('Unexpected message file response')
+  { file: pdf, saved: pdfMessage },
+  { file: docx, saved: docxMessage },
+])('rejects unexpected metadata for $file.name', async ({ file, saved }) => {
+  for (const metadata of [
+    { ...saved.file!, mime_type: 'image/png' },
+    { ...saved.file!, metadata: null },
+    { ...saved.file!, metadata: [] },
+    { ...saved.file!, metadata: undefined },
+  ]) {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...saved, file: metadata }, { status: 201 })))
+    await expect(sendConversationMessage(7, saved.text, clientMessageId, new AbortController().signal, file))
+      .rejects.toThrow('Unexpected message file response')
+  }
 })
 
 test('rejects an unexpected file in a text message response', async () => {

@@ -7,19 +7,21 @@ import type { ConversationMessageFile } from './messagesApi'
 
 setupHistoryTests()
 
-const file: ConversationMessageFile = {
-  id: 21, filename: 'Отчёт за месяц.pdf', size: 1536, mime_type: 'application/pdf', metadata: {},
-}
+const documents = [
+  { label: 'PDF', selectedFile: new File(['%PDF-1.4\n%%EOF\n'], 'Отчёт за месяц.pdf', { type: 'application/pdf' }) },
+  { label: 'DOCX', selectedFile: new File(['PK\x03\x04'], 'Договор.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }) },
+].map(({ label, selectedFile }) => ({
+  label, selectedFile,
+  file: { id: 21, filename: selectedFile.name, size: 1536, mime_type: selectedFile.type, metadata: {} } satisfies ConversationMessageFile,
+}))
 
-const pdf = new File(['%PDF-1.4\n%%EOF\n'], file.filename, { type: 'application/pdf' })
-
-async function selectPDF(wrapper: Awaited<ReturnType<typeof openHistory>>) {
+async function selectDocument(wrapper: Awaited<ReturnType<typeof openHistory>>, file: File) {
   const input = wrapper.get<HTMLInputElement>('.message-file-picker input[type="file"]')
-  Object.defineProperty(input.element, 'files', { configurable: true, value: [pdf] })
+  Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
   await input.trigger('change')
 }
 
-test.each(['direct', 'group', 'personal'] as const)('displays PDF files with and without captions in %s history', async (type) => {
+test.each(documents.flatMap((document) => (['direct', 'group', 'personal'] as const).map((type) => ({ ...document, type }))))('displays $label files with and without captions in $type history', async ({ label, file, type }) => {
   const captioned = {
     ...savedMessage, id: 13, sender_user_id: type === 'personal' ? currentUser.id : 2,
     text: 'Отчёт за месяц', file,
@@ -31,7 +33,7 @@ test.each(['direct', 'group', 'personal'] as const)('displays PDF files with and
   expect(wrapper.get('[data-message-id="12"]').find('.message-document').exists()).toBe(false)
   const withCaption = wrapper.get('[data-message-id="13"]')
   expect(withCaption.get('.message-document-name').text()).toBe(file.filename)
-  expect(withCaption.get('.message-document-details').text()).toBe('PDF · 1,5 КиБ')
+  expect(withCaption.get('.message-document-details').text()).toBe(`${label} · 1,5 КиБ`)
   expect(withCaption.get('.message-document-download').attributes('href')).toBe('/api/conversations/8/messages/13/files/21')
   expect(withCaption.get('.message-document-download').attributes('download')).toBe(file.filename)
   expect(withCaption.get('.message-text').text()).toBe(captioned.text)
@@ -45,7 +47,7 @@ test.each(['direct', 'group', 'personal'] as const)('displays PDF files with and
   expect(withoutCaption.find('.message-delete-button').exists()).toBe(true)
 })
 
-test('preserves the position of a PDF without a caption when older messages are loaded', async () => {
+test.each(documents)('preserves the position of a $label without a caption when older messages are loaded', async ({ file }) => {
   const documentOnly = { ...savedMessage, text: '', file }
   const older = { ...savedMessage, id: 11, text: 'Ранее отправленное сообщение' }
   stubFetch([documentOnly], documentOnly.id)
@@ -71,7 +73,7 @@ test('preserves the position of a PDF without a caption when older messages are 
   expect(wrapper.get('[data-message-id="12"] .message-document').element).toBe(document.element)
 })
 
-test.each(['', 'Отчёт за месяц'])('sends a selected PDF with caption %j', async (caption) => {
+test.each(documents.flatMap((document) => ['', 'Отчёт за месяц'].map((caption) => ({ ...document, caption }))))('sends a selected $label with caption $caption', async ({ file, selectedFile, caption }) => {
   let confirmSend!: (result: Awaited<ReturnType<typeof conversationApi.sendConversationMessage>>) => void
   stubFetch()
   const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
@@ -79,8 +81,8 @@ test.each(['', 'Отчёт за месяц'])('sends a selected PDF with caption
   const wrapper = await openHistory()
   const field = wrapper.get('textarea')
 
-  await selectPDF(wrapper)
-  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  await selectDocument(wrapper, selectedFile)
+  expect(wrapper.get('.message-file-name').text()).toBe(selectedFile.name)
   expect(wrapper.find('.message-file-preview').exists()).toBe(false)
   expect(field.attributes('required')).toBeUndefined()
   expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeUndefined()
@@ -92,54 +94,54 @@ test.each(['', 'Отчёт за месяц'])('sends a selected PDF with caption
   const [conversationId, text, clientMessageId, , sentFile] = sendMock.mock.calls[0]
   expect(conversationId).toBe(8)
   expect(text).toBe(caption)
-  expect(sentFile).toBe(pdf)
+  expect(sentFile).toBe(selectedFile)
   expect(wrapper.get('[aria-label="Убрать файл"]').attributes('disabled')).toBeDefined()
 
   confirmSend({ status: 'sent', message: { ...savedMessage, text: caption, client_message_id: clientMessageId,
-    file: { ...file, size: pdf.size } } })
+    file: { ...file, size: selectedFile.size } } })
   await flushPromises()
 
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
   expect(field.element.value).toBe('')
   expect(field.attributes('required')).toBeDefined()
-  expect(wrapper.get('.message-document-download').attributes('download')).toBe(pdf.name)
+  expect(wrapper.get('.message-document-download').attributes('download')).toBe(selectedFile.name)
 })
 
-test('retains the selected PDF and caption and retries with the original UUID', async () => {
+test.each(documents)('retains the selected $label and caption and retries with the original UUID', async ({ file, selectedFile }) => {
   stubFetch()
   const sendMock = vi.spyOn(conversationApi, 'sendConversationMessage')
     .mockRejectedValueOnce(new TypeError('Network request failed'))
     .mockImplementationOnce(async (_conversationId, text, clientMessageId) => ({
-      status: 'sent', message: { ...savedMessage, text, client_message_id: clientMessageId, file: { ...file, size: pdf.size } },
+      status: 'sent', message: { ...savedMessage, text, client_message_id: clientMessageId, file: { ...file, size: selectedFile.size } },
     }))
   const wrapper = await openHistory()
-  await selectPDF(wrapper)
+  await selectDocument(wrapper, selectedFile)
   await wrapper.get('textarea').setValue('Подпись')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
   expect(wrapper.get('[role="alert"]').text()).toContain('Не удалось подтвердить отправку')
-  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  expect(wrapper.get('.message-file-name').text()).toBe(selectedFile.name)
   expect(wrapper.get('textarea').element.value).toBe('Подпись')
 
   await wrapper.get('form').trigger('submit')
   await flushPromises()
   expect(sendMock.mock.calls[1]).toEqual(sendMock.mock.calls[0])
   expect(wrapper.find('.message-file-selection').exists()).toBe(false)
-  expect(wrapper.get('.message-document-name').text()).toBe(pdf.name)
+  expect(wrapper.get('.message-document-name').text()).toBe(selectedFile.name)
 })
 
-test.each(['invalid-file', 'too-large'] as const)('retains a selected PDF after %s', async (status) => {
+test.each(documents.flatMap((document) => (['invalid-file', 'too-large'] as const).map((status) => ({ ...document, status }))))('retains a selected $label after $status', async ({ selectedFile, status }) => {
   stubFetch()
   vi.spyOn(conversationApi, 'sendConversationMessage').mockResolvedValueOnce({ status })
   const wrapper = await openHistory()
-  await selectPDF(wrapper)
+  await selectDocument(wrapper, selectedFile)
   await wrapper.get('textarea').setValue('Подпись')
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
   expect(wrapper.find('[role="alert"]').exists()).toBe(true)
   expect(wrapper.get('textarea').element.value).toBe('Подпись')
-  expect(wrapper.get('.message-file-name').text()).toBe(pdf.name)
+  expect(wrapper.get('.message-file-name').text()).toBe(selectedFile.name)
   expect(wrapper.get('form button[type="submit"]').attributes('disabled')).toBeUndefined()
 })

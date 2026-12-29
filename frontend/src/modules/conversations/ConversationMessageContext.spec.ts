@@ -48,6 +48,7 @@ test('focuses and positions the selected message among ordinary and system recor
 test.each([
   { selector: '.message-image', file: { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } } },
   { selector: '.message-document', file: { id: 21, filename: 'report.pdf', size: 128, mime_type: 'application/pdf', metadata: {} } },
+  { selector: '.message-document', file: { id: 21, filename: 'report.docx', size: 128, mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', metadata: {} } },
 ])('renders $file.filename with and without captions and retains the file when the caption is cleared', async ({ selector, file }) => {
   const earlier = { ...message, id: 11, text: 'Предыдущее' }
   const selected = { ...message, file }

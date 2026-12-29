@@ -114,7 +114,7 @@ test.each([
 })
 
 test.each([
-  { status: 'invalid-file', error: 'Проверьте файл JPEG, PNG или PDF и подпись.' },
+  { status: 'invalid-file', error: 'Проверьте файл JPEG, PNG, PDF или DOCX и подпись.' },
   { status: 'too-large', error: 'Превышен допустимый размер файла или сообщения.' },
 ] as const)('preserves the selected image and caption after $status', async ({ status, error }) => {
   const file = new File(['image'], 'photo.png', { type: 'image/png' })

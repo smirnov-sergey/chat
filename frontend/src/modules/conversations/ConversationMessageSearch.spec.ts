@@ -43,6 +43,7 @@ test('searches only after submitting the trimmed query and displays the result',
 test.each([
   { file: { id: 21, filename: 'photo.png', size: 128, mime_type: 'image/png', metadata: { image_width: 256, image_height: 128 } }, label: 'Фото', selector: '.message-image' },
   { file: { id: 21, filename: 'Отчёт.pdf', size: 128, mime_type: 'application/pdf', metadata: {} }, label: 'PDF · Отчёт.pdf', selector: '.message-document' },
+  { file: { id: 21, filename: 'Договор.docx', size: 128, mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', metadata: {} }, label: 'DOCX · Договор.docx', selector: '.message-document' },
 ])('finds $file.filename by caption and opens it in the history fragment', async ({ file, label, selector }) => {
   const withFile = { ...message, text: 'Привет с прогулки', file }
   const text = { ...message, id: 11 }
@@ -502,6 +503,7 @@ test('refreshes an empty search and removes its only match after a later edit', 
 test.each([
   { file: { id: 21, filename: 'photo.jpg', size: 128, mime_type: 'image/jpeg', metadata: { image_width: 256, image_height: 128 } }, label: 'Фото' },
   { file: { id: 21, filename: 'report.pdf', size: 128, mime_type: 'application/pdf', metadata: {} }, label: 'PDF · report.pdf' },
+  { file: { id: 21, filename: 'report.docx', size: 128, mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', metadata: {} }, label: 'DOCX · report.docx' },
 ])('updates $file.filename caption matches following editing signals', async ({ file, label }) => {
   const withFile = { ...message, text: 'Привет с прогулки', file }
   const edited = { ...withFile, text: 'Ещё один привет', edited_at: '2026-12-15T10:05:00Z' }

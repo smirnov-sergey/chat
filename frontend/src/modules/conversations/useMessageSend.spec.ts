@@ -118,6 +118,7 @@ test('recovers unchanged text from history without sending it again', async () =
 test.each([
   { filename: 'photo.png', mimeType: 'image/png' },
   { filename: 'report.pdf', mimeType: 'application/pdf' },
+  { filename: 'report.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
 ])('verifies the original $filename with the same UUID and file while preserving a new draft', async ({ filename, mimeType }) => {
   const { sender, options, request } = createSender()
   const original = new File(['original file'], filename, { type: mimeType })

@@ -76,24 +76,27 @@ test('shows an error and resets loading when the image changes', async () => {
   expect(wrapper.get('[role="status"]').text()).toBe('Загрузка…')
 })
 
-test('displays a PDF with its filename, format, size and download link', async () => {
-  const pdf = { ...file, mime_type: 'application/pdf', filename: 'Отчёт за месяц.pdf', size: 1536, metadata: {} }
-  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file: pdf } })
-  expect(wrapper.get('.message-document-name').text()).toBe(pdf.filename)
-  expect(wrapper.get('.message-document-details').text()).toBe('PDF · 1,5 КиБ')
+test.each([
+  { label: 'PDF', mimeType: 'application/pdf', extension: '.pdf' },
+  { label: 'DOCX', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extension: '.docx' },
+])('displays a $label with its filename, format, size and download link', async ({ label, mimeType, extension }) => {
+  const document = { ...file, mime_type: mimeType, filename: `Отчёт за месяц${extension}`, size: 1536, metadata: {} }
+  const wrapper = mount(MessageFile, { props: { conversationId: 7, messageId: 50, file: document } })
+  expect(wrapper.get('.message-document-name').text()).toBe(document.filename)
+  expect(wrapper.get('.message-document-details').text()).toBe(`${label} · 1,5 КиБ`)
   const download = wrapper.get('.message-document-download')
   expect(download.attributes('href')).toBe(fileUrl)
-  expect(download.attributes('download')).toBe(pdf.filename)
-  expect(download.attributes('aria-label')).toBe(`Скачать ${pdf.filename}`)
+  expect(download.attributes('download')).toBe(document.filename)
+  expect(download.attributes('aria-label')).toBe(`Скачать ${document.filename}`)
   expect(wrapper.find('img').exists()).toBe(false)
   expect(wrapper.find('.message-image').exists()).toBe(false)
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
 
-  await wrapper.setProps({ conversationId: 8, messageId: 51, file: { ...pdf, id: 12, filename: 'other.pdf', size: 4 } })
-  expect(wrapper.get('.message-document-name').text()).toBe('other.pdf')
-  expect(wrapper.get('.message-document-details').text()).toBe('PDF · 4 Б')
+  await wrapper.setProps({ conversationId: 8, messageId: 51, file: { ...document, id: 12, filename: `other${extension}`, size: 4 } })
+  expect(wrapper.get('.message-document-name').text()).toBe(`other${extension}`)
+  expect(wrapper.get('.message-document-details').text()).toBe(`${label} · 4 Б`)
   expect(wrapper.get('.message-document-download').attributes('href')).toBe('/api/conversations/8/messages/51/files/12')
-  expect(wrapper.get('.message-document-download').attributes('download')).toBe('other.pdf')
+  expect(wrapper.get('.message-document-download').attributes('download')).toBe(`other${extension}`)
 })
 
 test.each(['text/plain', 'image/gif'])('does not render an unsupported file format %s', (mimeType) => {

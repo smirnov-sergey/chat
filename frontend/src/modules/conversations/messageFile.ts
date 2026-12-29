@@ -1,14 +1,17 @@
 const sizeFormatter = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
+const docxMimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 const fileMimeTypes = new Map([
   ['.jpg', 'image/jpeg'],
   ['.jpeg', 'image/jpeg'],
   ['.png', 'image/png'],
   ['.pdf', 'application/pdf'],
+  ['.docx', docxMimeType],
 ])
 
 const documentLabels = new Map([
   ['application/pdf', 'PDF'],
+  [docxMimeType, 'DOCX'],
 ])
 
 export const acceptedMessageFileExtensions = [...fileMimeTypes.keys()].join(',')

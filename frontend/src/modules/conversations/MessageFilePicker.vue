@@ -34,7 +34,7 @@ function selectFile(event: Event) {
   }
 
   if (file.size === 0 || getMessageFileMimeType(file.name) === undefined) {
-    selectionError.value = 'Выберите непустой файл JPEG, PNG или PDF.'
+    selectionError.value = 'Выберите непустой файл JPEG, PNG, PDF или DOCX.'
     return
   }
 
