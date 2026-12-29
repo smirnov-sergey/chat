@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -104,6 +106,36 @@ func testMessageUploadPDF() []byte {
 	return data.Bytes()
 }
 
+const docxMimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+func testMessageUploadZIP(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var data bytes.Buffer
+	writer := zip.NewWriter(&data)
+	for _, name := range slices.Sorted(maps.Keys(entries)) {
+		part, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(part, entries[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+func testMessageUploadWordDocument(t *testing.T, contentType, text string) []byte {
+	t.Helper()
+	return testMessageUploadZIP(t, map[string]string{
+		"[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="` + contentType + `"/></Types>`,
+		"_rels/.rels":         `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+		"word/document.xml":   `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + text + `</w:t></w:r></w:p></w:body></w:document>`,
+	})
+}
+
 func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, client *http.Client, baseURL, directory string, ownerCookie, alternateCookie, memberCookie *http.Cookie) {
 	t.Helper()
 	client = &http.Client{Transport: client.Transport, Timeout: 10 * time.Second}
@@ -134,26 +166,33 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 	personalID := createConversation("personal", "", 200)
 	groupID := createConversation("group", `{"name":"Изображения","usernames":["anna"]}`, 201)
 	pdfGroupID := createConversation("group", `{"name":"Документы","usernames":["anna"]}`, 201)
+	docxGroupID := createConversation("group", `{"name":"Документы Word","usernames":["anna"]}`, 201)
 	var jpegData bytes.Buffer
 	if err := jpeg.Encode(&jpegData, image.NewRGBA(image.Rect(0, 0, 32, 16)), nil); err != nil {
 		t.Fatal(err)
 	}
 	pngData := testMessageUploadPNG(t)
 	pdfData := testMessageUploadPDF()
+	docxData := testMessageUploadWordDocument(t, docxMimeType+".main+xml", "Original document")
+	differentDOCXData := testMessageUploadWordDocument(t, docxMimeType+".main+xml", "Different document")
+	differentPDFData := append(bytes.Clone(pdfData), '\n')
 	imageMetadata := conversation.FileMetadata{ImageWidth: 32, ImageHeight: 16}
 	for _, tt := range []struct {
 		id                                       int64
 		kind                                     conversation.Type
 		filename, mimeType, disposition, caption string
-		data                                     []byte
+		data, differentData                      []byte
 		metadata                                 conversation.FileMetadata
 	}{
-		{directID, conversation.TypeDirect, "Фото диалога.png", "image/png", "inline", "фотодиалога", pngData, imageMetadata},
-		{groupID, conversation.TypeGroup, "Фото группы.png", "image/png", "inline", "фотогруппы", pngData, imageMetadata},
-		{personalID, conversation.TypePersonal, "Фото.jpg", "image/jpeg", "inline", "", jpegData.Bytes(), imageMetadata},
-		{directID, conversation.TypeDirect, "Отчёт диалога.pdf", "application/pdf", "attachment", "документдиалога", pdfData, conversation.FileMetadata{}},
-		{pdfGroupID, conversation.TypeGroup, "Отчёт группы.pdf", "application/pdf", "attachment", "документгруппы", pdfData, conversation.FileMetadata{}},
-		{personalID, conversation.TypePersonal, "Отчёт.pdf", "application/pdf", "attachment", "", pdfData, conversation.FileMetadata{}},
+		{directID, conversation.TypeDirect, "Фото диалога.png", "image/png", "inline", "фотодиалога", pngData, nil, imageMetadata},
+		{groupID, conversation.TypeGroup, "Фото группы.png", "image/png", "inline", "фотогруппы", pngData, nil, imageMetadata},
+		{personalID, conversation.TypePersonal, "Фото.jpg", "image/jpeg", "inline", "", jpegData.Bytes(), nil, imageMetadata},
+		{directID, conversation.TypeDirect, "Отчёт диалога.pdf", "application/pdf", "attachment", "документдиалога", pdfData, differentPDFData, conversation.FileMetadata{}},
+		{pdfGroupID, conversation.TypeGroup, "Отчёт группы.pdf", "application/pdf", "attachment", "документгруппы", pdfData, differentPDFData, conversation.FileMetadata{}},
+		{personalID, conversation.TypePersonal, "Отчёт.pdf", "application/pdf", "attachment", "", pdfData, nil, conversation.FileMetadata{}},
+		{directID, conversation.TypeDirect, "Договор.docx", docxMimeType, "attachment", "договордиалога", docxData, differentDOCXData, conversation.FileMetadata{}},
+		{docxGroupID, conversation.TypeGroup, "Договор группы.docx", docxMimeType, "attachment", "договоргруппы", docxData, differentDOCXData, conversation.FileMetadata{}},
+		{personalID, conversation.TypePersonal, "Договор.docx", docxMimeType, "attachment", "", docxData, nil, conversation.FileMetadata{}},
 	} {
 		path := fmt.Sprintf("/conversations/%d", tt.id)
 		messagesPath := path + "/messages"
@@ -325,8 +364,8 @@ func testAppConversationMessageFiles(t *testing.T, ctx context.Context, db *sql.
 				t.Fatalf("retry after caption edit = %+v", repeated)
 			}
 			upload(ownerCookie, tt.caption, "другое"+filepath.Ext(tt.filename), tt.data, 409)
-			if tt.mimeType == "application/pdf" {
-				upload(ownerCookie, tt.caption, tt.filename, append(bytes.Clone(tt.data), '\n'), 409)
+			if tt.differentData != nil {
+				upload(ownerCookie, tt.caption, tt.filename, tt.differentData, 409)
 			}
 			assertAppMessageFileStored(t, ctx, db, directory, message, tt.data)
 			assertAppMessageFilesCount(t, ctx, db, directory, 1)
@@ -405,6 +444,14 @@ func testAppRejectedMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, 
 	}
 	data := testMessageUploadPNG(t)
 	pdfData := testMessageUploadPDF()
+	docxData := testMessageUploadWordDocument(t, docxMimeType+".main+xml", "Original document")
+	docmData := testMessageUploadWordDocument(t, "application/vnd.ms-word.document.macroEnabled.main+xml", "Macro-enabled document")
+	zipData := testMessageUploadZIP(t, map[string]string{"note.txt": "Ordinary archive"})
+	invalidDOCX := testMessageUploadZIP(t, map[string]string{
+		"[Content_Types].xml": "<Types>",
+		"_rels/.rels":         "<Relationships/>",
+		"word/document.xml":   "<document/>",
+	})
 	for _, tt := range []struct {
 		filename, caption string
 		data              []byte
@@ -424,6 +471,12 @@ func testAppRejectedMessageFiles(t *testing.T, ctx context.Context, db *sql.DB, 
 		{"document.pdf", "", data, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
 		{"document.png", "", pdfData, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
 		{"document.pdf", "", nil, ownerCookie, false, 400, validation.ErrInvalidFileSize.Error()},
+		{"document.docx", "", zipData, ownerCookie, false, 415, validation.ErrUnsupportedMimeType.Error()},
+		{"document.docx", "", docmData, ownerCookie, false, 415, validation.ErrUnsupportedMimeType.Error()},
+		{"document.docx", "", invalidDOCX, ownerCookie, false, 400, validation.ErrInvalidDOCX.Error()},
+		{"document.docx", "", pdfData, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
+		{"document.pdf", "", docxData, ownerCookie, false, 415, validation.ErrUnsupportedFileExtension.Error()},
+		{"document.docx", "", nil, ownerCookie, false, 400, validation.ErrInvalidFileSize.Error()},
 		{"photo.png", " \t", data, ownerCookie, false, 400, validation.ErrInvalidConversationMessageText.Error()},
 		{"photo.png", "", make([]byte, 10*1024*1024+1), ownerCookie, false, 413, validation.ErrFileTooLarge.Error()},
 	} {
