@@ -60,15 +60,28 @@ func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*co
 		return nil, ErrFileTooLarge
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("seek to image header: %w", err)
+		return nil, fmt.Errorf("seek to file header: %w", err)
 	}
 
-	config, format, err := image.DecodeConfig(io.LimitReader(file, size))
+	upload := &conversation.MessageFile{Filename: filename, Size: size}
+	if err := validateImage(file, upload); err != nil {
+		return nil, err
+	}
+
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind validated file: %w", err)
+	}
+
+	return upload, nil
+}
+
+func validateImage(file io.ReadSeeker, upload *conversation.MessageFile) error {
+	config, format, err := image.DecodeConfig(io.LimitReader(file, upload.Size))
 	if errors.Is(err, image.ErrFormat) {
-		return nil, ErrUnsupportedMimeType
+		return ErrUnsupportedMimeType
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
+		return fmt.Errorf("%w: %w", ErrInvalidImage, err)
 	}
 	var mimeType string
 	switch format {
@@ -77,34 +90,36 @@ func ValidateUpload(filename string, file io.ReadSeeker, maxFileSize int64) (*co
 	case "png":
 		mimeType = "image/png"
 	default:
-		return nil, ErrUnsupportedMimeType
+		return ErrUnsupportedMimeType
 	}
-	if supportedFileExtensions[strings.ToLower(filepath.Ext(filename))] != mimeType {
-		return nil, ErrUnsupportedFileExtension
+
+	if !isSupportedFileExtension(upload.Filename, mimeType) {
+		return ErrUnsupportedFileExtension
 	}
+
 	if config.Width < 1 || config.Height < 1 || config.Width > maxImageDimension || config.Height > maxImageDimension {
-		return nil, ErrInvalidImageDimensions
+		return ErrInvalidImageDimensions
 	}
 
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("seek to image content: %w", err)
-	}
-	if _, _, err := image.Decode(io.LimitReader(file, size)); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("rewind validated file: %w", err)
+		return fmt.Errorf("seek to image content: %w", err)
 	}
 
-	return &conversation.MessageFile{
-		Filename: filename,
-		Size:     size,
-		MimeType: mimeType,
-		Metadata: conversation.FileMetadata{
-			ImageWidth:  config.Width,
-			ImageHeight: config.Height,
-		},
-	}, nil
+	if _, _, err := image.Decode(io.LimitReader(file, upload.Size)); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
+
+	upload.MimeType = mimeType
+	upload.Metadata = conversation.FileMetadata{ImageWidth: config.Width, ImageHeight: config.Height}
+
+	return nil
+}
+
+func isSupportedFileExtension(filename, mimeType string) bool {
+	extension := strings.ToLower(filepath.Ext(filename))
+	expectedMimeType, ok := supportedFileExtensions[extension]
+
+	return ok && expectedMimeType == mimeType
 }
 
 func validateFilename(filename string) error {

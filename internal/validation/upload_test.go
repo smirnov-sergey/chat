@@ -90,6 +90,7 @@ func TestValidateUploadRejectsInvalidContent(t *testing.T) {
 	}{
 		{"empty", "empty.png", nil, 1024, validation.ErrInvalidFileSize},
 		{"too large", "photo.png", pngData, int64(len(pngData) - 1), validation.ErrFileTooLarge},
+		{"size checked before format", "file.png", []byte("not an image"), 1, validation.ErrFileTooLarge},
 		{"PDF disguised as PNG", "file.png", []byte("%PDF-1.7"), 1024, validation.ErrUnsupportedMimeType},
 		{"GIF", "image.gif", gifData, 1024, validation.ErrUnsupportedMimeType},
 		{"GIF disguised as PNG", "image.png", gifData, 1024, validation.ErrUnsupportedMimeType},
@@ -98,6 +99,7 @@ func TestValidateUploadRejectsInvalidContent(t *testing.T) {
 		{"missing extension", "image", pngData, 1024, validation.ErrUnsupportedFileExtension},
 		{"unsupported extension", "image.pdf", pngData, 1024, validation.ErrUnsupportedFileExtension},
 		{"truncated PNG", "image.png", truncatedPNG, 1024, validation.ErrInvalidImage},
+		{"extension checked before full decoding", "image.jpg", truncatedPNG, 1024, validation.ErrUnsupportedFileExtension},
 		{"width over limit", "image.png", encodeUploadImage(t, "png", 4097, 1), 1024 * 1024, validation.ErrInvalidImageDimensions},
 		{"height over limit", "image.jpg", encodeUploadImage(t, "jpeg", 1, 4097), 1024 * 1024, validation.ErrInvalidImageDimensions},
 	} {
@@ -129,6 +131,16 @@ func TestValidateUploadRejectsInvalidFilename(t *testing.T) {
 func TestValidateUploadRequiresFile(t *testing.T) {
 	if got, err := validation.ValidateUpload("photo.png", nil, 1024); got != nil || !errors.Is(err, validation.ErrFileRequired) {
 		t.Fatalf("validate = (%+v, %v), want (nil, ErrFileRequired)", got, err)
+	}
+}
+
+func TestValidateUploadRequiresPositiveSizeLimit(t *testing.T) {
+	data := encodeUploadImage(t, "png", 1, 1)
+	for _, limit := range []int64{0, -1} {
+		got, err := validation.ValidateUpload("photo.png", bytes.NewReader(data), limit)
+		if got != nil || err == nil || err.Error() != "maximum file size must be positive" {
+			t.Fatalf("validate with limit %d = (%+v, %v), want invalid size limit error", limit, got, err)
+		}
 	}
 }
 
