@@ -47,3 +47,17 @@ export async function sendMessage(history: Locator, text: string) {
   await history.getByRole('button', { name: 'Отправить', exact: true }).click()
   await expect(history.getByText(text, { exact: true })).toBeVisible()
 }
+
+export async function editCaption(message: Locator, conversation: Locator, caption: string) {
+  await message.getByRole('button', { name: 'Редактировать сообщение', exact: true }).click()
+  const dialog = conversation.getByRole('dialog', { name: 'Редактировать сообщение', exact: true })
+  await dialog.getByLabel('Подпись (необязательно)', { exact: true }).fill(caption)
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(message.locator('.message-edited-indicator')).toHaveText('изменено')
+  if (caption === '') {
+    await expect(message.locator('.message-text')).toHaveCount(0)
+  } else {
+    await expect(message.locator('.message-text')).toHaveText(caption)
+  }
+}

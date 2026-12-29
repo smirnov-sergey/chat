@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Locator } from '@playwright/test'
 import type { ConversationMessage } from '../src/modules/conversations/messagesApi'
-import { registerUser, sendMessage } from './support/chat'
+import { editCaption, registerUser, sendMessage } from './support/chat'
 import { createConversationStreamProxy } from './support/conversation-stream-proxy'
 
 const photo = Buffer.from(
@@ -22,20 +22,6 @@ async function expectLoadedImage(message: Locator, fileUrl: string) {
   await expect(image).toBeVisible()
   await expect(image).toHaveAttribute('src', fileUrl)
   await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(1)
-}
-
-async function editCaption(message: Locator, conversation: Locator, caption: string) {
-  await message.getByRole('button', { name: 'Редактировать сообщение', exact: true }).click()
-  const dialog = conversation.getByRole('dialog', { name: 'Редактировать сообщение', exact: true })
-  await dialog.getByLabel('Подпись (необязательно)', { exact: true }).fill(caption)
-  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(message.locator('.message-edited-indicator')).toHaveText('изменено')
-  if (caption === '') {
-    await expect(message.locator('.message-text')).toHaveCount(0)
-  } else {
-    await expect(message.locator('.message-text')).toHaveText(caption)
-  }
 }
 
 test('shares images in a direct conversation and synchronizes caption edits and deletion', async ({ page: alice, browser, baseURL }) => {
