@@ -115,10 +115,13 @@ test('recovers unchanged text from history without sending it again', async () =
   expect(sender.sendError.value).toBeNull()
 })
 
-test('verifies the original image with the same UUID and file while preserving a new draft', async () => {
+test.each([
+  { filename: 'photo.png', mimeType: 'image/png' },
+  { filename: 'report.pdf', mimeType: 'application/pdf' },
+])('verifies the original $filename with the same UUID and file while preserving a new draft', async ({ filename, mimeType }) => {
   const { sender, options, request } = createSender()
-  const original = new File(['image'], 'photo.png', { type: 'image/png' })
-  const replacement = new File(['new image'], original.name, { type: original.type })
+  const original = new File(['original file'], filename, { type: mimeType })
+  const replacement = new File(['new file'], original.name, { type: original.type })
   sender.selectedFile.value = original
   sender.draft.value = 'Исходная подпись'
   request.mockRejectedValueOnce(new TypeError('Network error'))

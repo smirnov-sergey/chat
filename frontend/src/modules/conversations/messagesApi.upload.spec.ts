@@ -13,6 +13,7 @@ const clientMessageId = '0c9346c6-bc87-4a2d-b813-22c4110d3a14'
 const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47])
 const image = new File([bytes], 'Фото.png', { type: 'image/png' })
 const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], 'photo.jpg', { type: 'image/jpeg' })
+const pdf = new File(['%PDF-1.4\n%%EOF\n'], 'Отчёт.pdf', { type: 'application/pdf' })
 const message: ConversationMessage = {
   id: 50,
   conversation_id: 7,
@@ -29,12 +30,24 @@ const message: ConversationMessage = {
     metadata: { image_width: 32, image_height: 16 },
   },
 }
+const pdfMessage: ConversationMessage = {
+  ...message,
+  text: 'Документ',
+  file: { id: 12, filename: pdf.name, size: pdf.size, mime_type: 'application/pdf', metadata: {} },
+}
 
 test.each([
-  { file: image, text: '  Фото 👋\n', expectedText: '  Фото 👋\r\n' },
-  { file: jpeg, text: '', expectedText: '' },
-])('sends $file.name with caption $text', async ({ file, text, expectedText }) => {
-  const saved = { ...message, text: expectedText, file: { ...message.file!, filename: file.name, size: file.size, mime_type: file.type } }
+  { file: image, text: '  Фото 👋\n', expectedText: '  Фото 👋\r\n', mimeType: 'image/png' },
+  { file: jpeg, text: '', expectedText: '', mimeType: 'image/jpeg' },
+  { file: pdf, text: '  Документ\n', expectedText: '  Документ\r\n', mimeType: 'application/pdf' },
+  { file: new File([pdf], 'report.PDF'), text: '', expectedText: '', mimeType: 'application/pdf' },
+])('sends $file.name with caption $text', async ({ file, text, expectedText, mimeType }) => {
+  const saved = {
+    ...message,
+    text: expectedText,
+    file: { ...message.file!, filename: file.name, size: file.size, mime_type: mimeType,
+      metadata: mimeType === 'application/pdf' ? {} : message.file!.metadata },
+  }
   const fetchMock = vi.fn<(request: Request) => Promise<Response>>()
     .mockResolvedValueOnce(Response.json(saved, { status: 201 }))
   vi.stubGlobal('fetch', fetchMock)
@@ -57,15 +70,18 @@ test.each([
     throw new Error('Expected file in multipart request')
   }
   expect(uploaded.name).toBe(file.name)
-  expect(uploaded.type).toBe(file.type)
+  expect(uploaded.type).toBe(file.type || 'application/octet-stream')
   expect(new Uint8Array(await uploaded.arrayBuffer())).toEqual(new Uint8Array(await file.arrayBuffer()))
 })
 
-test('accepts the current caption when repeating the original image send', async () => {
-  const edited = { ...message, text: '', edited_at: '2026-12-23T12:05:00Z' }
+test.each([
+  { file: image, saved: message },
+  { file: pdf, saved: pdfMessage },
+])('accepts the current caption when repeating the original $file.name send', async ({ file, saved }) => {
+  const edited = { ...saved, text: '', edited_at: '2026-12-23T12:05:00Z' }
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(edited, { status: 201 })))
 
-  await expect(sendConversationMessage(7, message.text, clientMessageId, new AbortController().signal, image))
+  await expect(sendConversationMessage(7, saved.text, clientMessageId, new AbortController().signal, file))
     .resolves.toEqual({ status: 'sent', message: edited })
 })
 
@@ -77,11 +93,12 @@ test.each([
   { status: 410, result: 'deleted' },
   { status: 413, result: 'too-large' },
   { status: 415, result: 'invalid-file' },
-])('maps image send HTTP $status to $result', async ({ status, result }) => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ error: 'request failed' }, { status })))
-
-  await expect(sendConversationMessage(7, message.text, clientMessageId, new AbortController().signal, image))
-    .resolves.toEqual({ status: result })
+])('maps file send HTTP $status to $result', async ({ status, result }) => {
+  for (const file of [image, pdf]) {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ error: 'request failed' }, { status })))
+    await expect(sendConversationMessage(7, message.text, clientMessageId, new AbortController().signal, file))
+      .resolves.toEqual({ status: result })
+  }
 })
 
 test.each([
@@ -90,11 +107,24 @@ test.each([
   { ...message.file!, filename: 'other.png' },
   { ...message.file!, size: image.size + 1 },
   { ...message.file!, mime_type: 'text/plain' },
+  { ...message.file!, mime_type: 'application/pdf' },
   { ...message.file!, metadata: undefined },
 ])('rejects unexpected file metadata %j', async (file) => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...message, file }, { status: 201 })))
 
   await expect(sendConversationMessage(7, message.text, clientMessageId, new AbortController().signal, image))
+    .rejects.toThrow('Unexpected message file response')
+})
+
+test.each([
+  { ...pdfMessage.file!, mime_type: 'image/png' },
+  { ...pdfMessage.file!, metadata: null },
+  { ...pdfMessage.file!, metadata: [] },
+  { ...pdfMessage.file!, metadata: undefined },
+])('rejects unexpected PDF metadata %j', async (file) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({ ...pdfMessage, file }, { status: 201 })))
+
+  await expect(sendConversationMessage(7, pdfMessage.text, clientMessageId, new AbortController().signal, pdf))
     .rejects.toThrow('Unexpected message file response')
 })
 

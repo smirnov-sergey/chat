@@ -8,6 +8,13 @@ export type ConversationMessagePage = components['schemas']['ConversationMessage
 export type MessageHistoryCursor = { before_id: number } | { after_id: number }
 export type MessageDeletionScope = operations['deleteConversationMessage']['parameters']['query']['scope']
 
+const fileMimeTypes = new Map([
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.png', 'image/png'],
+  ['.pdf', 'application/pdf'],
+])
+
 type SendMessageResult =
   | { status: 'sent'; message: ConversationMessage }
   | { status: 'session-expired' | 'invalid-message' | 'invalid-file' | 'too-large' | 'unavailable' | 'conflict' | 'deleted' }
@@ -229,10 +236,12 @@ export async function sendConversationMessage(
     }
   } else {
     const uploadedFile = data.file
+    const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
+    const expectedMimeType = fileMimeTypes.get(extension)
     if (!uploadedFile || !Number.isInteger(uploadedFile.id) || uploadedFile.id <= 0 ||
       uploadedFile.filename !== file.name || uploadedFile.size !== file.size ||
-      (uploadedFile.mime_type !== 'image/jpeg' && uploadedFile.mime_type !== 'image/png') ||
-      !uploadedFile.metadata) {
+      expectedMimeType === undefined || uploadedFile.mime_type !== expectedMimeType ||
+      !uploadedFile.metadata || typeof uploadedFile.metadata !== 'object' || Array.isArray(uploadedFile.metadata)) {
       throw new Error('Unexpected message file response')
     }
   }
