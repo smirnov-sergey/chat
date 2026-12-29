@@ -33,6 +33,7 @@ func TestConversationMessageFileRoute(t *testing.T) {
 		{"PNG", "Фото.png", "image/png", "inline", "image bytes"},
 		{"JPEG", "Фото.jpg", "image/jpeg", "inline", "jpeg bytes"},
 		{"PDF", "Отчёт за месяц.pdf", "application/pdf", "attachment", "%PDF-1.4\n%%EOF\n"},
+		{"DOCX", `Отчёт "2026".docx`, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "attachment", "PK\x03\x04\x14\x00\x00\x00"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			testConversationMessageFileRoute(t, tt.filename, tt.mimeType, tt.disposition, tt.data)
@@ -52,7 +53,8 @@ func testConversationMessageFileRoute(t *testing.T, filename, mimeType, wantDisp
 		{"get", "GET", path, "valid", "", nil, 200, 1, data},
 		{"head", "HEAD", path, "valid", "", nil, 200, 1, ""},
 		{"range", "GET", path, "valid", "bytes=0-4", nil, 206, 1, data[:5]},
-		{"unsatisfiable range", "GET", path, "valid", "bytes=100-200", nil, 416, 1, ""},
+		{"head range", "HEAD", path, "valid", "bytes=0-4", nil, 206, 1, ""},
+		{"unsatisfiable range", "GET", path, "valid", "bytes=" + strconv.Itoa(len(data)) + "-", nil, 416, 1, ""},
 		{"missing session", "GET", path, "", "", nil, 401, 0, ""},
 		{"invalid conversation", "GET", "/conversations/0/messages/9/files/11", "valid", "", nil, 400, 0, ""},
 		{"invalid message", "GET", "/conversations/7/messages/0/files/11", "valid", "", nil, 400, 0, ""},
@@ -114,7 +116,7 @@ func testConversationMessageFileRoute(t *testing.T, filename, mimeType, wantDisp
 			wantLength := len(data)
 			wantRange := ""
 			if tt.byteRange != "" {
-				wantLength = len(tt.body)
+				wantLength = 5
 				wantRange = "bytes 0-4/" + strconv.Itoa(len(data))
 			}
 			if rec.Header().Get("Content-Length") != strconv.Itoa(wantLength) || rec.Header().Get("Content-Range") != wantRange {
