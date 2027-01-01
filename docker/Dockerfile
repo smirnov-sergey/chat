@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:24.24.0-bookworm-slim AS frontend-build
+FROM node:26.15.1-bookworm-slim AS frontend-build
 
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json frontend/.npmrc ./
