@@ -2,7 +2,7 @@ name: chat-swagger
 
 services:
   swagger-ui:
-    image: swaggerapi/swagger-ui:v5.32.15@sha256:9ae209e3791e6fa78e1426769bf54562a043caa969287bfd3779428ece4930e5
+    image: swaggerapi/swagger-ui:v5.36.0@sha256:a6c9dae9b7bf7aa691ad8cf76574d0a9c3c8ce6e0d3946d6bb55acc36f24c4e5
     container_name: chat-swagger-ui
     ports:
       - "127.0.0.1:8081:8080"
